@@ -117,8 +117,14 @@ class FinanceFinancingReceiptService(private val jdbc:JdbcTemplate,private val s
             lock(d)
             val snap=subject.current(org,id)?:stale()
             val approved=engine.subjectStatus(ApprovalSubjectRef(org,FINANCING_RECEIPT_SUBJECT,id,snap.version),snap.policyKey)
-                ?.takeIf{it.state==ApprovalRequestState.APPROVED&&it.subjectVersion==snap.version&&it.policyVersion==snap.policyVersion}?:unavailable()
+                ?.takeIf{it.state==ApprovalRequestState.APPROVED&&it.subjectVersion==snap.version}?:unavailable()
             val approval=approved.approvalRequestId?:unavailable()
+            // SubjectStatus deliberately contains no policy version. Recheck the persisted
+            // approval against the current binding as well as the exact subject version.
+            if(jdbc.queryForObject("""SELECT EXISTS(SELECT 1 FROM approval_request
+                WHERE organization_id=? AND id=? AND subject_type=? AND subject_id=?
+                  AND subject_version=? AND policy_key=? AND policy_version=? AND state='APPROVED')""",
+                Boolean::class.java,org,approval,FINANCING_RECEIPT_SUBJECT,id,snap.version,snap.policyKey,snap.policyVersion)!=true)stale()
             check(jdbc.update("""INSERT INTO finance_financing_receipt_record(id,operation_id,organization_id,proposal_id,financing_source_id,
                 bank_statement_line_id,evidence_id,approval_request_id,amount,currency,recorded_by_user_id,recorded_at,correlation_id)
                 VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)""",rid,op,org,id,d.sourceId,d.bankLineId,snap.evidenceId,approval,
