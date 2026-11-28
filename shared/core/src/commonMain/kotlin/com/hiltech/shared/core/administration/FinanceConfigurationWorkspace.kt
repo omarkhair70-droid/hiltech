@@ -169,6 +169,10 @@ fun FinanceConfigurationWorkspace(org: String,client: FinanceConfigurationApiCli
                     row.recordedAmount?.let{HiltechKeyValue(hiltechText("المستلم المثبت","Recorded receipts"),it+" "+row.currency.orEmpty())}
                     row.postedAmount?.let{HiltechKeyValue(hiltechText("المستلم المرحّل","Posted receipts"),it+" "+row.currency.orEmpty())}
                     row.remainingAuthorizedAmount?.let{HiltechKeyValue(hiltechText("المتبقي من الاتفاق","Remaining agreement amount"),it+" "+row.currency.orEmpty())}
+                    row.repaymentRecordedAmount?.let{HiltechKeyValue(hiltechText("سداد الأصل المثبت","Recorded principal repayments"),it+" "+row.currency.orEmpty())}
+                    row.repaymentPostedAmount?.let{HiltechKeyValue(hiltechText("سداد الأصل المرحّل","Posted principal repayments"),it+" "+row.currency.orEmpty())}
+                    row.postedPrincipalOutstanding?.let{HiltechKeyValue(hiltechText("أصل القرض المتبقي بالدفتر","Outstanding posted principal"),it+" "+row.currency.orEmpty())}
+                    row.repayableAmount?.let{HiltechKeyValue(hiltechText("المتاح لتسجيل سداد جديد","Available for further repayment"),it+" "+row.currency.orEmpty())}
                     if(row.financingAccountId!=null)Text(hiltechText("مرتبط بحساب حقوق ملكية أو التزام معتمد","Linked to an approved equity or liability account"))
                     HiltechKeyValue(hiltechText("الحالة","State"),configurationState(row.state))
                     HiltechKeyValue(hiltechText("مرجع اعتماد الشركة","Company authorization"),row.authorizationReference)

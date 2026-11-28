@@ -65,13 +65,14 @@ fun FinanceFinancingReviewSection(client:FinanceFinancingReviewApiClient,approva
         }
     }
     HiltechPanel(Modifier.fillMaxWidth()){
-        Text(hiltechText("مراجعة استلام التمويل","Financing receipt review"),style=MaterialTheme.typography.titleLarge)
+        Text(hiltechText("مراجعة حركة التمويل","Financing movement review"),style=MaterialTheme.typography.titleLarge)
         if(a.state!="PENDING"){
             Text(if(a.state=="APPROVED")hiltechText("تم تسجيل الموافقة","Approval recorded")
                 else if(a.state=="REJECTED")hiltechText("تم تسجيل الرفض","Rejection recorded")else a.state)
         }else{
             detail?.let{d->
                 val source=d.draft
+                Text(if(source.movementKind=="PRINCIPAL_REPAY")hiltechText("سداد أصل قرض","Principal repayment")else hiltechText("استلام تمويل","Receipt"),style=MaterialTheme.typography.titleMedium)
                 Text(source.funderReference.orEmpty(),style=MaterialTheme.typography.titleMedium)
                 Text(source.amount+" "+source.currency,style=MaterialTheme.typography.headlineSmall)
                 HiltechKeyValue(hiltechText("مرجع الاتفاق","Agreement"),source.agreementReference.orEmpty())
@@ -84,8 +85,8 @@ fun FinanceFinancingReviewSection(client:FinanceFinancingReviewApiClient,approva
                 HiltechKeyValue(hiltechText("المبلغ المعتمد","Authorized amount"),d.authorizedAmount+" "+source.currency)
                 HiltechKeyValue(hiltechText("الحركة البنكية","Bank movement"),source.bankReference.orEmpty()+" · "+source.bookedOn.orEmpty())
                 HiltechKeyValue(hiltechText("إجمالي الحركة","Bank movement total"),d.bankAmount+" "+source.currency)
-                Text(hiltechText("الموافقة لا تعني تنفيذ تحويل أو ترحيل قيد. راجع مستند الاستلام قبل القرار.",
-                    "Approval does not transfer money or post a journal. Review the receipt proof before deciding."))
+                Text(hiltechText("الموافقة لا تعني تنفيذ تحويل أو ترحيل قيد. راجع مستند الحركة قبل القرار.",
+                    "Approval does not transfer money or post a journal. Review the movement proof before deciding."))
                 OutlinedButton(enabled=!busy&&pending==null,onClick={act{
                     val fresh=client.detail(a,installation);check(fresh==d)
                     val proof=client.document(d,installation)
@@ -106,7 +107,7 @@ fun FinanceFinancingReviewSection(client:FinanceFinancingReviewApiClient,approva
                     Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
                         Button(enabled=!busy&&saved&&acknowledged,onClick={
                             send(ApprovalDecisionRequestDto(newOperationId(),"APPROVE",reason.trim().ifBlank{null}))
-                        }){Text(hiltechText("اعتماد الاستلام","Approve receipt"))}
+                        }){Text(hiltechText("اعتماد الحركة","Approve movement"))}
                         OutlinedButton(enabled=!busy&&reason.isNotBlank(),onClick={
                             send(ApprovalDecisionRequestDto(newOperationId(),"REJECT",reason.trim()))
                         }){Text(hiltechText("رفض","Reject"))}

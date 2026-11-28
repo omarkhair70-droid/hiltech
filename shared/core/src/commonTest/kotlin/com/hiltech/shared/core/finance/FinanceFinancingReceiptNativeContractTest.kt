@@ -9,6 +9,9 @@ class FinanceFinancingReceiptNativeContractTest {
     private val draft=FinancingReceiptDraftDto(id,org,id,id,"100.25","EGP",id,"AGREEMENT-01","Synthetic source","OWNER_CAPITAL","BANK-01","2026-11-23")
     @Test fun receiptMustMatchCurrentOrganizationAndNeverInitiateTransfer(){
         assertTrue(financingReceiptDraftMatches(draft,org))
+        assertFalse(financingReceiptDraftMatches(draft.copy(movementKind="PRINCIPAL_REPAY"),org))
+        assertTrue(financingReceiptDraftMatches(draft.copy(movementKind="PRINCIPAL_REPAY",financingKind="OWNER_LOAN"),org))
+        assertFalse(financingReceiptDraftMatches(draft.copy(movementKind="UNKNOWN"),org))
         assertFalse(financingReceiptDraftMatches(draft.copy(financingKind="SALES_REVENUE"),org))
         assertFalse(financingReceiptDraftMatches(draft.copy(organizationId=id),org))
         val prepared=FinancingReceiptStatusDto(draft,"PROPOSED",evidenceId=id)

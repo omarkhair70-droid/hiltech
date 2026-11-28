@@ -53,6 +53,10 @@ data class FinanceConfigurationRecord(
     val recordedAmount: String? = null,
     val postedAmount: String? = null,
     val remainingAuthorizedAmount: String? = null,
+    val repaymentRecordedAmount: String? = null,
+    val repaymentPostedAmount: String? = null,
+    val postedPrincipalOutstanding: String? = null,
+    val repayableAmount: String? = null,
 )
 data class FinanceTreasuryInstrument(val id: UUID,val name: String,val currency: String)
 data class FinanceTreasuryInstrumentPage(val organizationId: UUID,val accountKind: String,
@@ -298,7 +302,11 @@ class FinanceConfigurationService(
                     authorizedAmount=r.getBigDecimal("authorized_amount").stripTrailingZeros().toPlainString(),
                     recordedAmount=r.getBigDecimal("recorded_amount").stripTrailingZeros().toPlainString(),
                     postedAmount=r.getBigDecimal("posted_amount").stripTrailingZeros().toPlainString(),
-                    remainingAuthorizedAmount=r.getBigDecimal("remaining_authorized_amount").stripTrailingZeros().toPlainString())
+                    remainingAuthorizedAmount=r.getBigDecimal("remaining_authorized_amount").stripTrailingZeros().toPlainString(),
+                     repaymentRecordedAmount=r.getBigDecimal("repayment_recorded_amount")?.stripTrailingZeros()?.toPlainString(),
+                     repaymentPostedAmount=r.getBigDecimal("repayment_posted_amount")?.stripTrailingZeros()?.toPlainString(),
+                     postedPrincipalOutstanding=r.getBigDecimal("posted_principal_outstanding")?.stripTrailingZeros()?.toPlainString(),
+                     repayableAmount=r.getBigDecimal("repayable_amount")?.stripTrailingZeros()?.toPlainString())
             },*args)
             FinanceConfigurationKind.BANK -> jdbc.query("""SELECT r.* FROM finance_bank_account_register r
                 WHERE r.organization_id=?$predicate ORDER BY r.bank_name,r.masked_account_reference,r.id LIMIT ? OFFSET ?""", { r,_ ->

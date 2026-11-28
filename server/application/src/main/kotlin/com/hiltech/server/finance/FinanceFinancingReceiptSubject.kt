@@ -33,7 +33,7 @@ internal fun financingReviewVersion(vararg components:Any):Long =
 data class FinancingReceiptDraft(val id:UUID,val organizationId:UUID,val sourceId:UUID,val bankLineId:UUID,
     val amount:String,val currency:String,val preparedBy:UUID,
     val agreementReference:String?=null,val funderReference:String?=null,val financingKind:String?=null,
-    val bankReference:String?=null,val bookedOn:String?=null)
+    val bankReference:String?=null,val bookedOn:String?=null,val movementKind:String="RECEIPT")
 data class FinancingReceiptVerified(val draft:FinancingReceiptDraft,val evidenceId:UUID,val evidenceHash:String,
     val policyKey:String,val policyVersion:Int,val version:Long)
 data class FinancingReviewBinding(val policyKey:String,val policyVersion:Int,val reviewerId:UUID,val reviewerVersion:Long)
@@ -72,19 +72,28 @@ class FinanceFinancingReceiptSubject @org.springframework.beans.factory.annotati
         r.getObject("bank_statement_line_id",UUID::class.java),r.getBigDecimal("amount").stripTrailingZeros().toPlainString(),
         r.getString("currency").trim(),r.getObject("prepared_by_user_id",UUID::class.java),
         r.getString("agreement_reference"),r.getString("funder_reference"),r.getString("source_kind"),
-        r.getString("external_transaction_id"),r.getDate("booked_on").toLocalDate().toString())},org,id).singleOrNull()
-    fun basis(org:UUID,source:UUID,line:UUID,amount:BigDecimal):FinancingBankBasis?=jdbc.query("""
+        r.getString("external_transaction_id"),r.getDate("booked_on").toLocalDate().toString(),r.getString("movement_kind"))},org,id).singleOrNull()
+    fun basis(org:UUID,source:UUID,line:UUID,amount:BigDecimal,movement:String="RECEIPT"):FinancingBankBasis? {
+        if(movement !in setOf("RECEIPT","PRINCIPAL_REPAY"))return null
+        val flow=if(movement=="RECEIPT")"CREDIT" else "DEBIT"
+        val cap=if(movement=="RECEIPT")"f.remaining_authorized_amount>=?"
+            else "f.source_kind IN('OWNER_LOAN','EXTERNAL_LOAN') AND finance_financing_repayable_principal(f.organization_id,f.id,b.booked_on,?)>=?"
+        val now=clock.instant().atOffset(ZoneOffset.UTC)
+        val args=mutableListOf<Any>(line,flow,org,source)
+        if(movement=="PRINCIPAL_REPAY")args.add(now)
+        args.addAll(listOf(amount,now.toLocalDate(),now,amount))
+        return jdbc.query("""
         SELECT f.currency,encode(sha256(convert_to(jsonb_build_array(f.id,f.source_kind,f.agreement_reference,
            f.funder_reference,f.currency,f.authorized_amount,f.control_account_id,f.authorization_reference)::text,'UTF8')),'hex') AS source_hash,
            h.statement_sha256,b.original_line_sha256
         FROM finance_financing_receipt_balance f
         JOIN finance_gl_account g ON g.organization_id=f.organization_id AND g.id=f.control_account_id AND g.state='APPROVED'
-        JOIN finance_bank_statement_intake_line b ON b.organization_id=f.organization_id AND b.id=? AND b.currency=f.currency AND b.flow='CREDIT'
+        JOIN finance_bank_statement_intake_line b ON b.organization_id=f.organization_id AND b.id=? AND b.currency=f.currency AND b.flow=?
         JOIN finance_bank_statement_intake h ON h.organization_id=b.organization_id AND h.id=b.intake_id
         JOIN finance_bank_account_register a ON a.organization_id=b.organization_id AND a.id=b.account_id AND a.state='APPROVED'
         JOIN evidence e ON e.organization_id=h.organization_id AND e.id=h.statement_evidence_id
         JOIN evidence_upload_session u ON u.evidence_id=e.id
-        WHERE f.organization_id=? AND f.id=? AND f.remaining_authorized_amount>=?
+        WHERE f.organization_id=? AND f.id=? AND $cap
           AND b.booked_on<=? AND h.imported_at<=?
           AND g.account_kind=CASE WHEN f.source_kind='OWNER_CAPITAL' THEN 'EQUITY' ELSE 'OTHER_LIABILITY' END
           AND (g.currency IS NULL OR g.currency=f.currency)
@@ -99,8 +108,8 @@ class FinanceFinancingReceiptSubject @org.springframework.beans.factory.annotati
             WHERE x.organization_id=b.organization_id AND x.bank_statement_line_id=b.id),0)>=?
         """,{r,_->FinancingBankBasis(r.getString("currency").trim(),r.getString("source_hash"),
             r.getString("statement_sha256"),r.getString("original_line_sha256"))},
-        line,org,source,amount,java.time.LocalDate.ofInstant(clock.instant(),ZoneOffset.UTC),
-        clock.instant().atOffset(ZoneOffset.UTC),amount).singleOrNull()
+        *args.toTypedArray()).singleOrNull()
+    }
     fun evidenceReady(d:FinancingReceiptDraft,id:UUID,sha:String):Boolean=
         sha.matches(Regex("[0-9a-f]{64}"))&&jdbc.queryForObject("""SELECT EXISTS(
             SELECT 1 FROM evidence e JOIN evidence_upload_session u ON u.evidence_id=e.id
@@ -115,11 +124,12 @@ class FinanceFinancingReceiptSubject @org.springframework.beans.factory.annotati
     fun verified(d:FinancingReceiptDraft,evidence:UUID,sha:String):FinancingReceiptVerified?{
         val review=reviewBinding(d.organizationId,d.preparedBy)?:return null
         val amount=financingReceiptAmount(d.amount)?:return null
-        val b=basis(d.organizationId,d.sourceId,d.bankLineId,amount)?:return null
+        val b=basis(d.organizationId,d.sourceId,d.bankLineId,amount,d.movementKind)?:return null
         if(b.currency!=d.currency||!evidenceReady(d,evidence,sha))return null
-        val version=financingReviewVersion(d.organizationId,d.id,d.sourceId,d.bankLineId,amount.toPlainString(),d.currency,
+        val versionParts=listOf<Any>(d.organizationId,d.id,d.sourceId,d.bankLineId,amount.toPlainString(),d.currency,
             d.preparedBy,b.sourceFingerprint,b.statementHash,b.lineHash,evidence,sha,review.policyKey,
             review.policyVersion,review.reviewerId,review.reviewerVersion)
+        val version=financingReviewVersion(*(if(d.movementKind=="RECEIPT")versionParts else versionParts+d.movementKind).toTypedArray())
         return FinancingReceiptVerified(d,evidence,sha,review.policyKey,review.policyVersion,version)
     }
     fun current(org:UUID,id:UUID):FinancingReceiptVerified?{
@@ -127,10 +137,10 @@ class FinanceFinancingReceiptSubject @org.springframework.beans.factory.annotati
         val p=jdbc.query("""SELECT p.evidence_id,p.evidence_sha256,p.review_version,p.policy_key
             FROM finance_financing_receipt_proposal p
             WHERE p.organization_id=? AND p.id=? AND p.financing_source_id=? AND p.bank_statement_line_id=?
-              AND p.amount=? AND p.currency=? AND p.prepared_by_user_id=?
+              AND p.amount=? AND p.currency=? AND p.prepared_by_user_id=? AND p.movement_kind=?
               AND NOT EXISTS(SELECT 1 FROM finance_financing_receipt_record r WHERE r.organization_id=p.organization_id AND r.proposal_id=p.id)
             """,{r,_->FinancingReceiptProposalProof(r.getObject("evidence_id",UUID::class.java),r.getString("evidence_sha256"),
-            r.getLong("review_version"),r.getString("policy_key"))},org,id,d.sourceId,d.bankLineId,BigDecimal(d.amount),d.currency,d.preparedBy).singleOrNull()?:return null
+            r.getLong("review_version"),r.getString("policy_key"))},org,id,d.sourceId,d.bankLineId,BigDecimal(d.amount),d.currency,d.preparedBy,d.movementKind).singleOrNull()?:return null
         val v=verified(d,p.evidenceId,p.hash)?:return null
         return v.takeIf{it.version==p.version&&it.policyKey==p.policyKey}
     }
@@ -143,7 +153,7 @@ class FinanceFinancingReceiptSubject @org.springframework.beans.factory.annotati
     override fun canReserve(actor:UUID,target:FinanceFinancingEvidenceTarget):Boolean{
         if(actor!=target.preparedBy||!enabled()||loadTarget(target.id)!=target)return false
         val d=draft(target.organizationId,target.id)?:return false
-        return reviewBinding(target.organizationId,actor)!=null&&basis(d.organizationId,d.sourceId,d.bankLineId,BigDecimal(d.amount))!=null&&
+        return reviewBinding(target.organizationId,actor)!=null&&basis(d.organizationId,d.sourceId,d.bankLineId,BigDecimal(d.amount),d.movementKind)!=null&&
             jdbc.queryForObject("SELECT NOT EXISTS(SELECT 1 FROM finance_financing_receipt_proposal WHERE organization_id=? AND id=?)",
                 Boolean::class.java,d.organizationId,d.id)==true
     }

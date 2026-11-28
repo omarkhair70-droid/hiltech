@@ -24,14 +24,14 @@ import java.time.Clock
 import java.time.ZoneOffset
 import java.util.UUID
 
-data class FinancingReceiptBegin(val operationId:UUID,val financingSourceId:UUID,val bankStatementLineId:UUID,val amount:String)
+data class FinancingReceiptBegin(val operationId:UUID,val financingSourceId:UUID,val bankStatementLineId:UUID,val amount:String,val movementKind:String="RECEIPT")
 data class FinancingReceiptPrepare(val operationId:UUID,val evidenceId:UUID,val evidenceSha256:String)
 data class FinancingReceiptOperation(val operationId:UUID)
 data class FinancingSourceChoice(val id:UUID,val agreementReference:String,val funderReference:String,val financingKind:String,
     val currency:String,val remainingAmount:String)
-data class FinancingSourcePage(val organizationId:UUID,val offset:Int,val records:List<FinancingSourceChoice>,val hasMore:Boolean)
+data class FinancingSourcePage(val organizationId:UUID,val offset:Int,val records:List<FinancingSourceChoice>,val hasMore:Boolean,val movementKind:String="RECEIPT")
 data class FinancingBankChoice(val id:UUID,val reference:String,val bookedOn:String,val bankName:String,val currency:String,val availableAmount:String)
-data class FinancingBankPage(val organizationId:UUID,val sourceId:UUID,val offset:Int,val records:List<FinancingBankChoice>,val hasMore:Boolean)
+data class FinancingBankPage(val organizationId:UUID,val sourceId:UUID,val offset:Int,val records:List<FinancingBankChoice>,val hasMore:Boolean,val movementKind:String="RECEIPT")
 data class FinancingReceiptStatus(val draft:FinancingReceiptDraft,val state:String,val approvalRequestId:UUID?=null,
     val recordId:UUID?=null,val evidenceId:UUID?=null,val replayed:Boolean=false,
     val bankTransferInitiated:Boolean=false)
@@ -59,34 +59,39 @@ class FinanceFinancingReceiptService(private val jdbc:JdbcTemplate,private val s
             occurredAt=clock.instant(),correlationId=correlation,reason="SOURCE_BOUND_FINANCING_RECEIPT_NO_TRANSFER"))
     }
     @Transactional(readOnly=true)
-    fun sources(actor:UUID,org:UUID,offset:Int):FinancingSourcePage{
+    fun sources(actor:UUID,org:UUID,offset:Int,movement:String="RECEIPT"):FinancingSourcePage{
         requireAccess(actor,org,false)
         if(subject.reviewBinding(org,actor)==null||offset !in 0..1_000_000)unavailable()
-        val rows=jdbc.query("""SELECT f.id,f.agreement_reference,f.funder_reference,f.source_kind,f.currency,f.remaining_authorized_amount
+        val cap=when(movement){"RECEIPT"->"f.remaining_authorized_amount";"PRINCIPAL_REPAY"->"f.repayable_amount";else->unavailable()}
+        val rows=jdbc.query("""SELECT f.id,f.agreement_reference,f.funder_reference,f.source_kind,f.currency,$cap
             FROM finance_financing_receipt_balance f JOIN finance_gl_account g ON g.organization_id=f.organization_id AND g.id=f.control_account_id
-            WHERE f.organization_id=? AND f.remaining_authorized_amount>0 AND g.state='APPROVED'
+            WHERE f.organization_id=? AND $cap>0 AND g.state='APPROVED'
               AND g.account_kind=CASE WHEN f.source_kind='OWNER_CAPITAL' THEN 'EQUITY' ELSE 'OTHER_LIABILITY' END
               AND (g.currency IS NULL OR g.currency=f.currency)
             ORDER BY f.agreement_reference,f.id LIMIT 51 OFFSET ?""",{r,_->FinancingSourceChoice(r.getObject(1,UUID::class.java),
             r.getString(2),r.getString(3),r.getString(4),r.getString(5).trim(),r.getBigDecimal(6).stripTrailingZeros().toPlainString())},org,offset)
-        return FinancingSourcePage(org,offset,rows.take(50),rows.size>50)
+        return FinancingSourcePage(org,offset,rows.take(50),rows.size>50,movement)
     }
     @Transactional(readOnly=true)
-    fun banks(actor:UUID,org:UUID,source:UUID,offset:Int):FinancingBankPage{
+    fun banks(actor:UUID,org:UUID,source:UUID,offset:Int,movement:String="RECEIPT"):FinancingBankPage{
         requireAccess(actor,org,false)
         if(subject.reviewBinding(org,actor)==null||offset !in 0..1_000_000)unavailable()
+        val flow=when(movement){"RECEIPT"->"CREDIT";"PRINCIPAL_REPAY"->"DEBIT";else->unavailable()}
+        val cap=if(movement=="RECEIPT")"f.remaining_authorized_amount"
+            else "CASE WHEN f.source_kind IN('OWNER_LOAN','EXTERNAL_LOAN') THEN finance_financing_repayable_principal(f.organization_id,f.id,b.booked_on,ts.at_time) ELSE 0 END"
         val rows=jdbc.query("""SELECT b.id,b.external_transaction_id,b.booked_on,a.bank_name,b.currency,
-             least(f.remaining_authorized_amount,b.amount-coalesce(x.used,0)) AS available
+             least($cap,b.amount-coalesce(x.used,0)) AS available
             FROM finance_financing_receipt_balance f
             JOIN finance_gl_account g ON g.organization_id=f.organization_id AND g.id=f.control_account_id
-            JOIN finance_bank_statement_intake_line b ON b.organization_id=f.organization_id AND b.currency=f.currency AND b.flow='CREDIT'
+            JOIN finance_bank_statement_intake_line b ON b.organization_id=f.organization_id AND b.currency=f.currency AND b.flow=?
+            CROSS JOIN (SELECT ?::timestamptz AS at_time) ts
             LEFT JOIN LATERAL (SELECT sum(u.amount) AS used FROM finance_bank_committed_usage u
                 WHERE u.organization_id=b.organization_id AND u.bank_statement_line_id=b.id) x ON true
             JOIN finance_bank_account_register a ON a.organization_id=b.organization_id AND a.id=b.account_id AND a.state='APPROVED'
             JOIN finance_bank_statement_intake h ON h.organization_id=b.organization_id AND h.id=b.intake_id
             JOIN evidence e ON e.organization_id=h.organization_id AND e.id=h.statement_evidence_id
             JOIN evidence_upload_session u ON u.evidence_id=e.id
-            WHERE f.organization_id=? AND f.id=? AND f.remaining_authorized_amount>0 AND b.amount-coalesce(x.used,0)>0
+            WHERE f.organization_id=? AND f.id=? AND ($cap)>0 AND b.amount-coalesce(x.used,0)>0
               AND g.state='APPROVED' AND g.account_kind=CASE WHEN f.source_kind='OWNER_CAPITAL' THEN 'EQUITY' ELSE 'OTHER_LIABILITY' END
               AND (g.currency IS NULL OR g.currency=f.currency)
               AND b.booked_on<=? AND h.imported_at<=?
@@ -99,9 +104,9 @@ class FinanceFinancingReceiptService(private val jdbc:JdbcTemplate,private val s
               AND NOT EXISTS(SELECT 1 FROM finance_gl_opening_journal o WHERE o.organization_id=f.organization_id AND o.currency=f.currency AND b.booked_on<o.opening_date)
             ORDER BY b.booked_on DESC,b.id LIMIT 51 OFFSET ?""",{r,_->FinancingBankChoice(r.getObject(1,UUID::class.java),
             r.getString(2),r.getDate(3).toLocalDate().toString(),r.getString(4),r.getString(5).trim(),
-            r.getBigDecimal(6).stripTrailingZeros().toPlainString())},org,source,
+            r.getBigDecimal(6).stripTrailingZeros().toPlainString())},flow,clock.instant().atOffset(ZoneOffset.UTC),org,source,
             java.time.LocalDate.ofInstant(clock.instant(),ZoneOffset.UTC),clock.instant().atOffset(ZoneOffset.UTC),offset)
-        return FinancingBankPage(org,source,offset,rows.take(50),rows.size>50)
+        return FinancingBankPage(org,source,offset,rows.take(50),rows.size>50,movement)
     }
     @Transactional(readOnly=true)
     fun ownReceipts(actor:UUID,org:UUID):List<FinancingReceiptStatus>{
@@ -114,17 +119,18 @@ class FinanceFinancingReceiptService(private val jdbc:JdbcTemplate,private val s
         requireAccess(actor,org,false)
         if(subject.reviewBinding(org,actor)==null)unavailable()
         val amount=financingReceiptAmount(input.amount)?:unavailable()
+        if(input.movementKind !in setOf("RECEIPT","PRINCIPAL_REPAY"))unavailable()
         val target=UUID.nameUUIDFromBytes(("hiltech:financing-receipt-draft:"+input.operationId).toByteArray(Charsets.UTF_8))
-        val fingerprint=IdempotencyKeyContract.fingerprint(listOf(org,input.financingSourceId,input.bankStatementLineId,amount.toPlainString()).joinToString("|"))
+        val fingerprint=IdempotencyKeyContract.fingerprint((listOf<Any>(org,input.financingSourceId,input.bankStatementLineId,amount.toPlainString())+(if(input.movementKind=="RECEIPT")emptyList() else listOf(input.movementKind))).joinToString("|"))
         commands.execute(IdempotentCommandSpec(input.operationId,actor,"FINANCE_FINANCING_RECEIPT_DRAFTED",
             "FINANCE_FINANCING_RECEIPT",target,fingerprint,correlation)){
-            val first=subject.basis(org,input.financingSourceId,input.bankStatementLineId,amount)?:stale()
-            val d=FinancingReceiptDraft(target,org,input.financingSourceId,input.bankStatementLineId,amount.toPlainString(),first.currency,actor)
+            val first=subject.basis(org,input.financingSourceId,input.bankStatementLineId,amount,input.movementKind)?:stale()
+            val d=FinancingReceiptDraft(target,org,input.financingSourceId,input.bankStatementLineId,amount.toPlainString(),first.currency,actor,movementKind=input.movementKind)
             lock(d)
-            if(subject.basis(org,d.sourceId,d.bankLineId,amount)!=first||subject.reviewBinding(org,actor)==null)stale()
+            if(subject.basis(org,d.sourceId,d.bankLineId,amount,d.movementKind)!=first||subject.reviewBinding(org,actor)==null)stale()
             check(jdbc.update("""INSERT INTO finance_financing_receipt_draft(id,operation_id,organization_id,financing_source_id,
-                bank_statement_line_id,amount,currency,prepared_by_user_id,created_at) VALUES(?,?,?,?,?,?,?,?,?)""",
-                target,input.operationId,org,d.sourceId,d.bankLineId,amount,d.currency,actor,clock.instant().atOffset(ZoneOffset.UTC))==1)
+                bank_statement_line_id,amount,currency,prepared_by_user_id,created_at,movement_kind) VALUES(?,?,?,?,?,?,?,?,?,?)""",
+                target,input.operationId,org,d.sourceId,d.bankLineId,amount,d.currency,actor,clock.instant().atOffset(ZoneOffset.UTC),d.movementKind)==1)
             recordAudit(actor,target,"FINANCE_FINANCING_RECEIPT_DRAFTED",correlation)
             IdempotentCommandOutcome("FINANCE_FINANCING_RECEIPT_DRAFTED","""{"id":"$target"}""")
         }
@@ -141,9 +147,9 @@ class FinanceFinancingReceiptService(private val jdbc:JdbcTemplate,private val s
             if(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM finance_financing_receipt_proposal WHERE organization_id=? AND id=?)",
                 Boolean::class.java,org,id)==true)stale()
             check(jdbc.update("""INSERT INTO finance_financing_receipt_proposal(id,operation_id,organization_id,financing_source_id,
-                bank_statement_line_id,evidence_id,evidence_sha256,amount,currency,review_version,policy_key,prepared_by_user_id,created_at)
-                VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)""",id,input.operationId,org,d.sourceId,d.bankLineId,input.evidenceId,input.evidenceSha256,
-                BigDecimal(d.amount),d.currency,snap.version,snap.policyKey,actor,clock.instant().atOffset(ZoneOffset.UTC))==1)
+                bank_statement_line_id,evidence_id,evidence_sha256,amount,currency,review_version,policy_key,prepared_by_user_id,created_at,movement_kind)
+                VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",id,input.operationId,org,d.sourceId,d.bankLineId,input.evidenceId,input.evidenceSha256,
+                BigDecimal(d.amount),d.currency,snap.version,snap.policyKey,actor,clock.instant().atOffset(ZoneOffset.UTC),d.movementKind)==1)
             recordAudit(actor,id,"FINANCE_FINANCING_RECEIPT_PROPOSED",correlation)
             IdempotentCommandOutcome("FINANCE_FINANCING_RECEIPT_PROPOSED","""{"id":"$id"}""")
         }
@@ -182,9 +188,9 @@ class FinanceFinancingReceiptService(private val jdbc:JdbcTemplate,private val s
                   AND subject_version=? AND policy_key=? AND policy_version=? AND state='APPROVED')""",
                 Boolean::class.java,org,approval,FINANCING_RECEIPT_SUBJECT,id,snap.version,snap.policyKey,snap.policyVersion)!=true)stale()
             check(jdbc.update("""INSERT INTO finance_financing_receipt_record(id,operation_id,organization_id,proposal_id,financing_source_id,
-                bank_statement_line_id,evidence_id,approval_request_id,amount,currency,recorded_by_user_id,recorded_at,correlation_id)
-                VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)""",rid,op,org,id,d.sourceId,d.bankLineId,snap.evidenceId,approval,
-                BigDecimal(d.amount),d.currency,actor,clock.instant().atOffset(ZoneOffset.UTC),correlation)==1)
+                bank_statement_line_id,evidence_id,approval_request_id,amount,currency,recorded_by_user_id,recorded_at,correlation_id,movement_kind)
+                VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",rid,op,org,id,d.sourceId,d.bankLineId,snap.evidenceId,approval,
+                BigDecimal(d.amount),d.currency,actor,clock.instant().atOffset(ZoneOffset.UTC),correlation,d.movementKind)==1)
             recordAudit(actor,rid,"FINANCE_FINANCING_RECEIPT_RECORDED",correlation)
             IdempotentCommandOutcome("FINANCE_FINANCING_RECEIPT_RECORDED","""{"id":"$rid"}""")
         }
@@ -225,11 +231,11 @@ class FinanceFinancingReceiptController(private val service:FinanceFinancingRece
         val ctx=HiltechRequestContext.current(http);IdempotencyKeyContract.requireMatches(ctx.idempotencyKey,op);return ctx.correlationId
     }
     @GetMapping("/v1/finance/organizations/{orgId}/financing-receipts/source-choices")
-    fun sources(http:HttpServletRequest,@PathVariable orgId:UUID,@RequestParam(defaultValue="0") offset:Int)=
-        ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(service.sources(actor(http),orgId,offset))
+    fun sources(http:HttpServletRequest,@PathVariable orgId:UUID,@RequestParam(defaultValue="0") offset:Int,@RequestParam(defaultValue="RECEIPT") movementKind:String)=
+        ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(service.sources(actor(http),orgId,offset,movementKind))
     @GetMapping("/v1/finance/organizations/{orgId}/financing-receipts/bank-choices")
-    fun banks(http:HttpServletRequest,@PathVariable orgId:UUID,@RequestParam sourceId:UUID,@RequestParam(defaultValue="0") offset:Int)=
-        ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(service.banks(actor(http),orgId,sourceId,offset))
+    fun banks(http:HttpServletRequest,@PathVariable orgId:UUID,@RequestParam sourceId:UUID,@RequestParam(defaultValue="0") offset:Int,@RequestParam(defaultValue="RECEIPT") movementKind:String)=
+        ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(service.banks(actor(http),orgId,sourceId,offset,movementKind))
     @GetMapping("/v1/finance/organizations/{orgId}/financing-receipts/mine")
     fun mine(http:HttpServletRequest,@PathVariable orgId:UUID)=
         ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(service.ownReceipts(actor(http),orgId))

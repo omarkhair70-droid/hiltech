@@ -120,3 +120,18 @@ new source. Repayment preparation/approval selection and register display
 still require the application-layer follow-up; the feature is not activated.
 Interest, fees, capital withdrawals, revolving limits, historical loan
 opening schedules and physical-cash repayments are separate contracts.
+
+### V0153 native movement workflow
+
+The existing financing workspace now selects receipt or principal repayment,
+and selects only loans with posted principal remaining for the repayment
+action. Bank choices are same-currency debits with remaining shared
+capacity, further bounded by posted principal available for the booking
+date. The exact action is persisted in the draft/proposal/record and included
+in the repayment review fingerprint. Existing receipt fingerprints remain
+unchanged. The native review displays the action before the decision; the
+completion workspace rechecks the action along with the other source facts.
+The financing register shows recorded repayments, posted repayments,
+outstanding posted principal and remaining repayable principal for loans.
+This completes the application-layer wiring described above, not release
+verification. The financing feature remains disabled by default.

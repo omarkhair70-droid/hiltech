@@ -45,7 +45,7 @@ enum class FinanceCompletionKind(val label: String, val terminal: String) {
     PERIOD_CLOSE("إقفال فترة محاسبية","CLOSED"),
     CASH_ALLOCATION("تسجيل تخصيص تحصيل أو سداد","RECORDED"),
     CASH_CORRECTION("تسجيل تصحيح تخصيص","CORRECTED"),
-    FINANCING_RECEIPT("تسجيل استلام تمويل","RECORDED"),
+    FINANCING_RECEIPT("تسجيل حركة تمويل","RECORDED"),
 }
 
 /** Facts are from typed authoritative receipts, never editable client balances. */
@@ -116,8 +116,8 @@ private fun FinanceCashVoidReceiptDto.completionSource() = FinanceCompletionSour
 
 private fun FinancingReceiptStatusDto.completionSource()=FinanceCompletionSource(
     FinanceCompletionKind.FINANCING_RECEIPT,draft.id,draft.organizationId,state,approvalRequestId,recordId,
-    listOf(draft.sourceId,draft.bankLineId,evidenceId.orEmpty(),draft.amount,draft.currency,draft.financingKind.orEmpty()),
-    listOf(draft.funderReference.orEmpty(),draft.agreementReference.orEmpty(),
+    listOf(draft.sourceId,draft.bankLineId,evidenceId.orEmpty(),draft.amount,draft.currency,draft.financingKind.orEmpty(),draft.movementKind),
+    listOf(draft.movementKind,draft.funderReference.orEmpty(),draft.agreementReference.orEmpty(),
         draft.amount+" "+draft.currency,draft.bankReference.orEmpty()+" · "+draft.bookedOn.orEmpty()),
 )
 
@@ -307,7 +307,7 @@ private fun financeDailyTitle(kind: FinanceCompletionKind): String = when (kind)
     FinanceCompletionKind.PERIOD_CLOSE -> hiltechText("إقفال فترة محاسبية", "Close accounting period")
     FinanceCompletionKind.CASH_ALLOCATION -> hiltechText("تخصيص تحصيل أو سداد", "Record cash allocation")
     FinanceCompletionKind.CASH_CORRECTION -> hiltechText("تصحيح تخصيص مالي", "Record allocation correction")
-    FinanceCompletionKind.FINANCING_RECEIPT -> hiltechText("تسجيل استلام تمويل","Record financing receipt")
+    FinanceCompletionKind.FINANCING_RECEIPT -> hiltechText("تسجيل حركة تمويل","Record financing movement")
 }
 
 @Composable

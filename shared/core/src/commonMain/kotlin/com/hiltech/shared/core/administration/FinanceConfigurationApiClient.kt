@@ -30,6 +30,8 @@ private val bankMaskPattern = Regex("(?:[A-Za-z][A-Za-z0-9_-]{0,23}:)?[*]{2,12}[
     val treasuryInstrumentId: String?=null,
     val financingKind: String?=null,val financingAccountId: String?=null,val authorizedAmount: String?=null,
     val recordedAmount: String?=null,val postedAmount: String?=null,val remainingAuthorizedAmount: String?=null,
+    val repaymentRecordedAmount:String?=null,val repaymentPostedAmount:String?=null,
+    val postedPrincipalOutstanding:String?=null,val repayableAmount:String?=null,
 )
 @Serializable data class FinanceTreasuryInstrumentDto(val id:String,val name:String,val currency:String)
 @Serializable data class FinanceTreasuryInstrumentPageDto(val organizationId:String,val accountKind:String,

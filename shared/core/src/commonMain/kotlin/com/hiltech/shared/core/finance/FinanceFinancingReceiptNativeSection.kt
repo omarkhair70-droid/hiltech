@@ -46,6 +46,7 @@ import kotlinx.coroutines.launch
     var sources by remember(identity,org,installation){mutableStateOf<FinancingSourcePageDto?>(null)}
     var banks by remember(identity,org,installation){mutableStateOf<FinancingBankPageDto?>(null)}
     var recent by remember(identity,org,installation){mutableStateOf<List<FinancingReceiptStatusDto>>(emptyList())}
+    var movement by remember(identity,org,installation){mutableStateOf("RECEIPT")}
     var sourceId by remember(identity,org,installation){mutableStateOf("")}
     var bankId by remember(identity,org,installation){mutableStateOf("")}
     var amount by remember(identity,org,installation){mutableStateOf("")}
@@ -66,7 +67,7 @@ import kotlinx.coroutines.launch
             catch(_:Exception){failed=true}finally{busy=false}}
     }
     suspend fun refresh(){
-        sources=api.sources(org,0,installation)
+        sources=api.sources(org,0,installation,movement)
         recent=api.mine(org,installation)
         check(recent.all{it.draft.preparedBy.equals(identity,true)})
     }
@@ -77,9 +78,9 @@ import kotlinx.coroutines.launch
         finally{busy=false}
     }
     Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(12.dp)){
-        Text(hiltechText("استلام التمويل","Financing receipts"),style=MaterialTheme.typography.titleLarge)
-        Text(hiltechText("اختر مصدرًا معتمدًا وحركة بنك واردة مثبتة. الاستلام لا ينشئ تحويلًا ولا يسجل إيرادًا.",
-            "Select an approved agreement and a confirmed incoming bank movement. A receipt does not initiate a transfer or recognize revenue."))
+        Text(hiltechText("حركات التمويل","Financing movements"),style=MaterialTheme.typography.titleLarge)
+        Text(hiltechText("اختر اتفاق التمويل وحركة بنك مؤكدة. الاستلام والسداد يسجلان أثرًا مثبتًا ولا ينفذان تحويلًا.",
+            "Select a financing agreement and confirmed bank movement. Receipt and repayment record confirmed facts, never initiate transfers."))
         val active=current
         if(active==null){
             HiltechPanel(Modifier.fillMaxWidth()){
@@ -90,38 +91,46 @@ import kotlinx.coroutines.launch
                         val loaded=api.status(org,s.draft.id,installation)
                         check(loaded.draft.preparedBy.equals(identity,true));clearAttachment();current=loaded
                     }}){Column(Modifier.fillMaxWidth()){Text(s.draft.funderReference.orEmpty()+" · "+s.draft.amount+" "+s.draft.currency)
-                        Text(s.draft.agreementReference.orEmpty()+" · "+financingStateLabel(s.state),style=MaterialTheme.typography.bodySmall)}}
+                        Text((if(s.draft.movementKind=="PRINCIPAL_REPAY")hiltechText("سداد أصل قرض","Principal repayment")else hiltechText("استلام تمويل","Receipt"))+" · "+s.draft.agreementReference.orEmpty()+" · "+financingStateLabel(s.state),style=MaterialTheme.typography.bodySmall)}}
                 }
                 TextButton(enabled=!busy&&pendingBegin==null,onClick={act{refresh();sourceId="";bankId="";banks=null}}){
                     Text(hiltechText("تحديث السجلات","Refresh records"))}
             }
             HiltechPanel(Modifier.fillMaxWidth()){
-                Text(hiltechText("تجهيز استلام جديد","Prepare a new receipt"),style=MaterialTheme.typography.titleMedium)
+                Text(hiltechText("تجهيز حركة جديدة","Prepare a financing movement"),style=MaterialTheme.typography.titleMedium)
                 val editable=!busy&&pendingBegin==null
-                val page=sources
+                Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                    listOf("RECEIPT","PRINCIPAL_REPAY").forEach{kind->
+                        OutlinedButton(enabled=editable&&movement!=kind,onClick={
+                            movement=kind;sourceId="";bankId="";amount="";banks=null;sources=null
+                            act{sources=api.sources(org,0,installation,kind)}
+                        }){Text(if(kind=="RECEIPT")hiltechText("استلام","Receipt")else hiltechText("سداد أصل قرض","Repay principal"))}
+                    }
+                }
+                val page=sources?.takeIf{it.movementKind==movement}
                 HiltechRecordPicker(hiltechText("اتفاق التمويل","Financing agreement"),sourceId,
                     page?.records.orEmpty().map{HiltechRecordChoice(it.id,it.funderReference,it.agreementReference+" · "+it.remainingAmount+" "+it.currency)},
-                    onChange={id->sourceId=id;bankId="";banks=null;amount="";act{banks=api.banks(org,id,0,installation)}},
+                    onChange={id->sourceId=id;bankId="";banks=null;amount="";act{banks=api.banks(org,id,0,installation,movement)}},
                     allowKnownReference=false,allowClear=false,enabled=editable)
                 if(page!=null&&(page.hasMore||page.offset>0)){
                     Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                        TextButton(enabled=editable&&page.offset>0,onClick={act{sources=api.sources(org,(page.offset-50).coerceAtLeast(0),installation);sourceId="";bankId="";banks=null}}){Text(hiltechText("السابق","Previous"))}
-                        TextButton(enabled=editable&&page.hasMore,onClick={act{sources=api.sources(org,page.offset+50,installation);sourceId="";bankId="";banks=null}}){Text(hiltechText("التالي","Next"))}
+                        TextButton(enabled=editable&&page.offset>0,onClick={act{sources=api.sources(org,(page.offset-50).coerceAtLeast(0),installation,movement);sourceId="";bankId="";banks=null}}){Text(hiltechText("السابق","Previous"))}
+                        TextButton(enabled=editable&&page.hasMore,onClick={act{sources=api.sources(org,page.offset+50,installation,movement);sourceId="";bankId="";banks=null}}){Text(hiltechText("التالي","Next"))}
                     }
                 }
                 val source=page?.records?.singleOrNull{it.id==sourceId}
                 source?.let{s->
                     HiltechKeyValue(hiltechText("نوع التمويل","Financing type"),financingTypeLabel(s.financingKind))
-                    HiltechKeyValue(hiltechText("المتبقي من الاتفاق","Agreement remaining"),s.remainingAmount+" "+s.currency)
-                    val bankPage=banks?.takeIf{it.sourceId==sourceId}
-                    HiltechRecordPicker(hiltechText("الحركة البنكية الواردة","Incoming bank movement"),bankId,
+                    HiltechKeyValue(if(movement=="RECEIPT")hiltechText("المتبقي من الاتفاق","Agreement remaining")else hiltechText("الأصل المتاح للسداد","Repayable principal"),s.remainingAmount+" "+s.currency)
+                    val bankPage=banks?.takeIf{it.sourceId==sourceId&&it.movementKind==movement}
+                    HiltechRecordPicker(if(movement=="RECEIPT")hiltechText("الحركة البنكية الواردة","Incoming bank movement")else hiltechText("الحركة البنكية الصادرة","Outgoing bank movement"),bankId,
                         bankPage?.records.orEmpty().filter{it.currency==s.currency}.map{HiltechRecordChoice(it.id,it.bankName+" · "+it.bookedOn,it.reference+" · "+it.availableAmount+" "+it.currency)},
                         onChange={bankId=it;amount=""},allowKnownReference=false,allowClear=false,enabled=editable)
                     if(bankPage==null||bankPage.records.isEmpty())Text(hiltechText("لا توجد حركة مؤكدة متاحة في الصفحة الحالية.","No eligible confirmed movement in this page."))
                     if(bankPage!=null&&(bankPage.hasMore||bankPage.offset>0)){
                         Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                            TextButton(enabled=editable&&bankPage.offset>0,onClick={act{banks=api.banks(org,s.id,(bankPage.offset-50).coerceAtLeast(0),installation);bankId=""}}){Text(hiltechText("السابق","Previous"))}
-                            TextButton(enabled=editable&&bankPage.hasMore,onClick={act{banks=api.banks(org,s.id,bankPage.offset+50,installation);bankId=""}}){Text(hiltechText("التالي","Next"))}
+                            TextButton(enabled=editable&&bankPage.offset>0,onClick={act{banks=api.banks(org,s.id,(bankPage.offset-50).coerceAtLeast(0),installation,movement);bankId=""}}){Text(hiltechText("السابق","Previous"))}
+                            TextButton(enabled=editable&&bankPage.hasMore,onClick={act{banks=api.banks(org,s.id,bankPage.offset+50,installation,movement);bankId=""}}){Text(hiltechText("التالي","Next"))}
                         }
                     }
                     bankPage?.records?.singleOrNull{it.id==bankId}?.let{b->
@@ -129,20 +138,21 @@ import kotlinx.coroutines.launch
                     }
                 }
                 OutlinedTextField(amount,{amount=it.take(25)},Modifier.fillMaxWidth(),enabled=editable,singleLine=true,
-                    label={Text(hiltechText("المبلغ المستلم","Receipt amount"))})
+                    label={Text(if(movement=="RECEIPT")hiltechText("المبلغ المستلم","Receipt amount")else hiltechText("أصل القرض المسدد دون فوائد","Principal paid, excluding interest"))})
                 if(pendingBegin!=null)Text(hiltechText("نتيجة تجهيز المسودة غير محسومة؛ أعد نفس الطلب.","Draft result not confirmed; retry the same request."))
                 val ready=source!=null&&banks?.records?.any{it.id==bankId&&it.currency==source.currency}==true&&settlementCanonicalAmount(amount)!=null
                 Button(enabled=!busy&&(ready||pendingBegin!=null),onClick={
-                    val input=pendingBegin?:FinancingReceiptBeginDto(newOperationId(),sourceId,bankId,amount).also{pendingBegin=it}
+                    val input=pendingBegin?:FinancingReceiptBeginDto(newOperationId(),sourceId,bankId,amount,movement).also{pendingBegin=it}
                     act{val d=api.begin(org,input,installation);check(d.preparedBy.equals(identity,true))
                         current=api.status(org,d.id,installation);pendingBegin=null;clearAttachment()}
-                }){Text(if(pendingBegin==null)hiltechText("حفظ مسودة الاستلام","Save receipt draft") else hiltechText("إعادة نفس الطلب","Retry same request"))}
+                }){Text(if(pendingBegin==null)hiltechText("حفظ مسودة الحركة","Save movement draft") else hiltechText("إعادة نفس الطلب","Retry same request"))}
             }
         } else {
             val d=active.draft
             HiltechPanel(Modifier.fillMaxWidth()){
                 Text(d.funderReference.orEmpty(),style=MaterialTheme.typography.titleMedium)
                 Text(d.amount+" "+d.currency,style=MaterialTheme.typography.headlineSmall)
+                HiltechKeyValue(hiltechText("نوع الحركة","Movement"),if(d.movementKind=="PRINCIPAL_REPAY")hiltechText("سداد أصل قرض","Principal repayment")else hiltechText("استلام تمويل","Receipt"))
                 HiltechKeyValue(hiltechText("الحالة","Status"),financingStateLabel(active.state))
                 HiltechKeyValue(hiltechText("الاتفاق","Agreement"),d.agreementReference.orEmpty())
                 HiltechKeyValue(hiltechText("الحركة البنكية","Bank reference"),d.bankReference.orEmpty()+" · "+d.bookedOn.orEmpty())
@@ -152,7 +162,7 @@ import kotlinx.coroutines.launch
                     OutlinedButton(enabled=!busy&&reserveOp==null,onClick={act{
                         val picked=pickDocument()
                         if(picked!=null){check(financingFileValid(picked));file=picked;proof=null}
-                    }}){Text(hiltechText("اختيار مستند الاستلام","Choose receipt proof"))}
+                    }}){Text(hiltechText("اختيار مستند الحركة","Choose movement proof"))}
                     file?.let{f->
                         Text(f.originalFileName+" · "+f.bytes.size+" B")
                         if(proof==null)Button(enabled=!busy,onClick={
