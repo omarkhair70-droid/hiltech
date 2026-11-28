@@ -263,7 +263,7 @@ UNION ALL
 SELECT r.organization_id,'FINANCING_RECEIPT',r.id,
  CASE WHEN f.source_kind='OWNER_CAPITAL' THEN 'FC' ELSE 'FL' END,NULL::uuid,r.approval_request_id,
  r.amount,r.currency,r.recorded_at,'BANK',b.account_id,a.bank_name || ' · ' || a.masked_account_reference,
- f.id,f.funder_reference,NULL::uuid,g.id,f.control_account_id,NULL::uuid,NULL::uuid,NULL::varchar
+ f.id,f.funder_reference::varchar(160),NULL::uuid,g.id,f.control_account_id,NULL::uuid,NULL::uuid,NULL::varchar
 FROM finance_financing_receipt_record r
 JOIN finance_financing_source f ON f.organization_id=r.organization_id AND f.id=r.financing_source_id
 JOIN finance_bank_statement_intake_line b ON b.organization_id=r.organization_id AND b.id=r.bank_statement_line_id
