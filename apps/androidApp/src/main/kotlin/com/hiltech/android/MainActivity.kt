@@ -640,6 +640,8 @@ class MainActivity : ComponentActivity() {
                                 apis = hiltechApplication.financeEvidenceReadApis,
                                 reviewPreparationEnabled = financeOperationsAvailable(),
                                 newOperationId = { UUID.randomUUID().toString() },
+                                financingEvidence = serviceEvidence,
+                                pickFinancingDocument = { serviceDocuments.pickDocument() },
                             ))
                         }
                         if (operationAvailable(ProductOperation.PROCUREMENT_SUPPLIER_INVOICES)) {

@@ -45,6 +45,7 @@ enum class FinanceCompletionKind(val label: String, val terminal: String) {
     PERIOD_CLOSE("إقفال فترة محاسبية","CLOSED"),
     CASH_ALLOCATION("تسجيل تخصيص تحصيل أو سداد","RECORDED"),
     CASH_CORRECTION("تسجيل تصحيح تخصيص","CORRECTED"),
+    FINANCING_RECEIPT("تسجيل استلام تمويل","RECORDED"),
 }
 
 /** Facts are from typed authoritative receipts, never editable client balances. */
@@ -113,6 +114,13 @@ private fun FinanceCashVoidReceiptDto.completionSource() = FinanceCompletionSour
     listOf("تصحيح تخصيص سابق","المبلغ: $amount $currency","التخصيص الأصلي: $originalAllocationId","حركة البنك: $bankStatementLineId"),
 )
 
+private fun FinancingReceiptStatusDto.completionSource()=FinanceCompletionSource(
+    FinanceCompletionKind.FINANCING_RECEIPT,draft.id,draft.organizationId,state,approvalRequestId,recordId,
+    listOf(draft.sourceId,draft.bankLineId,evidenceId.orEmpty(),draft.amount,draft.currency,draft.financingKind.orEmpty()),
+    listOf(draft.funderReference.orEmpty(),draft.agreementReference.orEmpty(),
+        draft.amount+" "+draft.currency,draft.bankReference.orEmpty()+" · "+draft.bookedOn.orEmpty()),
+)
+
 fun financeCompletionReady(source: FinanceCompletionSource, org: String): Boolean =
     source.org.equals(org, ignoreCase = true) &&
         financeLookupIdIsUuid(source.id) &&
@@ -132,6 +140,7 @@ suspend fun financeCompletionQueue(
         FinanceCompletionKind.PERIOD_CLOSE -> apis.periodClose.operatorQueue(org, installation).map { it.completionSource() }
         FinanceCompletionKind.CASH_ALLOCATION -> apis.allocation.operatorQueue(org,installation).map {it.completionSource()}
         FinanceCompletionKind.CASH_CORRECTION -> apis.allocationCorrection.operatorQueue(org,installation).map {it.completionSource()}
+        FinanceCompletionKind.FINANCING_RECEIPT -> apis.financing.operatorQueue(org,installation).map{it.completionSource()}
     }
     check(result.all { it.kind == kind && financeCompletionReady(it,org) })
     return result
@@ -152,6 +161,7 @@ suspend fun financeCompletionRead(
         FinanceCompletionKind.PERIOD_CLOSE -> apis.periodClose.status(org,id,installation).completionSource()
         FinanceCompletionKind.CASH_ALLOCATION -> apis.allocation.status(org,id,installation).completionSource()
         FinanceCompletionKind.CASH_CORRECTION -> apis.allocationCorrection.status(org,id,installation).completionSource()
+        FinanceCompletionKind.FINANCING_RECEIPT -> apis.financing.status(org,id,installation).completionSource()
     }
     check(source.org.equals(org,ignoreCase=true) && source.id.equals(id,ignoreCase=true) &&
         source.kind == kind)
@@ -178,6 +188,7 @@ suspend fun financeCompleteApprovedSource(
         FinanceCompletionKind.CASH_ALLOCATION -> apis.allocation.record(org,expected.id,operationId,installation).also {
             check(it.cashAllocatedToAccountingSource && !it.moneyTransferredByHiltech && !it.bankReconciled)
         }.completionSource()
+        FinanceCompletionKind.FINANCING_RECEIPT -> apis.financing.record(org,expected.id,operationId,installation).completionSource()
         FinanceCompletionKind.CASH_CORRECTION -> apis.allocationCorrection.record(org,expected.id,operationId,installation).also {
             check(it.originalRecordPreserved && !it.originalMatchStillEffective && !it.bankRefundInitiated && !it.generalLedgerReversed)
         }.completionSource()
@@ -267,7 +278,7 @@ internal fun financeDailyAmount(source: FinanceCompletionSource): String? {
         FinanceCompletionKind.AP_JOURNAL, FinanceCompletionKind.AR_JOURNAL -> 3
         FinanceCompletionKind.FUNDING -> 4
         FinanceCompletionKind.SETTLEMENT, FinanceCompletionKind.REIMBURSEMENT,
-        FinanceCompletionKind.CASH_ALLOCATION -> 3
+        FinanceCompletionKind.CASH_ALLOCATION,FinanceCompletionKind.FINANCING_RECEIPT -> 3
         FinanceCompletionKind.CASH_CORRECTION -> 4
         else -> return null
     }
@@ -296,6 +307,7 @@ private fun financeDailyTitle(kind: FinanceCompletionKind): String = when (kind)
     FinanceCompletionKind.PERIOD_CLOSE -> hiltechText("إقفال فترة محاسبية", "Close accounting period")
     FinanceCompletionKind.CASH_ALLOCATION -> hiltechText("تخصيص تحصيل أو سداد", "Record cash allocation")
     FinanceCompletionKind.CASH_CORRECTION -> hiltechText("تصحيح تخصيص مالي", "Record allocation correction")
+    FinanceCompletionKind.FINANCING_RECEIPT -> hiltechText("تسجيل استلام تمويل","Record financing receipt")
 }
 
 @Composable

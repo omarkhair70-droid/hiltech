@@ -64,3 +64,20 @@ review policy are reused, and the financing-specific gate defaults OFF
 automatically created. The native selection, attachment and completion UI
 must still be wired to these endpoints and verified before activation. Loan
 repayments, opening schedules and correction handling remain out of scope.
+
+## Native receipt preparation and completion
+
+The existing Finance Review workspace exposes a financing receipt tab only
+when the source-owned preparer endpoint confirms access. It selects existing
+financing agreements and eligible bank credits from paged company records,
+resumes the preparer's last 100 saved receipts, uses the shared Android and
+Desktop document picker and canonical signed upload, and requests independent
+review of the finalized proof. No manual UUID entry or balance editing is
+needed for new receipt preparation. The daily accounting completion queue
+uses the existing exact-source reread and idempotent recording contract.
+Posting remains a separate action in the settlement ledger.
+
+The financing gate remains OFF. Reviewers still need a dedicated source-detail
+and protected-document decision surface; the generic Inbox currently does
+not expose a financing-specific decision UI. End-to-end approval, recovery
+after process loss, and real-device visual verification remain release gates.

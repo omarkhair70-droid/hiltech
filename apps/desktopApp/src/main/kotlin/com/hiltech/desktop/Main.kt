@@ -3208,6 +3208,8 @@ fun main() {
                                 apis = runtime.financeEvidenceReadApis,
                                 reviewPreparationEnabled = financeOperationsAvailable(),
                                 newOperationId = { java.util.UUID.randomUUID().toString() },
+                                financingEvidence = serviceEvidence,
+                                pickFinancingDocument = { serviceDocuments.pickDocument() },
                             ))
                         }
                         if (operationAvailable(ProductOperation.PROCUREMENT_SUPPLIER_INVOICES)) {

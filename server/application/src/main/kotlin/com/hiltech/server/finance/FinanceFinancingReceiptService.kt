@@ -27,6 +27,11 @@ import java.util.UUID
 data class FinancingReceiptBegin(val operationId:UUID,val financingSourceId:UUID,val bankStatementLineId:UUID,val amount:String)
 data class FinancingReceiptPrepare(val operationId:UUID,val evidenceId:UUID,val evidenceSha256:String)
 data class FinancingReceiptOperation(val operationId:UUID)
+data class FinancingSourceChoice(val id:UUID,val agreementReference:String,val funderReference:String,val financingKind:String,
+    val currency:String,val remainingAmount:String)
+data class FinancingSourcePage(val organizationId:UUID,val offset:Int,val records:List<FinancingSourceChoice>,val hasMore:Boolean)
+data class FinancingBankChoice(val id:UUID,val reference:String,val bookedOn:String,val bankName:String,val currency:String,val availableAmount:String)
+data class FinancingBankPage(val organizationId:UUID,val sourceId:UUID,val offset:Int,val records:List<FinancingBankChoice>,val hasMore:Boolean)
 data class FinancingReceiptStatus(val draft:FinancingReceiptDraft,val state:String,val approvalRequestId:UUID?=null,
     val recordId:UUID?=null,val evidenceId:UUID?=null,val replayed:Boolean=false,
     val bankTransferInitiated:Boolean=false)
@@ -52,6 +57,56 @@ class FinanceFinancingReceiptService(private val jdbc:JdbcTemplate,private val s
     private fun recordAudit(actor:UUID,id:UUID,action:String,correlation:String){
         audit.append(AuditEventRecord(actorUserId=actor,action=action,targetType="FINANCE_FINANCING_RECEIPT",targetId=id,
             occurredAt=clock.instant(),correlationId=correlation,reason="SOURCE_BOUND_FINANCING_RECEIPT_NO_TRANSFER"))
+    }
+    @Transactional(readOnly=true)
+    fun sources(actor:UUID,org:UUID,offset:Int):FinancingSourcePage{
+        requireAccess(actor,org,false)
+        if(subject.reviewBinding(org,actor)==null||offset !in 0..1_000_000)unavailable()
+        val rows=jdbc.query("""SELECT f.id,f.agreement_reference,f.funder_reference,f.source_kind,f.currency,f.remaining_authorized_amount
+            FROM finance_financing_receipt_balance f JOIN finance_gl_account g ON g.organization_id=f.organization_id AND g.id=f.control_account_id
+            WHERE f.organization_id=? AND f.remaining_authorized_amount>0 AND g.state='APPROVED'
+              AND g.account_kind=CASE WHEN f.source_kind='OWNER_CAPITAL' THEN 'EQUITY' ELSE 'OTHER_LIABILITY' END
+              AND (g.currency IS NULL OR g.currency=f.currency)
+            ORDER BY f.agreement_reference,f.id LIMIT 51 OFFSET ?""",{r,_->FinancingSourceChoice(r.getObject(1,UUID::class.java),
+            r.getString(2),r.getString(3),r.getString(4),r.getString(5).trim(),r.getBigDecimal(6).stripTrailingZeros().toPlainString())},org,offset)
+        return FinancingSourcePage(org,offset,rows.take(50),rows.size>50)
+    }
+    @Transactional(readOnly=true)
+    fun banks(actor:UUID,org:UUID,source:UUID,offset:Int):FinancingBankPage{
+        requireAccess(actor,org,false)
+        if(subject.reviewBinding(org,actor)==null||offset !in 0..1_000_000)unavailable()
+        val rows=jdbc.query("""SELECT b.id,b.external_transaction_id,b.booked_on,a.bank_name,b.currency,
+             least(f.remaining_authorized_amount,x.unallocated_amount) AS available
+            FROM finance_financing_receipt_balance f
+            JOIN finance_gl_account g ON g.organization_id=f.organization_id AND g.id=f.control_account_id
+            JOIN finance_bank_allocation_exception x ON x.organization_id=f.organization_id AND x.currency=f.currency AND x.flow='CREDIT'
+            JOIN finance_bank_statement_intake_line b ON b.organization_id=x.organization_id AND b.id=x.bank_line_id
+            JOIN finance_bank_account_register a ON a.organization_id=b.organization_id AND a.id=b.account_id AND a.state='APPROVED'
+            JOIN finance_bank_statement_intake h ON h.organization_id=b.organization_id AND h.id=b.intake_id
+            JOIN evidence e ON e.organization_id=h.organization_id AND e.id=h.statement_evidence_id
+            JOIN evidence_upload_session u ON u.evidence_id=e.id
+            WHERE f.organization_id=? AND f.id=? AND f.remaining_authorized_amount>0 AND x.unallocated_amount>0
+              AND g.state='APPROVED' AND g.account_kind=CASE WHEN f.source_kind='OWNER_CAPITAL' THEN 'EQUITY' ELSE 'OTHER_LIABILITY' END
+              AND (g.currency IS NULL OR g.currency=f.currency)
+              AND b.booked_on<=? AND h.imported_at<=?
+              AND e.target_type='FINANCE_BANK_STATEMENT_INTAKE' AND e.target_id=h.proposal_id
+              AND e.storage_state='READY' AND u.state='READY' AND e.finalized_at IS NOT NULL AND u.finalized_at IS NOT NULL
+              AND e.object_key_ref IS NOT NULL AND e.sha256=h.statement_sha256 AND e.sha256=u.expected_sha256
+              AND e.size_bytes=u.expected_size_bytes AND e.classification_code='HIGHLY_RESTRICTED' AND e.client_visibility_mode='INTERNAL_ONLY'
+              AND e.evidence_type_code='FINANCE_BANK_STATEMENT_INTAKE' AND e.security_scan_class='BANK_CANONICAL_CSV' AND e.content_type='text/csv'
+              AND NOT EXISTS(SELECT 1 FROM finance_bank_reconciliation_record r WHERE r.organization_id=b.organization_id AND r.intake_id=b.intake_id)
+              AND NOT EXISTS(SELECT 1 FROM finance_gl_opening_journal o WHERE o.organization_id=f.organization_id AND o.currency=f.currency AND b.booked_on<o.opening_date)
+            ORDER BY b.booked_on DESC,b.id LIMIT 51 OFFSET ?""",{r,_->FinancingBankChoice(r.getObject(1,UUID::class.java),
+            r.getString(2),r.getDate(3).toLocalDate().toString(),r.getString(4),r.getString(5).trim(),
+            r.getBigDecimal(6).stripTrailingZeros().toPlainString())},org,source,
+            java.time.LocalDate.ofInstant(clock.instant(),ZoneOffset.UTC),clock.instant().atOffset(ZoneOffset.UTC),offset)
+        return FinancingBankPage(org,source,offset,rows.take(50),rows.size>50)
+    }
+    @Transactional(readOnly=true)
+    fun ownReceipts(actor:UUID,org:UUID):List<FinancingReceiptStatus>{
+        requireAccess(actor,org,false)
+        return jdbc.query("""SELECT id FROM finance_financing_receipt_draft WHERE organization_id=? AND prepared_by_user_id=?
+            ORDER BY created_at DESC,id LIMIT 100""",{r,_->r.getObject(1,UUID::class.java)},org,actor).map{status(actor,org,it)}
     }
     @Transactional
     fun begin(actor:UUID,org:UUID,input:FinancingReceiptBegin,correlation:String):FinancingReceiptDraft{
@@ -168,6 +223,15 @@ class FinanceFinancingReceiptController(private val service:FinanceFinancingRece
     private fun correlation(http:HttpServletRequest,op:UUID):String{
         val ctx=HiltechRequestContext.current(http);IdempotencyKeyContract.requireMatches(ctx.idempotencyKey,op);return ctx.correlationId
     }
+    @GetMapping("/v1/finance/organizations/{orgId}/financing-receipts/source-choices")
+    fun sources(http:HttpServletRequest,@PathVariable orgId:UUID,@RequestParam(defaultValue="0") offset:Int)=
+        ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(service.sources(actor(http),orgId,offset))
+    @GetMapping("/v1/finance/organizations/{orgId}/financing-receipts/bank-choices")
+    fun banks(http:HttpServletRequest,@PathVariable orgId:UUID,@RequestParam sourceId:UUID,@RequestParam(defaultValue="0") offset:Int)=
+        ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(service.banks(actor(http),orgId,sourceId,offset))
+    @GetMapping("/v1/finance/organizations/{orgId}/financing-receipts/mine")
+    fun mine(http:HttpServletRequest,@PathVariable orgId:UUID)=
+        ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(service.ownReceipts(actor(http),orgId))
     @PostMapping("/v1/finance/organizations/{orgId}/financing-receipts")
     fun begin(http:HttpServletRequest,@PathVariable orgId:UUID,@RequestBody body:FinancingReceiptBegin)=
         service.begin(actor(http),orgId,body,correlation(http,body.operationId))

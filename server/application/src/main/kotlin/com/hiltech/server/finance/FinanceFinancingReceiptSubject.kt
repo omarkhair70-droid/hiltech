@@ -31,7 +31,9 @@ internal fun financingReviewVersion(vararg components:Any):Long =
             .toByteArray(Charsets.UTF_8)),0,8).long and Long.MAX_VALUE).coerceAtLeast(1L)
 
 data class FinancingReceiptDraft(val id:UUID,val organizationId:UUID,val sourceId:UUID,val bankLineId:UUID,
-    val amount:String,val currency:String,val preparedBy:UUID)
+    val amount:String,val currency:String,val preparedBy:UUID,
+    val agreementReference:String?=null,val funderReference:String?=null,val financingKind:String?=null,
+    val bankReference:String?=null,val bookedOn:String?=null)
 data class FinancingReceiptVerified(val draft:FinancingReceiptDraft,val evidenceId:UUID,val evidenceHash:String,
     val policyKey:String,val policyVersion:Int,val version:Long)
 data class FinancingReviewBinding(val policyKey:String,val policyVersion:Int,val reviewerId:UUID,val reviewerVersion:Long)
@@ -61,11 +63,16 @@ class FinanceFinancingReceiptSubject(private val jdbc:JdbcTemplate,private val a
         if(reviewer.organizationId!=org||approvals.actorMatchesAuthority(preparer,reviewer,now))return null
         return FinancingReviewBinding(key,p.versionNumber,reviewer.id,reviewer.version)
     }
-    fun draft(org:UUID,id:UUID):FinancingReceiptDraft?=jdbc.query("""SELECT * FROM finance_financing_receipt_draft
-        WHERE organization_id=? AND id=?""",{r,_->FinancingReceiptDraft(r.getObject("id",UUID::class.java),
+    fun draft(org:UUID,id:UUID):FinancingReceiptDraft?=jdbc.query("""SELECT d.*,f.agreement_reference,f.funder_reference,f.source_kind,
+           b.external_transaction_id,b.booked_on
+        FROM finance_financing_receipt_draft d JOIN finance_financing_source f ON f.organization_id=d.organization_id AND f.id=d.financing_source_id
+        JOIN finance_bank_statement_intake_line b ON b.organization_id=d.organization_id AND b.id=d.bank_statement_line_id
+        WHERE d.organization_id=? AND d.id=?""",{r,_->FinancingReceiptDraft(r.getObject("id",UUID::class.java),
         r.getObject("organization_id",UUID::class.java),r.getObject("financing_source_id",UUID::class.java),
         r.getObject("bank_statement_line_id",UUID::class.java),r.getBigDecimal("amount").stripTrailingZeros().toPlainString(),
-        r.getString("currency").trim(),r.getObject("prepared_by_user_id",UUID::class.java))},org,id).singleOrNull()
+        r.getString("currency").trim(),r.getObject("prepared_by_user_id",UUID::class.java),
+        r.getString("agreement_reference"),r.getString("funder_reference"),r.getString("source_kind"),
+        r.getString("external_transaction_id"),r.getDate("booked_on").toLocalDate().toString())},org,id).singleOrNull()
     fun basis(org:UUID,source:UUID,line:UUID,amount:BigDecimal):FinancingBankBasis?=jdbc.query("""
         SELECT f.currency,encode(sha256(convert_to(jsonb_build_array(f.id,f.source_kind,f.agreement_reference,
            f.funder_reference,f.currency,f.authorized_amount,f.control_account_id,f.authorization_reference)::text,'UTF8')),'hex') AS source_hash,
