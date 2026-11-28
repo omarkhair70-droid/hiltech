@@ -52,7 +52,7 @@ private fun deskKind(kind:String):String=when(kind) {
     "AP_REVERSAL" -> hiltechText("عكس قيد مورد","Supplier reversal")
     "BALANCES" -> hiltechText("أرصدة الحسابات","Account balances")
     "OPENING_BALANCE" -> hiltechText("قيد افتتاح","Opening journal")
-    "BANK_ALLOCATION","CASH_VOUCHER","BANK_VOID","EMPLOYEE_FUNDING","EMPLOYEE_RETURN","IMPREST_EXPENSE","EXPENSE_REIMBURSEMENT","PAYROLL_RECOVERY","PAYROLL_OPENING_PAYMENT" -> settlementLedgerTitle(kind)
+    "BANK_ALLOCATION","CASH_VOUCHER","BANK_VOID","FINANCING_RECEIPT","EMPLOYEE_FUNDING","EMPLOYEE_RETURN","IMPREST_EXPENSE","EXPENSE_REIMBURSEMENT","PAYROLL_RECOVERY","PAYROLL_OPENING_PAYMENT" -> settlementLedgerTitle(kind)
     in payrollDeskSources -> payrollGlTitle(kind)
     else -> hiltechText("القيود","Journal entries")
 }
@@ -303,6 +303,7 @@ private fun DeskRecordedPosition(data:FinanceDeskBalancesDto) {
 private fun cashFlowCategoryLabel(category:String):String=when(category){
     "OPERATING"->hiltechText("تشغيلية","Operating")
     "INVESTING"->hiltechText("استثمارية","Investing")
+    "FINANCING"->hiltechText("تمويلية","Financing")
     "ACCOUNTING_ADJUSTMENT"->hiltechText("تصحيح محاسبي — ليس تحويلًا","Accounting adjustment — not a transfer")
     else->hiltechText("تحتاج تصنيفًا","Needs classification")
 }

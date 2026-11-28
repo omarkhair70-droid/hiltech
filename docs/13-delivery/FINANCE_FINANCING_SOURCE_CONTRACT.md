@@ -27,3 +27,21 @@ allocation capacity, separate principal repayments and GL posting against
 the approved source; historical loan schedules and cash handling require
 their own source contracts. Do not report a live balance until these flows
 are integrated and verified.
+
+## V0150: recorded bank receipts and ledger projection
+
+The immutable proposal/receipt tables require an exact independently approved
+receipt, verified restricted financing proof, an imported same-currency bank
+credit after cutover, and both agreement and shared bank capacity. The
+existing reconciliation signature includes financing receipts, with no late
+matches to signed statements. The normal settlement journal posts the
+approved bank asset debit and the source's equity or loan liability credit.
+The accounting desk classifies these posted movements as FINANCING, not
+revenue. Setup exposes separate recorded, posted and remaining agreement
+amounts; these are not the loan principal outstanding.
+
+The receipt preparation, evidence upload target, approval subject resolver
+and native signed-recording controls are still follow-up work; the database
+contract is not an operational receipt entry workflow yet. Loan repayments,
+historical loan schedules, cash receipts and corrections are not implemented
+by this migration.

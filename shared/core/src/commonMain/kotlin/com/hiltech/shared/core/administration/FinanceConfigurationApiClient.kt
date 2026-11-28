@@ -29,6 +29,7 @@ private val bankMaskPattern = Regex("(?:[A-Za-z][A-Za-z0-9_-]{0,23}:)?[*]{2,12}[
     val currency: String?=null,val startDate: String?=null,val endDate: String?=null,
     val treasuryInstrumentId: String?=null,
     val financingKind: String?=null,val financingAccountId: String?=null,val authorizedAmount: String?=null,
+    val recordedAmount: String?=null,val postedAmount: String?=null,val remainingAuthorizedAmount: String?=null,
 )
 @Serializable data class FinanceTreasuryInstrumentDto(val id:String,val name:String,val currency:String)
 @Serializable data class FinanceTreasuryInstrumentPageDto(val organizationId:String,val accountKind:String,
@@ -188,7 +189,8 @@ class FinanceConfigurationApiClient(private val api: HiltechApiClient,
                     (if(kind=="FINANCING") financingControlKind(row.financingKind)!=null&&
                         row.financingAccountId?.let(::financeLookupIdIsUuid)==true&&
                         row.authorizedAmount?.let(::settlementCanonicalAmount)!=null&&row.currency?.let{currencyPattern.matches(it)}==true&&
-                        plain(row.code,2,64)&&plain(row.name,2,180)&&plain(row.authorizationReference,8,160)
+                        plain(row.code,2,64)&&plain(row.name,2,180)&&plain(row.authorizationReference,8,160)&&
+                        listOf(row.recordedAmount,row.postedAmount,row.remainingAuthorizedAmount).all{it!=null&&it.matches(Regex("[0-9]{1,18}([.][0-9]{1,6})?"))}
                      else row.financingKind==null&&row.financingAccountId==null&&row.authorizedAmount==null) })
         }
     }

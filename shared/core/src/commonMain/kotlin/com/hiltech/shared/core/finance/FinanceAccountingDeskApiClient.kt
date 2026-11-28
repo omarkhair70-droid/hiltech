@@ -77,7 +77,7 @@ private fun amount(value:String)=value.matches(Regex("[0-9]+([.][0-9]+)?"))
 private fun signedAmount(value:String)=amount(value.removePrefix("-"))
 private fun nonzero(value:String)=value.any{it in '1'..'9'}
 private val treasuryAccountKinds=setOf("BANK_ASSET","CASH_ASSET")
-private val cashFlowCategories=setOf("OPERATING","INVESTING","UNCLASSIFIED","ACCOUNTING_ADJUSTMENT")
+private val cashFlowCategories=setOf("OPERATING","INVESTING","FINANCING","UNCLASSIFIED","ACCOUNTING_ADJUSTMENT")
 
 internal fun financeDeskLedgerMatches(report:FinanceDeskLedgerDto,org:String,period:String,offset:Int):Boolean =
     report.organizationId.equals(org,true) && report.periodId.equals(period,true) && report.offset==offset &&
@@ -122,7 +122,7 @@ internal fun financeDeskBalancesMatches(data:FinanceDeskBalancesDto,org:String,p
             listOf(it.carriedNet,it.netMovement,it.closingNet).all(::signedAmount)} &&
         data.treasurySources.map{listOf(it.currency,it.accountKind,it.sourceKind,it.category)}.distinct().size==data.treasurySources.size &&
         data.treasurySources.all{s->s.sourceKind in data.includedSources&&s.sourceKind!="OPENING_BALANCE"&&
-            s.category in cashFlowCategories &&
+            s.category in cashFlowCategories && ((s.sourceKind=="FINANCING_RECEIPT")==(s.category=="FINANCING")) &&
             ((s.sourceKind in setOf("BANK_VOID","PAYROLL_VOID"))==(s.category=="ACCOUNTING_ADJUSTMENT")) &&
             amount(s.debits)&&amount(s.credits)&&data.treasury.any{it.currency==s.currency&&it.accountKind==s.accountKind}} &&
         data.cashFlow.map{it.currency}.distinct().size==data.cashFlow.size &&

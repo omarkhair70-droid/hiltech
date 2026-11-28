@@ -41,6 +41,7 @@ private data class SettlementAttempt(val intent:FinanceSettlementPostIntent,val 
 internal fun settlementLedgerTitle(type:String):String=when(type) {
     "BANK_ALLOCATION"->hiltechText("تخصيص بنكي","Bank allocation")
     "CASH_VOUCHER"->hiltechText("سند خزنة","Cash voucher")
+    "FINANCING_RECEIPT"->hiltechText("استلام تمويل","Financing receipt")
     "BANK_VOID"->hiltechText("عكس تخصيص سابق","Reverse an earlier allocation")
     "EMPLOYEE_FUNDING"->hiltechText("صرف سلفة أو عهدة","Employee advance or imprest funding")
     "EMPLOYEE_RETURN"->hiltechText("استرداد سلفة أو رد عهدة","Employee advance recovery or custody return")

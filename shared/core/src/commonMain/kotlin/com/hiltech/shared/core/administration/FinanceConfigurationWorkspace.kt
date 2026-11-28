@@ -166,6 +166,9 @@ fun FinanceConfigurationWorkspace(org: String,client: FinanceConfigurationApiCli
                     row.currency?.let { Text(it) }
                     row.financingKind?.let{Text(financingKindLabel(it))}
                     row.authorizedAmount?.let{HiltechKeyValue(hiltechText("المبلغ المعتمد — ليس رصيدًا","Authorized amount — not a balance"),it+" "+row.currency.orEmpty())}
+                    row.recordedAmount?.let{HiltechKeyValue(hiltechText("المستلم المثبت","Recorded receipts"),it+" "+row.currency.orEmpty())}
+                    row.postedAmount?.let{HiltechKeyValue(hiltechText("المستلم المرحّل","Posted receipts"),it+" "+row.currency.orEmpty())}
+                    row.remainingAuthorizedAmount?.let{HiltechKeyValue(hiltechText("المتبقي من الاتفاق","Remaining agreement amount"),it+" "+row.currency.orEmpty())}
                     if(row.financingAccountId!=null)Text(hiltechText("مرتبط بحساب حقوق ملكية أو التزام معتمد","Linked to an approved equity or liability account"))
                     HiltechKeyValue(hiltechText("الحالة","State"),configurationState(row.state))
                     HiltechKeyValue(hiltechText("مرجع اعتماد الشركة","Company authorization"),row.authorizationReference)

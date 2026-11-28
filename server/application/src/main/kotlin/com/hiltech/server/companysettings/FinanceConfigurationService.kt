@@ -50,6 +50,9 @@ data class FinanceConfigurationRecord(
     val financingKind: String? = null,
     val financingAccountId: UUID? = null,
     val authorizedAmount: String? = null,
+    val recordedAmount: String? = null,
+    val postedAmount: String? = null,
+    val remainingAuthorizedAmount: String? = null,
 )
 data class FinanceTreasuryInstrument(val id: UUID,val name: String,val currency: String)
 data class FinanceTreasuryInstrumentPage(val organizationId: UUID,val accountKind: String,
@@ -286,13 +289,16 @@ class FinanceConfigurationService(
                     r.getString("approved_company_period_reference"),startDate=r.getDate("date_start").toString(),
                     endDate=r.getDate("date_end").toString())
             }, *args)
-            FinanceConfigurationKind.FINANCING -> jdbc.query("""SELECT r.* FROM finance_financing_source r
+            FinanceConfigurationKind.FINANCING -> jdbc.query("""SELECT r.* FROM finance_financing_receipt_balance r
                 WHERE r.organization_id=?$predicate ORDER BY r.registered_at DESC,r.id LIMIT ? OFFSET ?""",{r,_ ->
                 FinanceConfigurationRecord(r.getObject("id",UUID::class.java),kind.name,"APPROVED",
                     r.getString("authorization_reference"),r.getString("agreement_reference"),r.getString("funder_reference"),
                     currency=r.getString("currency").trim(),financingKind=r.getString("source_kind"),
                     financingAccountId=r.getObject("control_account_id",UUID::class.java),
-                    authorizedAmount=r.getBigDecimal("authorized_amount").stripTrailingZeros().toPlainString())
+                    authorizedAmount=r.getBigDecimal("authorized_amount").stripTrailingZeros().toPlainString(),
+                    recordedAmount=r.getBigDecimal("recorded_amount").stripTrailingZeros().toPlainString(),
+                    postedAmount=r.getBigDecimal("posted_amount").stripTrailingZeros().toPlainString(),
+                    remainingAuthorizedAmount=r.getBigDecimal("remaining_authorized_amount").stripTrailingZeros().toPlainString())
             },*args)
             FinanceConfigurationKind.BANK -> jdbc.query("""SELECT r.* FROM finance_bank_account_register r
                 WHERE r.organization_id=?$predicate ORDER BY r.bank_name,r.masked_account_reference,r.id LIMIT ? OFFSET ?""", { r,_ ->

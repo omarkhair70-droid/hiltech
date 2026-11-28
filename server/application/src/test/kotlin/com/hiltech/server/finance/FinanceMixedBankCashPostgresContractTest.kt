@@ -2,6 +2,7 @@ package com.hiltech.server.finance
 
 import org.flywaydb.core.Flyway
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -1120,6 +1121,67 @@ class FinanceMixedBankCashPostgresContractTest {
            BigDecimal::class.java,org,historicalCustody)))
        assertEquals(0,desk.balances(org,period,true,true,false).rows.single{it.accountId==custodyGl}.closingDebit.toBigDecimal().compareTo(BigDecimal("40")))
        assertEquals(12L,jdbc.queryForObject("SELECT journal_count FROM finance_gl_period_close_source WHERE organization_id=? AND period_id=?",Long::class.java,org,period))
+
+       // Financing is independently approved bank credit, not customer receipt or income.
+       val capitalSource=UUID.randomUUID()
+       insert("""INSERT INTO finance_financing_source(id,operation_id,organization_id,source_kind,agreement_reference,
+           funder_reference,currency,authorized_amount,control_account_id,authorization_reference,registered_by_user_id,registered_at)
+           VALUES(?,?,?,'OWNER_CAPITAL','SYNTH-CAPITAL','Synthetic funder','EGP',100,?,'SYNTH-FINANCE-AUTH',?,?)""",
+           capitalSource,UUID.randomUUID(),org,equity,creator,t)
+       val loanSource=UUID.randomUUID()
+       val loanAccount=chart("OTHER_LIABILITY","FINANCING-LOAN")
+       insert("""INSERT INTO finance_financing_source(id,operation_id,organization_id,source_kind,agreement_reference,
+           funder_reference,currency,authorized_amount,control_account_id,authorization_reference,registered_by_user_id,registered_at)
+           VALUES(?,?,?,'OWNER_LOAN','SYNTH-LOAN','Synthetic lender','EGP',100,?,'SYNTH-FINANCE-AUTH',?,?)""",
+           loanSource,UUID.randomUUID(),org,loanAccount,creator,t)
+       fun recordFinancing(sourceId:UUID,bankLine:UUID,amount:BigDecimal,approvalType:String="FINANCE_FINANCING_RECEIPT"):UUID{
+           val proposal=UUID.randomUUID();val hash="8".repeat(64);val proof=evidence("FINANCE_FINANCING_RECEIPT",proposal,hash)
+           val policy="FINANCE_FINANCING_RECEIPT"
+           insert("""INSERT INTO finance_financing_receipt_proposal(id,operation_id,organization_id,financing_source_id,bank_statement_line_id,
+               evidence_id,evidence_sha256,amount,currency,review_version,policy_key,prepared_by_user_id,created_at)
+               VALUES(?,?,?,?,?,?,?,?,'EGP',1234,?,?,?)""",proposal,UUID.randomUUID(),org,sourceId,bankLine,proof,hash,amount,policy,issuer,t.plusHours(19))
+           val approved=approval(approvalType,proposal,1234,policy,issuer,t.plusHours(20))
+           val receipt=UUID.randomUUID()
+           insert("""INSERT INTO finance_financing_receipt_record(id,operation_id,organization_id,proposal_id,financing_source_id,bank_statement_line_id,
+               evidence_id,approval_request_id,amount,currency,recorded_by_user_id,recorded_at,correlation_id)
+               VALUES(?,?,?,?,?,?,?,?,?,'EGP',?,?,'synthetic-financing-receipt')""",receipt,UUID.randomUUID(),org,proposal,sourceId,bankLine,proof,approved,amount,bankImporter,t.plusHours(21))
+           return receipt
+       }
+       val beforeFinancing=desk.balances(org,period,true,true,false)
+       val priorMatch=jdbc.queryForObject("SELECT match_sha256 FROM finance_bank_reconciliation_snapshot WHERE organization_id=? AND intake_id=?",String::class.java,org,intake)
+       approval("FINANCE_FINANCING_RECEIPT",UUID.randomUUID(),1234,"FINANCE_FINANCING_RECEIPT",issuer,t.plusHours(20))
+       rejectedOpening{recordFinancing(capitalSource,actualBankIds[2],expense20)}
+       rejectedOpening{recordFinancing(capitalSource,actualBankIds[0],expense20)}
+       rejectedOpening{recordFinancing(capitalSource,actualBankIds[1],expense20,"FINANCE_EMPLOYEE_SETTLEMENT")}
+       rejectedOpening{recordFinancing(capitalSource,actualBankIds[1],BigDecimal("100.000001"))}
+       val receipt=recordFinancing(capitalSource,actualBankIds[1],BigDecimal("40"))
+       val receiptTwo=recordFinancing(loanSource,actualBankIds[1],BigDecimal("60"))
+       val capitalBalance=jdbc.queryForMap("SELECT recorded_amount,posted_amount,remaining_authorized_amount FROM finance_financing_receipt_balance WHERE organization_id=? AND id=?",org,capitalSource)
+       assertEquals(0,BigDecimal("40").compareTo(capitalBalance["recorded_amount"] as BigDecimal))
+       assertEquals(0,(capitalBalance["posted_amount"] as BigDecimal).signum())
+       assertEquals(0,BigDecimal("60").compareTo(capitalBalance["remaining_authorized_amount"] as BigDecimal))
+       assertNotEquals(priorMatch,jdbc.queryForObject("SELECT match_sha256 FROM finance_bank_reconciliation_snapshot WHERE organization_id=? AND intake_id=?",String::class.java,org,intake))
+       assertEquals(0,bank100.compareTo(jdbc.queryForObject("SELECT sum(amount) FROM finance_bank_committed_usage WHERE organization_id=? AND bank_statement_line_id=?",BigDecimal::class.java,org,actualBankIds[1])))
+       rejectedOpening{recordFinancing(loanSource,actualBankIds[1],BigDecimal("0.000001"))}
+       rejectedOpening{recordBankAllocation(actualBankIds[1],expense20,alternativeRecorder,arId,historicalAr["ledger_fingerprint_sha256"] as String,t.plusHours(22))}
+       fun postFinancing(id:UUID,kind:String,account:UUID,amount:BigDecimal){
+           val s=checkNotNull(settlementStore.source(org,"FINANCING_RECEIPT",id))
+           assertEquals(kind,s.sourceKind);assertEquals(bankGl,s.debitAccountId);assertEquals(account,s.creditAccountId)
+           assertEquals(0,amount.compareTo(s.amount.toBigDecimal()))
+           val req=FinanceSettlementPost(UUID.randomUUID(),"FINANCING_RECEIPT",id,kind,period,bankGl,account,s.amount,"EGP")
+           rejectedOpening{settlementStore.insert(org,journalRecorder,req.copy(creditAccountId=sales),s,UUID.randomUUID(),t.plusHours(22),"wrong-financing-class")}
+           settlementStore.insert(org,journalRecorder,req,s,UUID.randomUUID(),t.plusHours(22),"synthetic-financing-posting")
+           rejectedOpening{settlementStore.insert(org,journalRecorder,req.copy(operationId=UUID.randomUUID()),s,UUID.randomUUID(),t.plusHours(22),"duplicate-financing-posting")}
+       }
+       postFinancing(receipt,"FC",equity,BigDecimal("40"))
+       postFinancing(receiptTwo,"FL",loanAccount,BigDecimal("60"))
+       val afterFinancing=desk.balances(org,period,true,true,false)
+       assertTrue(afterFinancing.totals.single().balanced)
+       assertEquals(0,afterFinancing.totals.single().recognizedResult.toBigDecimal().compareTo(beforeFinancing.totals.single().recognizedResult.toBigDecimal()))
+       assertEquals(0,afterFinancing.cashFlow.single().categories.single{it.category=="FINANCING"}.net.toBigDecimal().compareTo(bank100))
+       assertTrue(afterFinancing.cashFlow.single().reconcilesToLedger)
+       assertEquals(0,BigDecimal("40").compareTo(jdbc.queryForObject("SELECT posted_amount FROM finance_financing_receipt_balance WHERE organization_id=? AND id=?",BigDecimal::class.java,org,capitalSource)))
+       assertEquals(14L,jdbc.queryForObject("SELECT journal_count FROM finance_gl_period_close_source WHERE organization_id=? AND period_id=?",Long::class.java,org,period))
      } finally { connection.rollback() }
    }
  }
