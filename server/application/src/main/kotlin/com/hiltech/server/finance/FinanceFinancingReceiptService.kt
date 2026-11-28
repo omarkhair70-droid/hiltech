@@ -1,0 +1,183 @@
+package com.hiltech.server.finance
+
+import com.hiltech.server.approval.ApprovalEngineService
+import com.hiltech.server.approval.ApprovalRequestState
+import com.hiltech.server.approval.ApprovalSubjectRef
+import com.hiltech.server.audit.AuditEventRecord
+import com.hiltech.server.audit.AuditEventWriter
+import com.hiltech.server.platform.HiltechRequestContext
+import com.hiltech.server.platform.IdempotencyKeyContract
+import com.hiltech.server.platform.IdempotentCommandExecutor
+import com.hiltech.server.platform.IdempotentCommandOutcome
+import com.hiltech.server.platform.IdempotentCommandSpec
+import com.hiltech.server.platform.ProductApiException
+import jakarta.servlet.http.HttpServletRequest
+import org.springframework.http.CacheControl
+import org.springframework.http.HttpStatus
+import org.springframework.http.ResponseEntity
+import org.springframework.jdbc.core.JdbcTemplate
+import org.springframework.stereotype.Service
+import org.springframework.transaction.annotation.Transactional
+import org.springframework.web.bind.annotation.*
+import java.math.BigDecimal
+import java.time.Clock
+import java.time.ZoneOffset
+import java.util.UUID
+
+data class FinancingReceiptBegin(val operationId:UUID,val financingSourceId:UUID,val bankStatementLineId:UUID,val amount:String)
+data class FinancingReceiptPrepare(val operationId:UUID,val evidenceId:UUID,val evidenceSha256:String)
+data class FinancingReceiptOperation(val operationId:UUID)
+data class FinancingReceiptStatus(val draft:FinancingReceiptDraft,val state:String,val approvalRequestId:UUID?=null,
+    val recordId:UUID?=null,val evidenceId:UUID?=null,val replayed:Boolean=false,
+    val bankTransferInitiated:Boolean=false)
+@Service
+class FinanceFinancingReceiptService(private val jdbc:JdbcTemplate,private val subject:FinanceFinancingReceiptSubject,
+    private val engine:ApprovalEngineService,private val commands:IdempotentCommandExecutor,
+    private val audit:AuditEventWriter,private val clock:Clock) {
+    private fun unavailable():Nothing=throw ProductApiException("FINANCE_FINANCING_RECEIPT_UNAVAILABLE",
+        "Current finance source, document or authority unavailable.",HttpStatus.NOT_FOUND)
+    private fun stale():Nothing=throw ProductApiException("FINANCE_FINANCING_RECEIPT_STALE",
+        "Financing agreement, bank capacity, proof or review changed.",HttpStatus.CONFLICT)
+    private fun requireAccess(actor:UUID,org:UUID,operator:Boolean){if(!subject.allowed(actor,org,operator))unavailable()}
+    private fun ownDraft(actor:UUID,org:UUID,id:UUID):FinancingReceiptDraft{
+        requireAccess(actor,org,false)
+        return subject.draft(org,id)?.takeIf{it.preparedBy==actor}?:unavailable()
+    }
+    private fun lock(d:FinancingReceiptDraft){
+        if(jdbc.query("SELECT id FROM finance_financing_source WHERE organization_id=? AND id=? FOR UPDATE",
+            {r,_->r.getObject(1,UUID::class.java)},d.organizationId,d.sourceId).singleOrNull()!=d.sourceId)stale()
+        if(jdbc.query("SELECT id FROM finance_bank_statement_intake_line WHERE organization_id=? AND id=? FOR UPDATE",
+            {r,_->r.getObject(1,UUID::class.java)},d.organizationId,d.bankLineId).singleOrNull()!=d.bankLineId)stale()
+    }
+    private fun recordAudit(actor:UUID,id:UUID,action:String,correlation:String){
+        audit.append(AuditEventRecord(actorUserId=actor,action=action,targetType="FINANCE_FINANCING_RECEIPT",targetId=id,
+            occurredAt=clock.instant(),correlationId=correlation,reason="SOURCE_BOUND_FINANCING_RECEIPT_NO_TRANSFER"))
+    }
+    @Transactional
+    fun begin(actor:UUID,org:UUID,input:FinancingReceiptBegin,correlation:String):FinancingReceiptDraft{
+        requireAccess(actor,org,false)
+        if(subject.reviewBinding(org,actor)==null)unavailable()
+        val amount=financingReceiptAmount(input.amount)?:unavailable()
+        val target=UUID.nameUUIDFromBytes(("hiltech:financing-receipt-draft:"+input.operationId).toByteArray(Charsets.UTF_8))
+        val fingerprint=IdempotencyKeyContract.fingerprint(listOf(org,input.financingSourceId,input.bankStatementLineId,amount.toPlainString()).joinToString("|"))
+        commands.execute(IdempotentCommandSpec(input.operationId,actor,"FINANCE_FINANCING_RECEIPT_DRAFTED",
+            "FINANCE_FINANCING_RECEIPT",target,fingerprint,correlation)){
+            val first=subject.basis(org,input.financingSourceId,input.bankStatementLineId,amount)?:stale()
+            val d=FinancingReceiptDraft(target,org,input.financingSourceId,input.bankStatementLineId,amount.toPlainString(),first.currency,actor)
+            lock(d)
+            if(subject.basis(org,d.sourceId,d.bankLineId,amount)!=first||subject.reviewBinding(org,actor)==null)stale()
+            check(jdbc.update("""INSERT INTO finance_financing_receipt_draft(id,operation_id,organization_id,financing_source_id,
+                bank_statement_line_id,amount,currency,prepared_by_user_id,created_at) VALUES(?,?,?,?,?,?,?,?,?)""",
+                target,input.operationId,org,d.sourceId,d.bankLineId,amount,d.currency,actor,clock.instant().atOffset(ZoneOffset.UTC))==1)
+            recordAudit(actor,target,"FINANCE_FINANCING_RECEIPT_DRAFTED",correlation)
+            IdempotentCommandOutcome("FINANCE_FINANCING_RECEIPT_DRAFTED","""{"id":"$target"}""")
+        }
+        return ownDraft(actor,org,target)
+    }
+    @Transactional
+    fun prepare(actor:UUID,org:UUID,id:UUID,input:FinancingReceiptPrepare,correlation:String):FinancingReceiptStatus{
+        val d=ownDraft(actor,org,id)
+        val fingerprint=IdempotencyKeyContract.fingerprint(listOf(org,id,input.evidenceId,input.evidenceSha256).joinToString("|"))
+        val result=commands.execute(IdempotentCommandSpec(input.operationId,actor,"FINANCE_FINANCING_RECEIPT_PROPOSED",
+            "FINANCE_FINANCING_RECEIPT",id,fingerprint,correlation)){
+            lock(d)
+            val snap=subject.verified(d,input.evidenceId,input.evidenceSha256)?:stale()
+            if(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM finance_financing_receipt_proposal WHERE organization_id=? AND id=?)",
+                Boolean::class.java,org,id)==true)stale()
+            check(jdbc.update("""INSERT INTO finance_financing_receipt_proposal(id,operation_id,organization_id,financing_source_id,
+                bank_statement_line_id,evidence_id,evidence_sha256,amount,currency,review_version,policy_key,prepared_by_user_id,created_at)
+                VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)""",id,input.operationId,org,d.sourceId,d.bankLineId,input.evidenceId,input.evidenceSha256,
+                BigDecimal(d.amount),d.currency,snap.version,snap.policyKey,actor,clock.instant().atOffset(ZoneOffset.UTC))==1)
+            recordAudit(actor,id,"FINANCE_FINANCING_RECEIPT_PROPOSED",correlation)
+            IdempotentCommandOutcome("FINANCE_FINANCING_RECEIPT_PROPOSED","""{"id":"$id"}""")
+        }
+        return status(actor,org,id).copy(replayed=result.replayed)
+    }
+    fun review(actor:UUID,org:UUID,id:UUID,op:UUID,correlation:String):FinancingReceiptStatus{
+        val d=ownDraft(actor,org,id)
+        val snap=subject.current(org,id)?:stale()
+        val ref=ApprovalSubjectRef(org,FINANCING_RECEIPT_SUBJECT,id,snap.version)
+        val old=engine.subjectStatus(ref,snap.policyKey)
+        if(old!=null)return FinancingReceiptStatus(d,old.state.name,old.approvalRequestId,evidenceId=snap.evidenceId,replayed=true)
+        val requested=engine.requestException(actorUserId=actor,operationId=op,subject=ref,policyKey=snap.policyKey,
+            reasonCode="FINANCE_FINANCING_RECEIPT_REVIEW",safeReasonSummary=null,correlationId=correlation,allowAuthorityBypass=false)
+        if(!requested.approvalRequired||requested.approvalRequestId==null||requested.state!=ApprovalRequestState.PENDING||
+            requested.policyKey!=snap.policyKey||requested.policyVersion!=snap.policyVersion)unavailable()
+        return FinancingReceiptStatus(d,"PENDING",requested.approvalRequestId,evidenceId=snap.evidenceId,replayed=requested.replayed)
+    }
+    @Transactional
+    fun record(actor:UUID,org:UUID,id:UUID,op:UUID,correlation:String):FinancingReceiptStatus{
+        requireAccess(actor,org,true)
+        val d=subject.draft(org,id)?:unavailable()
+        if(d.preparedBy==actor)unavailable()
+        val rid=UUID.nameUUIDFromBytes(("hiltech:financing-receipt-record:"+op).toByteArray(Charsets.UTF_8))
+        val fingerprint=IdempotencyKeyContract.fingerprint(listOf(org,id).joinToString("|"))
+        val outcome=commands.execute(IdempotentCommandSpec(op,actor,"FINANCE_FINANCING_RECEIPT_RECORDED",
+            "FINANCE_FINANCING_RECEIPT_RECORD",rid,fingerprint,correlation)){
+            lock(d)
+            val snap=subject.current(org,id)?:stale()
+            val approved=engine.subjectStatus(ApprovalSubjectRef(org,FINANCING_RECEIPT_SUBJECT,id,snap.version),snap.policyKey)
+                ?.takeIf{it.state==ApprovalRequestState.APPROVED&&it.subjectVersion==snap.version&&it.policyVersion==snap.policyVersion}?:unavailable()
+            val approval=approved.approvalRequestId?:unavailable()
+            check(jdbc.update("""INSERT INTO finance_financing_receipt_record(id,operation_id,organization_id,proposal_id,financing_source_id,
+                bank_statement_line_id,evidence_id,approval_request_id,amount,currency,recorded_by_user_id,recorded_at,correlation_id)
+                VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)""",rid,op,org,id,d.sourceId,d.bankLineId,snap.evidenceId,approval,
+                BigDecimal(d.amount),d.currency,actor,clock.instant().atOffset(ZoneOffset.UTC),correlation)==1)
+            recordAudit(actor,rid,"FINANCE_FINANCING_RECEIPT_RECORDED",correlation)
+            IdempotentCommandOutcome("FINANCE_FINANCING_RECEIPT_RECORDED","""{"id":"$rid"}""")
+        }
+        return status(actor,org,id).takeIf{it.recordId==rid}?.copy(replayed=outcome.replayed)?:stale()
+    }
+    @Transactional(readOnly=true)
+    fun status(actor:UUID,org:UUID,id:UUID):FinancingReceiptStatus{
+        val d=subject.draft(org,id)?:unavailable()
+        if(!(d.preparedBy==actor&&subject.allowed(actor,org,false))&&!subject.allowed(actor,org,true))unavailable()
+        jdbc.query("""SELECT id,approval_request_id,evidence_id FROM finance_financing_receipt_record WHERE organization_id=? AND proposal_id=?""",
+            {r,_->FinancingReceiptStatus(d,"RECORDED",r.getObject("approval_request_id",UUID::class.java),
+                r.getObject("id",UUID::class.java),r.getObject("evidence_id",UUID::class.java))},org,id).singleOrNull()?.let{return it}
+        val snap=subject.current(org,id)
+        if(snap==null){
+            val exists=jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM finance_financing_receipt_proposal WHERE organization_id=? AND id=?)",Boolean::class.java,org,id)==true
+            return FinancingReceiptStatus(d,if(exists)"STALE" else "DRAFT")
+        }
+        val a=engine.subjectStatus(ApprovalSubjectRef(org,FINANCING_RECEIPT_SUBJECT,id,snap.version),snap.policyKey)
+        return FinancingReceiptStatus(d,a?.state?.name?:"PROPOSED",a?.approvalRequestId,evidenceId=snap.evidenceId)
+    }
+    @Transactional(readOnly=true)
+    fun operatorQueue(actor:UUID,org:UUID):List<FinancingReceiptStatus>{
+        requireAccess(actor,org,true)
+        return jdbc.query("""SELECT d.id FROM finance_financing_receipt_draft d JOIN finance_financing_receipt_proposal p
+            ON p.organization_id=d.organization_id AND p.id=d.id WHERE d.organization_id=? AND d.prepared_by_user_id<>?
+            AND NOT EXISTS(SELECT 1 FROM finance_financing_receipt_record r WHERE r.organization_id=p.organization_id AND r.proposal_id=p.id)
+            AND EXISTS(SELECT 1 FROM approval_request a WHERE a.organization_id=p.organization_id AND a.subject_type=? AND a.subject_id=p.id
+                AND a.subject_version=p.review_version AND a.policy_key=p.policy_key AND a.state='APPROVED')
+            ORDER BY p.created_at,p.id LIMIT 100""",{r,_->r.getObject(1,UUID::class.java)},org,actor,FINANCING_RECEIPT_SUBJECT)
+            .map{status(actor,org,it)}.filter{it.state=="APPROVED"}
+    }
+}
+@RestController
+class FinanceFinancingReceiptController(private val service:FinanceFinancingReceiptService){
+    private fun actor(http:HttpServletRequest)=HiltechRequestContext.current(http).identityId?.let{runCatching{UUID.fromString(it)}.getOrNull()}
+        ?:throw ProductApiException("UNAUTHENTICATED","Finance identity required.",HttpStatus.UNAUTHORIZED)
+    private fun correlation(http:HttpServletRequest,op:UUID):String{
+        val ctx=HiltechRequestContext.current(http);IdempotencyKeyContract.requireMatches(ctx.idempotencyKey,op);return ctx.correlationId
+    }
+    @PostMapping("/v1/finance/organizations/{orgId}/financing-receipts")
+    fun begin(http:HttpServletRequest,@PathVariable orgId:UUID,@RequestBody body:FinancingReceiptBegin)=
+        service.begin(actor(http),orgId,body,correlation(http,body.operationId))
+    @PostMapping("/v1/finance/organizations/{orgId}/financing-receipts/{id}/prepare")
+    fun prepare(http:HttpServletRequest,@PathVariable orgId:UUID,@PathVariable id:UUID,@RequestBody body:FinancingReceiptPrepare)=
+        service.prepare(actor(http),orgId,id,body,correlation(http,body.operationId))
+    @PostMapping("/v1/finance/organizations/{orgId}/financing-receipts/{id}/request-review")
+    fun review(http:HttpServletRequest,@PathVariable orgId:UUID,@PathVariable id:UUID,@RequestBody body:FinancingReceiptOperation)=
+        service.review(actor(http),orgId,id,body.operationId,correlation(http,body.operationId))
+    @PostMapping("/v1/finance/organizations/{orgId}/financing-receipts/{id}/record")
+    fun record(http:HttpServletRequest,@PathVariable orgId:UUID,@PathVariable id:UUID,@RequestBody body:FinancingReceiptOperation)=
+        service.record(actor(http),orgId,id,body.operationId,correlation(http,body.operationId))
+    @GetMapping("/v1/finance/organizations/{orgId}/financing-receipts/{id}")
+    fun status(http:HttpServletRequest,@PathVariable orgId:UUID,@PathVariable id:UUID)=
+        ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(service.status(actor(http),orgId,id))
+    @GetMapping("/v1/finance/organizations/{orgId}/financing-receipts/operator-queue")
+    fun queue(http:HttpServletRequest,@PathVariable orgId:UUID)=
+        ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(service.operatorQueue(actor(http),orgId))
+}

@@ -45,3 +45,22 @@ and native signed-recording controls are still follow-up work; the database
 contract is not an operational receipt entry workflow yet. Loan repayments,
 historical loan schedules, cash receipts and corrections are not implemented
 by this migration.
+
+## V0151: receipt preparation, approval and private evidence API
+
+The pre-upload draft freezes the financing source, actual bank line, amount,
+currency and preparer. The existing canonical Evidence lifecycle reserves,
+verifies and serves a restricted PDF/PNG/JPEG against that exact draft.
+Preparation requires finalized evidence uploaded by the preparer, rechecks
+the actual bank statement, available source and bank capacity, and derives
+the approval version from immutable source fingerprints, bank evidence,
+receipt proof and the current company reviewer binding. The operator records
+only the approved exact proposal and cannot be the preparer. Recheck the source
+and bank under locks at record time; no new money transfer.
+
+The existing cash-allocation operational responsibilities and configured
+review policy are reused, and the financing-specific gate defaults OFF
+(`hiltech.finance.financing-receipt.enabled`). No new authority or policy is
+automatically created. The native selection, attachment and completion UI
+must still be wired to these endpoints and verified before activation. Loan
+repayments, opening schedules and correction handling remain out of scope.
