@@ -2788,6 +2788,9 @@ fun main() {
             val serviceReviews = remember(workspaceApi) {
                 com.hiltech.shared.core.service.HandoverReviewApiClient(workspaceApi)
             }
+            val financingReviews = remember(workspaceApi) {
+                com.hiltech.shared.core.finance.FinanceFinancingReviewApiClient(workspaceApi)
+            }
             val serviceEvidence = remember(workspaceApi) {
                 runtime.evidenceApiForSession(workspaceApi)
             }
@@ -2915,6 +2918,8 @@ fun main() {
                             inbox = sessionInbox,
                             approvals = sessionApprovals,
                             purchaseReviews = purchaseReviews,
+                            financingReviews = financingReviews,
+                            exportFinancingDocument = { name, type, bytes, digest -> serviceDocuments.exportDocument(name,type,bytes,digest) },
                             onReauthenticate = { signIn(true) },
                             installationId = runtime.physicalWarehouseInstallationId,
                             newOperationId = { java.util.UUID.randomUUID().toString() },

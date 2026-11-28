@@ -330,6 +330,9 @@ class MainActivity : ComponentActivity() {
             val serviceReviews = remember(workspaceApi) {
                 com.hiltech.shared.core.service.HandoverReviewApiClient(workspaceApi)
             }
+            val financingReviews = remember(workspaceApi) {
+                com.hiltech.shared.core.finance.FinanceFinancingReviewApiClient(workspaceApi)
+            }
             val serviceEvidence = remember(workspaceApi) {
                 hiltechApplication.evidenceApiForSession(workspaceApi)
             }
@@ -375,6 +378,8 @@ class MainActivity : ComponentActivity() {
                             inbox = sessionInbox,
                             approvals = sessionApprovals,
                             purchaseReviews = purchaseReviews,
+                            financingReviews = financingReviews,
+                            exportFinancingDocument = { name, type, bytes, digest -> serviceDocuments.exportDocument(name,type,bytes,digest) },
                             onReauthenticate = ::startReauthentication,
                             installationId = hiltechApplication.installationId,
                             newOperationId = { UUID.randomUUID().toString() },

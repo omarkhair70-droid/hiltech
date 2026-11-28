@@ -36,7 +36,7 @@ internal fun financingReceiptDraftMatches(d:FinancingReceiptDraftDto,org:String)
     d.bookedOn?.let(::financeValidCalendarDate)==true
 internal fun financingReceiptStatusMatches(s:FinancingReceiptStatusDto,org:String,id:String?=null):Boolean=
     financingReceiptDraftMatches(s.draft,org)&&(id==null||s.draft.id.equals(id,true))&&!s.bankTransferInitiated&&
-    s.state in setOf("DRAFT","PROPOSED","PENDING","APPROVED","REJECTED","CANCELLED","STALE","RECORDED")&&
+    s.state in setOf("DRAFT","PROPOSED","PENDING","APPROVED","REJECTED","CHANGE_REQUESTED","SUPERSEDED","CANCELLED","STALE","RECORDED")&&
     listOfNotNull(s.approvalRequestId,s.recordId,s.evidenceId).all(::financeLookupIdIsUuid)&&
     (s.state=="RECORDED")== (s.recordId!=null)&&
     (s.state !in setOf("PENDING","APPROVED","REJECTED","RECORDED")||s.approvalRequestId!=null)&&

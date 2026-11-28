@@ -81,3 +81,21 @@ The financing gate remains OFF. Reviewers still need a dedicated source-detail
 and protected-document decision surface; the generic Inbox currently does
 not expose a financing-specific decision UI. End-to-end approval, recovery
 after process loss, and real-device visual verification remain release gates.
+
+## V0152: assigned review and decision
+
+Financing requests in the existing Inbox use the current assigned-approval
+authorization and exact subject fingerprint. The reviewer can save the
+restricted PDF/image after the server verifies its actual byte length and
+SHA-256. The same native document export checks the digest on the device.
+Approval requires a source-bound verified delivery record for the same
+reviewer and request version even through the generic decision API. Delivery
+does not prove human inspection: the UI separately asks the reviewer to
+confirm that the agreement, bank movement, amount and proof were inspected.
+The standard approval decision endpoint retains recent authentication and
+idempotency. A rejected receipt requires a reason. The current reviewer can
+recover their recorded decision from the original approval reference.
+The financing bank picker calculates remaining capacity directly from the
+shared bank usage view rather than an unrelated exception projection.
+The financing receipt gate remains off pending full integration and visual
+verification; no new company permission, reviewer or live transfer is created.

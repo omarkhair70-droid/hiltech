@@ -43,6 +43,9 @@ import com.hiltech.shared.core.procurement.PurchaseOrderReviewApiClient
 import com.hiltech.shared.core.procurement.PurchaseOrderReviewWorkspace
 import com.hiltech.shared.core.procurement.PurchaseReviewCompletedDto
 import com.hiltech.shared.core.procurement.purchaseReviewState
+import com.hiltech.shared.core.finance.FinanceFinancingReviewApiClient
+import com.hiltech.shared.core.finance.FinanceFinancingReviewSection
+import com.hiltech.shared.core.finance.FinancingReviewCompletedDto
 import com.hiltech.shared.core.design.hiltechDateText
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -55,6 +58,7 @@ private data class InboxDetail(
     val item: InboxItemDto,
     val approval: ApprovalRequestDto?,
     val purchaseReceipt: PurchaseReviewCompletedDto? = null,
+    val financingReceipt: FinancingReviewCompletedDto? = null,
 )
 
 @Composable
@@ -66,6 +70,8 @@ fun InboxWorkspace(
     newOperationId: () -> String,
     purchaseReviews: PurchaseOrderReviewApiClient? = null,
     onReauthenticate: () -> Unit = {},
+    financingReviews: FinanceFinancingReviewApiClient? = null,
+    exportFinancingDocument: (suspend (String,String,ByteArray,String)->Boolean)? = null,
 ) = key(sessionScope, installationId) {
     val jobs = rememberCoroutineScope()
     val colors = LocalHiltechOperationalColors.current
@@ -130,7 +136,11 @@ fun InboxWorkspace(
                 catch (cancelled: CancellationException) { throw cancelled }
                 catch (_: Exception) { null }
             } else null
-            detail = InboxDetail(item, approval, purchaseReceipt)
+            val financingReceipt=if(approval==null&&purchaseReceipt==null&&item.sourceType=="APPROVAL_REQUEST"&&financingReviews!=null){
+                try{financingReviews.completed(item.sourceId,installationId)}
+                catch(cancelled:CancellationException){throw cancelled}catch(_:Exception){null}
+            }else null
+            detail = InboxDetail(item, approval, purchaseReceipt,financingReceipt)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
@@ -252,6 +262,12 @@ fun InboxWorkspace(
                                     else items.map { if (it.inboxItemId == item.inboxItemId) it.copy(actionable = false, state = "RESOLVED") else it }
                             },
                         )
+                    } else if(approval.subjectType=="FINANCE_FINANCING_RECEIPT"&&financingReviews!=null&&exportFinancingDocument!=null){
+                        FinanceFinancingReviewSection(financingReviews,approvals,approval,installationId,newOperationId,exportFinancingDocument,onReauthenticate){state->
+                            detail=entry.copy(item=item.copy(actionable=false,state="RESOLVED"),approval=approval.copy(state=state))
+                            items=if(filter==InboxFilter.Attention)items.filterNot{it.inboxItemId==item.inboxItemId}
+                                else items.map{if(it.inboxItemId==item.inboxItemId)it.copy(actionable=false,state="RESOLVED")else it}
+                        }
                     } else {
                         Text(humanizeInboxCode(approval.subjectType), style = MaterialTheme.typography.titleMedium)
                         HiltechKeyValue(hiltechText("حالة الموافقة", "Approval status"), humanizeInboxCode(approval.state))
@@ -268,7 +284,13 @@ fun InboxWorkspace(
                         "أُغلقت المراجعة القديمة في السجل، ولم تُسجّل موافقة على المقترح.", "The outdated review was closed in the record; no proposal approval was recorded."))
                     HiltechKeyValue(hiltechText("تاريخ الإغلاق", "Completed on"), hiltechDateText(recorded.completedAt.take(10)))
                 }
-                if (item.sourceType == "APPROVAL_REQUEST" && entry.approval == null && entry.purchaseReceipt == null) {
+                entry.financingReceipt?.let{recorded->
+                    HiltechStateTag(if(recorded.state=="APPROVED")hiltechText("استلام التمويل معتمد","Financing receipt approved")
+                        else hiltechText("قرار التمويل مسجل","Financing decision recorded"),HiltechStateTone.CURRENT)
+                    HiltechKeyValue(hiltechText("القرار","Decision"),humanizeInboxCode(recorded.state))
+                    HiltechKeyValue(hiltechText("تاريخ القرار","Decision date"),hiltechDateText(recorded.completedAt.take(10)))
+                }
+                if (item.sourceType == "APPROVAL_REQUEST" && entry.approval == null && entry.purchaseReceipt == null && entry.financingReceipt==null) {
                     Text(hiltechText("تفاصيل الموافقة غير متاحة في هذه الجلسة.", "The approval details are unavailable for this session."))
                 }
                 OutlinedButton(enabled = !saving && !opening, onClick = {

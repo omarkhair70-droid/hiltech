@@ -76,16 +76,17 @@ class FinanceFinancingReceiptService(private val jdbc:JdbcTemplate,private val s
         requireAccess(actor,org,false)
         if(subject.reviewBinding(org,actor)==null||offset !in 0..1_000_000)unavailable()
         val rows=jdbc.query("""SELECT b.id,b.external_transaction_id,b.booked_on,a.bank_name,b.currency,
-             least(f.remaining_authorized_amount,x.unallocated_amount) AS available
+             least(f.remaining_authorized_amount,b.amount-coalesce(x.used,0)) AS available
             FROM finance_financing_receipt_balance f
             JOIN finance_gl_account g ON g.organization_id=f.organization_id AND g.id=f.control_account_id
-            JOIN finance_bank_allocation_exception x ON x.organization_id=f.organization_id AND x.currency=f.currency AND x.flow='CREDIT'
-            JOIN finance_bank_statement_intake_line b ON b.organization_id=x.organization_id AND b.id=x.bank_line_id
+            JOIN finance_bank_statement_intake_line b ON b.organization_id=f.organization_id AND b.currency=f.currency AND b.flow='CREDIT'
+            LEFT JOIN LATERAL (SELECT sum(u.amount) AS used FROM finance_bank_committed_usage u
+                WHERE u.organization_id=b.organization_id AND u.bank_statement_line_id=b.id) x ON true
             JOIN finance_bank_account_register a ON a.organization_id=b.organization_id AND a.id=b.account_id AND a.state='APPROVED'
             JOIN finance_bank_statement_intake h ON h.organization_id=b.organization_id AND h.id=b.intake_id
             JOIN evidence e ON e.organization_id=h.organization_id AND e.id=h.statement_evidence_id
             JOIN evidence_upload_session u ON u.evidence_id=e.id
-            WHERE f.organization_id=? AND f.id=? AND f.remaining_authorized_amount>0 AND x.unallocated_amount>0
+            WHERE f.organization_id=? AND f.id=? AND f.remaining_authorized_amount>0 AND b.amount-coalesce(x.used,0)>0
               AND g.state='APPROVED' AND g.account_kind=CASE WHEN f.source_kind='OWNER_CAPITAL' THEN 'EQUITY' ELSE 'OTHER_LIABILITY' END
               AND (g.currency IS NULL OR g.currency=f.currency)
               AND b.booked_on<=? AND h.imported_at<=?
