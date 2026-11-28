@@ -12,6 +12,7 @@ import com.hiltech.server.platform.ProductApiException
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
+import org.springframework.dao.DataIntegrityViolationException
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.jdbc.datasource.SingleConnectionDataSource
 import java.sql.DriverManager
@@ -97,7 +98,7 @@ class FinanceConfigurationPostgresContractTest {
                 assertThrows(ProductApiException::class.java){service.create(actor,org,loan.copy(operationId=UUID.randomUUID(),code="loan-agreement-01"),"synthetic")}
                 val savepoint=connection.setSavepoint()
                 try{
-                    assertThrows(org.springframework.dao.DataIntegrityViolationException::class.java){
+                    assertThrows(DataIntegrityViolationException::class.java){
                         jdbc.update("UPDATE finance_financing_source SET authorized_amount=1 WHERE id=?",savedCapital.id)
                     }
                 }finally{connection.rollback(savepoint);connection.releaseSavepoint(savepoint)}
