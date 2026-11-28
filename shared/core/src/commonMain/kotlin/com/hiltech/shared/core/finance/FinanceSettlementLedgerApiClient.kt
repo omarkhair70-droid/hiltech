@@ -6,10 +6,11 @@ import io.ktor.http.HttpMethod
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
-internal val financeSettlementTypes=setOf("BANK_ALLOCATION","CASH_VOUCHER","BANK_VOID","FINANCING_RECEIPT")
+internal val financeSettlementTypes=setOf("BANK_ALLOCATION","CASH_VOUCHER","BANK_VOID","FINANCING_RECEIPT","FINANCING_REPAYMENT")
 internal val financeEmployeeSettlementTypes=setOf("EMPLOYEE_FUNDING","EMPLOYEE_RETURN","IMPREST_EXPENSE","EXPENSE_REIMBURSEMENT","PAYROLL_RECOVERY","PAYROLL_OPENING_PAYMENT")
 private fun validSettlementPair(type:String,kind:String)=when(type) {
     "FINANCING_RECEIPT" -> kind in setOf("FC","FL")
+    "FINANCING_REPAYMENT" -> kind=="FL"
     in financeSettlementTypes -> kind in setOf("AP","AR")
     "EMPLOYEE_FUNDING","EMPLOYEE_RETURN" -> kind in setOf("EA","EI")
     "IMPREST_EXPENSE" -> kind=="EI"

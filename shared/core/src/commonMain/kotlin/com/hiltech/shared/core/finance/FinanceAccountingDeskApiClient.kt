@@ -122,7 +122,7 @@ internal fun financeDeskBalancesMatches(data:FinanceDeskBalancesDto,org:String,p
             listOf(it.carriedNet,it.netMovement,it.closingNet).all(::signedAmount)} &&
         data.treasurySources.map{listOf(it.currency,it.accountKind,it.sourceKind,it.category)}.distinct().size==data.treasurySources.size &&
         data.treasurySources.all{s->s.sourceKind in data.includedSources&&s.sourceKind!="OPENING_BALANCE"&&
-            s.category in cashFlowCategories && ((s.sourceKind=="FINANCING_RECEIPT")==(s.category=="FINANCING")) &&
+            s.category in cashFlowCategories && ((s.sourceKind in setOf("FINANCING_RECEIPT","FINANCING_REPAYMENT"))==(s.category=="FINANCING")) &&
             ((s.sourceKind in setOf("BANK_VOID","PAYROLL_VOID"))==(s.category=="ACCOUNTING_ADJUSTMENT")) &&
             amount(s.debits)&&amount(s.credits)&&data.treasury.any{it.currency==s.currency&&it.accountKind==s.accountKind}} &&
         data.cashFlow.map{it.currency}.distinct().size==data.cashFlow.size &&

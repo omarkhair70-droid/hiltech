@@ -60,11 +60,12 @@ data class FinanceSettlementReceipt(
     val moneyTransferredByHiltech:Boolean=false,val accountingTreatmentRef:String?=null,
 )
 
-internal val settlementTypes=setOf("BANK_ALLOCATION","CASH_VOUCHER","BANK_VOID","FINANCING_RECEIPT")
+internal val settlementTypes=setOf("BANK_ALLOCATION","CASH_VOUCHER","BANK_VOID","FINANCING_RECEIPT","FINANCING_REPAYMENT")
 internal val employeeSettlementTypes=setOf("EMPLOYEE_FUNDING","EMPLOYEE_RETURN","IMPREST_EXPENSE","EXPENSE_REIMBURSEMENT","PAYROLL_RECOVERY","PAYROLL_OPENING_PAYMENT")
 private val costAccountKinds=setOf("EXPENSE","INVENTORY_ASSET","FIXED_ASSET","OTHER_ASSET")
 internal fun settlementSourcePair(type:String,kind:String):Boolean=when(type) {
     "FINANCING_RECEIPT" -> kind in setOf("FC","FL")
+    "FINANCING_REPAYMENT" -> kind=="FL"
     in settlementTypes -> kind in setOf("AP","AR")
     "EMPLOYEE_FUNDING","EMPLOYEE_RETURN" -> kind in setOf("EA","EI")
     "IMPREST_EXPENSE" -> kind=="EI"
@@ -174,7 +175,7 @@ class FinanceSettlementLedgerService @org.springframework.beans.factory.annotati
     private fun authorized(actor:UUID,org:UUID,type:String,kind:String):Boolean {
         if(!settlementSourcePair(type,kind)) return false
         val source=when(type) {
-            "BANK_ALLOCATION","FINANCING_RECEIPT"->"hiltech.finance.cash-allocation" to ".operator-authority-key"
+            "BANK_ALLOCATION","FINANCING_RECEIPT","FINANCING_REPAYMENT"->"hiltech.finance.cash-allocation" to ".operator-authority-key"
             "CASH_VOUCHER"->"hiltech.finance.cashbox" to ".voucher-operator-authority-key"
             "BANK_VOID"->"hiltech.finance.cash-allocation-void" to ".operator-authority-key"
             "EMPLOYEE_FUNDING"->"hiltech.finance.employee-funding" to ".operator-authority-key"

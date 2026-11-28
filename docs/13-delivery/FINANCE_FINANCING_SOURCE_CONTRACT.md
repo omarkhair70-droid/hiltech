@@ -99,3 +99,24 @@ The financing bank picker calculates remaining capacity directly from the
 shared bank usage view rather than an unrelated exception projection.
 The financing receipt gate remains off pending full integration and visual
 verification; no new company permission, reviewer or live transfer is created.
+
+## V0153: principal repayments and loan balances
+
+The existing financing movement tables carry an immutable RECEIPT or
+PRINCIPAL_REPAY action. Historical receipt rows default to RECEIPT.
+Repayments may only use owner/external loans, a real imported debit of
+the same currency and an independently approved exact proposal matching
+its draft. Capacity is limited to principal actually posted (receipts
+booked no later than the debit) minus all recorded repayments, including
+unposted ones. Repayment does not restore the agreement draw limit.
+Shared reconciliation includes repayment separately. The settlement ledger
+debits loan liability and credits bank asset; cash flow classifies this as
+a financing outflow, not an operating expense. The balance view separates
+recorded and posted repayments, posted principal outstanding and repayable
+principal. The mixed-bank PostgreSQL contract exercises partial and full
+repayment and rejection of wrong account, excess and wrong-direction
+movements. The existing native ledger and accounting report recognize the
+new source. Repayment preparation/approval selection and register display
+still require the application-layer follow-up; the feature is not activated.
+Interest, fees, capital withdrawals, revolving limits, historical loan
+opening schedules and physical-cash repayments are separate contracts.
