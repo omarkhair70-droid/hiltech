@@ -41,7 +41,7 @@ data class FinancingBankBasis(val currency:String,val sourceFingerprint:String,v
 private data class FinancingReceiptProposalProof(val evidenceId:UUID,val hash:String,val version:Long,val policyKey:String)
 
 @Component
-class FinanceFinancingReceiptSubject(private val jdbc:JdbcTemplate,private val approvals:ApprovalPersistencePort,
+class FinanceFinancingReceiptSubject @org.springframework.beans.factory.annotation.Autowired constructor(private val jdbc:JdbcTemplate,private val approvals:ApprovalPersistencePort,
     private val environment:Environment,private val clock:Clock,private val operationalAuthority:OperationalAuthorityPort?=null):
     ApprovalSubjectVersionSource,FinanceFinancingEvidenceTargetPort {
     private fun enabled()=environment.getProperty("hiltech.finance.financing-receipt.enabled",Boolean::class.java,false)&&
