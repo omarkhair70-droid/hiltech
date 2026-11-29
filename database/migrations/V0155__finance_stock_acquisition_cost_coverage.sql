@@ -73,7 +73,7 @@ WITH journal_basis AS (
                OR sl.expected_stock_item_id IS DISTINCT FROM b.stock_item_id OR sl.unit_code IS DISTINCT FROM b.unit_code
                OR NOT EXISTS(SELECT 1 FROM stock_movement sm WHERE sm.organization_id=sl.organization_id AND sm.receiving_line_id=sl.id
                     AND sm.movement_type='RECEIVE' AND sm.stock_item_id=b.stock_item_id AND sm.quantity=sl.received_quantity
-                    AND sm.unit_code=b.unit_code AND sm.recorded_at<=b.posted_at)))))
+                    AND sm.unit_code=b.unit_code AND sm.recorded_at<=b.posted_at))))
    )
    AND NOT EXISTS(SELECT 1 FROM finance_gl_opening_journal o WHERE o.organization_id=b.organization_id
       AND o.currency=b.currency AND (m.occurred_at AT TIME ZONE 'UTC')::date<o.opening_date)
