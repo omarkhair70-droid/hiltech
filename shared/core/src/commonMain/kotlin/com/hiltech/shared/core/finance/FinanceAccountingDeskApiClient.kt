@@ -137,13 +137,54 @@ internal fun financeDeskBalancesMatches(data:FinanceDeskBalancesDto,org:String,p
     val movementType:String,val quantity:String,val unit:String,val occurredOn:String,val costState:String,
     val fromLocationCode:String?=null,val toLocationCode:String?=null,val projectId:String?=null,val siteId:String?=null,val workOrderId:String?=null,
     val purchaseOrderId:String?=null,val currency:String?=null,val carryingAmount:String?=null,val inventoryAccountId:String?=null,
-    val journalId:String?=null,val sourceReference:String?=null,val sourceMovementId:String?=null,val flowId:String?=null,val consumptionJournalId:String?=null)
+    val journalId:String?=null,val sourceReference:String?=null,val sourceMovementId:String?=null,val flowId:String?=null,val consumptionJournalId:String?=null,
+    val adjustmentId:String?=null,val adjustmentApprovalId:String?=null,val adjustmentDelta:String?=null,
+    val adjustmentExpectedQuantity:String?=null,val adjustmentCountedQuantity:String?=null)
 @Serializable data class FinanceStockCostCoverageCountDto(val costState:String,val movementCount:Long)
 @Serializable data class FinanceStockCostCoveragePageDto(val organizationId:String,val offset:Int,val hasMore:Boolean,
     val counts:List<FinanceStockCostCoverageCountDto>,val records:List<FinanceStockCostCoverageRowDto>,val isClosingValuation:Boolean=false)
-internal val knownStockCostStates=setOf("OPENING_VALUED","PURCHASE_VALUED","COST_FLOW_ALLOCATED","CONSUMPTION_COST_ALLOCATED","CONSUMPTION_COST_POSTED")
+internal val knownStockCostStates=setOf("OPENING_VALUED","PURCHASE_VALUED","COST_FLOW_ALLOCATED","CONSUMPTION_COST_ALLOCATED","CONSUMPTION_COST_POSTED","SHORTAGE_COST_ALLOCATED")
 internal val stockCostStates=knownStockCostStates+setOf("OPENING_COST_REQUIRED","PURCHASE_COST_REQUIRED","OTHER_RECEIPT_COST_REQUIRED",
-    "CARRYING_ALLOCATION_REQUIRED","CONSUMPTION_COST_REQUIRED","ADJUSTMENT_COST_REQUIRED","UNSUPPORTED_MOVEMENT","COST_FLOW_SOURCE_CHANGED")
+    "CARRYING_ALLOCATION_REQUIRED","CONSUMPTION_COST_REQUIRED","ADJUSTMENT_COST_REQUIRED","UNSUPPORTED_MOVEMENT","COST_FLOW_SOURCE_CHANGED","SHORTAGE_COST_REQUIRED","SURPLUS_VALUATION_REQUIRED","ADJUSTMENT_SOURCE_UNVERIFIED")
+internal fun stocktakeCoverageSourceValid(r:FinanceStockCostCoverageRowDto):Boolean{
+    val sourceFields=listOf(r.adjustmentId,r.adjustmentApprovalId,r.adjustmentDelta,r.adjustmentExpectedQuantity,r.adjustmentCountedQuantity)
+    val needsSource=r.costState in setOf("SHORTAGE_COST_REQUIRED","SHORTAGE_COST_ALLOCATED","SURPLUS_VALUATION_REQUIRED")||
+        (r.movementType=="ADJUSTMENT"&&r.costState=="COST_FLOW_SOURCE_CHANGED")
+    if(!needsSource)return sourceFields.all{it==null}
+    if(r.movementType!="ADJUSTMENT"||r.adjustmentId?.let(::financeLookupIdIsUuid)!=true||
+        r.adjustmentApprovalId?.let(::financeLookupIdIsUuid)!=true)return false
+    val delta=r.adjustmentDelta?:return false
+    val expected=r.adjustmentExpectedQuantity?:return false
+    val counted=r.adjustmentCountedQuantity?:return false
+    val unsigned=delta.removePrefix("-")
+    val amount=settlementCanonicalAmount(unsigned)?:return false
+    if(amount!=settlementCanonicalAmount(r.quantity))return false
+    val number=Regex("[0-9]{1,14}([.][0-9]{1,6})?")
+    if(!expected.matches(number)||!counted.matches(number))return false
+    // Exact six-decimal quantities, never floating-point. 20-digit scaled
+    // quantities can exceed Long; compare normalized digit strings.
+    fun scaled(v:String):String{
+        val parts=v.split('.')
+        return (parts[0]+parts.getOrElse(1){""}.padEnd(6,'0')).trimStart('0').ifEmpty{"0"}
+    }
+    fun add(a:String,b:String):String{
+        val len=maxOf(a.length,b.length)
+        val x=a.padStart(len,'0');val y=b.padStart(len,'0')
+        var carry=0
+        val result=StringBuilder()
+        for(i in len-1 downTo 0){
+            val sum=x[i].digitToInt()+y[i].digitToInt()+carry
+            result.append(sum%10);carry=sum/10
+        }
+        if(carry!=0)result.append(carry)
+        return result.reverse().toString().trimStart('0').ifEmpty{"0"}
+    }
+    return if(delta.startsWith("-"))r.costState!="SURPLUS_VALUATION_REQUIRED"&&
+        r.fromLocationCode!=null&&r.toLocationCode==null&&add(scaled(counted),scaled(unsigned))==scaled(expected)
+    else r.costState=="SURPLUS_VALUATION_REQUIRED"&&r.fromLocationCode==null&&r.toLocationCode!=null&&
+        add(scaled(expected),scaled(unsigned))==scaled(counted)
+}
+
 internal fun financeStockCoverageMatches(page:FinanceStockCostCoveragePageDto,org:String,offset:Int):Boolean {
     if(!page.organizationId.equals(org,true)||page.offset!=offset||page.isClosingValuation||page.records.size>50||
         page.counts.size>stockCostStates.size||page.counts.map{it.costState}.distinct().size!=page.counts.size||
@@ -152,6 +193,7 @@ internal fun financeStockCoverageMatches(page:FinanceStockCostCoveragePageDto,or
     if(page.records.groupBy{it.costState}.any{(state,rows)->(page.counts.singleOrNull{it.costState==state}?.movementCount?:0)<rows.size})return false
     return page.records.all{r->
         val valued=r.costState in knownStockCostStates
+        if(!stocktakeCoverageSourceValid(r))return@all false
         financeLookupIdIsUuid(r.movementId)&&financeLookupIdIsUuid(r.stockItemId)&&r.itemCode.isNotBlank()&&r.itemName.isNotBlank()&&
         r.movementType.isNotBlank()&&r.costState in stockCostStates&&r.unit.isNotBlank()&&financeValidCalendarDate(r.occurredOn)&&
         r.quantity.matches(Regex("[0-9]{1,14}([.][0-9]{1,6})?"))&&r.quantity.any{it in '1'..'9'}&&
@@ -164,9 +206,10 @@ internal fun financeStockCoverageMatches(page:FinanceStockCostCoveragePageDto,or
             (when(r.costState){
                 "OPENING_VALUED"->r.movementType=="INITIALIZE_OPENING"&&r.flowId==null&&r.sourceMovementId==null
                 "PURCHASE_VALUED"->r.movementType=="RECEIVE"&&r.purchaseOrderId!=null&&r.flowId==null&&r.sourceMovementId==null
-                "COST_FLOW_ALLOCATED","CONSUMPTION_COST_ALLOCATED","CONSUMPTION_COST_POSTED"->r.flowId?.let(::financeLookupIdIsUuid)==true&&
+                "COST_FLOW_ALLOCATED","CONSUMPTION_COST_ALLOCATED","CONSUMPTION_COST_POSTED","SHORTAGE_COST_ALLOCATED"->r.flowId?.let(::financeLookupIdIsUuid)==true&&
                     r.sourceMovementId?.let(::financeLookupIdIsUuid)==true&&r.sourceMovementId!=r.movementId&&
                     (if(r.costState in setOf("CONSUMPTION_COST_ALLOCATED","CONSUMPTION_COST_POSTED"))r.movementType=="CONSUME"&&r.projectId!=null&&r.workOrderId!=null
+                     else if(r.costState=="SHORTAGE_COST_ALLOCATED")r.movementType=="ADJUSTMENT"&&r.adjustmentDelta?.startsWith("-")==true
                      else r.movementType in setOf("TRANSFER","ISSUE","RETURN"))
                 else->false
             })
@@ -184,7 +227,8 @@ internal fun financeStockCoverageMatches(page:FinanceStockCostCoveragePageDto,or
     val sourceMovementId:String,val amount:String,val currency:String,val replayed:Boolean,val journalPosted:Boolean=false)
 internal fun stockFlowCandidateMatches(s:FinanceStockFlowCandidateDto,org:String,r:FinanceStockCostCoverageRowDto):Boolean=
     s.organizationId==org&&s.movementId==r.movementId&&s.stockItemId==r.stockItemId&&s.movementType==r.movementType&&s.unit==r.unit&&
-    s.movementType in setOf("TRANSFER","ISSUE","RETURN","CONSUME")&&s.sourceMovementId!=s.movementId&&
+    (s.movementType in setOf("TRANSFER","ISSUE","RETURN","CONSUME")||
+        (s.movementType=="ADJUSTMENT"&&r.costState=="SHORTAGE_COST_REQUIRED"&&stocktakeCoverageSourceValid(r)))&&s.sourceMovementId!=s.movementId&&
     listOf(s.movementId,s.sourceMovementId,s.rootMovementId,s.rootJournalId,s.stockItemId,s.inventoryAccountId).all(::financeLookupIdIsUuid)&&
     s.currency.matches(Regex("[A-Z]{3}"))&&
     listOf(s.quantity,s.amount,s.rootQuantity,s.rootAmount,s.sourceQuantity,s.sourceAmount).all{settlementCanonicalAmount(it)!=null}&&

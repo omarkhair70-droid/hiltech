@@ -1116,6 +1116,85 @@ class FinanceMixedBankCashPostgresContractTest {
            assertNull(candidate(transfer(location,dest,"1",20)))
            rejectedOpening{insert("UPDATE finance_stock_cost_flow SET authorization_reference='MUTATED-REFERENCE' WHERE id=?",firstFlow)}
        } finally {connection.rollback(stockCostSavepoint);connection.releaseSavepoint(stockCostSavepoint)}
+       // Canonical count, discrepancy, approval and applied adjustment, over
+       // the real opening carrying layer. No new ledger source is invented.
+       val stocktakeCostSavepoint=connection.setSavepoint()
+       try {
+           fun applyStocktakeDelta(delta:BigDecimal,hour:Long):UUID {
+               val session=UUID.randomUUID();val snap=UUID.randomUUID();val count=UUID.randomUUID()
+               val discrepancy=UUID.randomUUID();val request=UUID.randomUUID();val movement=UUID.randomUUID()
+               val at=t.plusHours(hour)
+               val balance=jdbc.queryForMap("SELECT * FROM stock_balance WHERE organization_id=? AND stock_item_id=? AND storage_location_id=?",org,stockItem,location)
+               val expected=balance["on_hand_qty"] as BigDecimal
+               val counted=expected+delta
+               val version=balance["version"]
+               val itemVersion=jdbc.queryForObject("SELECT version FROM stock_item WHERE organization_id=? AND id=?",Long::class.java,org,stockItem)
+               insert("""INSERT INTO stocktake_session(id,organization_id,warehouse_id,root_storage_location_id,state,
+                   created_by,created_at,updated_at,correlation_id) VALUES(?,?,?,?,'DRAFT',?,?,?,'synthetic-finance-stocktake')""",
+                   session,org,warehouse,location,creator,at,at)
+               insert("""INSERT INTO stocktake_snapshot_line(id,stocktake_session_id,organization_id,stock_item_id,storage_location_id,
+                   expected_on_hand_qty,expected_reserved_qty,expected_damaged_qty,expected_quarantine_qty,unit_code,
+                   stock_balance_version,stock_item_version,snapshot_at) VALUES(?,?,?,?,?,?,?,?,?,'SYNTH-PC',?,?,?)""",
+                   snap,session,org,stockItem,location,expected,balance["reserved_qty"],balance["damaged_qty"],balance["quarantine_qty"],version,itemVersion,at)
+               insert("UPDATE stocktake_session SET state='ACTIVE',snapshot_at=?,updated_at=?,version=version+1 WHERE id=?",at,at,session)
+               insert("""INSERT INTO stock_count_record(id,stocktake_session_id,snapshot_line_id,organization_id,stock_item_id,
+                   storage_location_id,counted_quantity,unit_code,counted_by,counted_at,operation_id,correlation_id)
+                   VALUES(?,?,?,?,?,?,?,'SYNTH-PC',?,?,?,'synthetic-finance-stocktake')""",count,session,snap,org,stockItem,location,counted,creator,at,UUID.randomUUID())
+               insert("UPDATE stocktake_session SET state='SUBMITTED',submitted_by=?,submitted_at=?,updated_at=?,version=version+1 WHERE id=?",creator,at,at,session)
+               insert("""INSERT INTO inventory_discrepancy(id,stocktake_session_id,snapshot_line_id,latest_count_record_id,
+                   organization_id,stock_item_id,storage_location_id,expected_quantity,counted_quantity,variance_quantity,
+                   snapshot_balance_version,current_balance_version,source_changed_since_snapshot,state,created_by,created_at,updated_at)
+                   VALUES(?,?,?,?,?,?,?,?,?,?,?,?,false,'ADJUSTMENT_REQUESTED',?,?,?)""",discrepancy,session,snap,count,org,stockItem,location,
+                   expected,counted,delta,version,version,creator,at,at)
+               val approve=approval("INVENTORY_ADJUSTMENT_REQUEST",request,1,"INVENTORY_ADJUSTMENT_STANDARD",creator,at)
+               insert("""INSERT INTO inventory_adjustment_request(id,inventory_discrepancy_id,stocktake_session_id,organization_id,stock_item_id,
+                   storage_location_id,delta_quantity,unit_code,reason,requested_by,requested_at,approval_request_id,approval_status)
+                   VALUES(?,?,?,?,?,?,?,'SYNTH-PC','Synthetic count variance',?,?,?,'PENDING')""",request,discrepancy,session,org,stockItem,location,delta,creator,at,approve)
+               assertEquals(0L,jdbc.queryForObject("SELECT count(*) FROM finance_stocktake_applied_adjustment WHERE adjustment_id=?",Long::class.java,request))
+               insert("""INSERT INTO stock_movement(id,stock_item_id,organization_id,operation_id,quantity,unit_code,movement_type,
+                   from_storage_location_id,to_storage_location_id,inventory_adjustment_request_id,occurred_at,recorded_at,recorded_by,correlation_id,reason_code)
+                   VALUES(?,?,?,?,?,'SYNTH-PC','ADJUSTMENT',?,?,?,?,?,?,'synthetic-finance-stocktake','ADJUSTMENT')""",
+                   movement,stockItem,org,UUID.randomUUID(),delta.abs(),location.takeIf{delta.signum()<0},location.takeIf{delta.signum()>0},request,at,at,creator)
+               assertEquals(0L,jdbc.queryForObject("SELECT count(*) FROM finance_stocktake_applied_adjustment WHERE movement_id=?",Long::class.java,movement))
+               insert("""UPDATE inventory_adjustment_request SET approval_status='APPROVED',applied_movement_id=?,applied_by=?,applied_at=?,
+                   version=version+1 WHERE id=?""",movement,creator,at,request)
+               insert("UPDATE inventory_discrepancy SET state='CLOSED',updated_at=?,version=version+1 WHERE id=?",at,discrepancy)
+               insert("UPDATE stocktake_session SET state='CLOSED',closed_by=?,closed_at=?,updated_at=?,version=version+1 WHERE id=?",creator,at,at,session)
+               return movement
+           }
+           val shortage=applyStocktakeDelta(BigDecimal("-2"),16)
+           val before=desk.stockCostCoverage(org,0).records.single{it.movementId==shortage}
+           assertEquals("SHORTAGE_COST_REQUIRED",before.costState)
+           assertEquals("-2",before.adjustmentDelta)
+           assertEquals("10.123456",before.adjustmentExpectedQuantity)
+           assertEquals("8.123456",before.adjustmentCountedQuantity)
+           assertNull(before.carryingAmount)
+           val flowStore=FinanceStockFlowStore(jdbc)
+           assertNull(flowStore.candidate(org,shortage,creator))
+           val cost=checkNotNull(flowStore.candidate(org,shortage,journalRecorder))
+           assertEquals("ADJUSTMENT",cost.movementType)
+           assertEquals(stockMovement,cost.sourceMovementId)
+           val flowId=UUID.randomUUID()
+           rejectedOpening{flowStore.record(journalRecorder,cost.copy(amount="0.01"),flowId,UUID.randomUUID(),
+               "SYNTHETIC-STOCKTAKE-COST",t.plusHours(17),"wrong-stocktake-cost")}
+           flowStore.record(journalRecorder,cost,flowId,UUID.randomUUID(),"SYNTHETIC-STOCKTAKE-COST",t.plusHours(17),"synthetic-stocktake-cost")
+           val valued=desk.stockCostCoverage(org,0).records.single{it.movementId==shortage}
+           assertEquals("SHORTAGE_COST_ALLOCATED",valued.costState)
+           assertEquals(flowId,valued.flowId)
+           assertEquals(cost.amount,valued.carryingAmount)
+           assertNull(valued.consumptionJournalId)
+           assertEquals(0,(stockValue-cost.amount.toBigDecimal()).compareTo(jdbc.queryForObject(
+               "SELECT remaining_amount FROM finance_stock_cost_input_layer WHERE organization_id=? AND movement_id=?",BigDecimal::class.java,org,stockMovement)))
+           assertEquals(0L,jdbc.queryForObject("SELECT count(*) FROM finance_stock_cost_input_layer WHERE organization_id=? AND movement_id=?",Long::class.java,org,shortage))
+           val surplus=applyStocktakeDelta(BigDecimal("1"),18)
+           val gain=desk.stockCostCoverage(org,0).records.single{it.movementId==surplus}
+           assertEquals("SURPLUS_VALUATION_REQUIRED",gain.costState)
+           assertEquals("1",gain.adjustmentDelta)
+           assertNull(gain.carryingAmount)
+           assertNull(flowStore.candidate(org,surplus,journalRecorder))
+           assertEquals(0L,jdbc.queryForObject("SELECT count(*) FROM finance_stock_cost_input_layer WHERE organization_id=? AND movement_id=?",Long::class.java,org,surplus))
+           assertEquals(3L,jdbc.queryForObject("SELECT count(*) FROM stock_movement WHERE organization_id=? AND stock_item_id=?",Long::class.java,org,stockItem))
+       } finally {connection.rollback(stocktakeCostSavepoint);connection.releaseSavepoint(stocktakeCostSavepoint)}
        rejectedOpening{insert("UPDATE finance_gl_opening_journal SET source_reference='MUTATED-REFERENCE' WHERE id=?",openingId)}
        rejectedOpening{
            insert("""INSERT INTO finance_gl_period(id,organization_id,date_start,date_end,state,approved_company_period_reference,created_at)

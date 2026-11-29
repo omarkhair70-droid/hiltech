@@ -174,7 +174,9 @@ data class FinanceStockCostCoverageRow(val movementId:UUID,val stockItemId:UUID,
     val movementType:String,val quantity:String,val unit:String,val occurredOn:String,val costState:String,
     val fromLocationCode:String?,val toLocationCode:String?,val projectId:UUID?,val siteId:UUID?,val workOrderId:UUID?,
     val purchaseOrderId:UUID?,val currency:String?,val carryingAmount:String?,val inventoryAccountId:UUID?,
-    val journalId:UUID?,val sourceReference:String?,val sourceMovementId:UUID?=null,val flowId:UUID?=null,val consumptionJournalId:UUID?=null)
+    val journalId:UUID?,val sourceReference:String?,val sourceMovementId:UUID?=null,val flowId:UUID?=null,val consumptionJournalId:UUID?=null,
+    val adjustmentId:UUID?=null,val adjustmentApprovalId:UUID?=null,val adjustmentDelta:String?=null,
+    val adjustmentExpectedQuantity:String?=null,val adjustmentCountedQuantity:String?=null)
 data class FinanceStockCostCoverageCount(val costState:String,val movementCount:Long)
 data class FinanceStockCostCoveragePage(val organizationId:UUID,val offset:Int,val hasMore:Boolean,
     val counts:List<FinanceStockCostCoverageCount>,val records:List<FinanceStockCostCoverageRow>,val isClosingValuation:Boolean=false)
@@ -198,7 +200,10 @@ internal class FinanceAccountingDeskReadStore(private val jdbc: JdbcTemplate) {
                 r.getObject("site_id",UUID::class.java),r.getObject("work_order_id",UUID::class.java),
                 r.getObject("purchase_order_id",UUID::class.java),r.getString("currency")?.trim(),
                 r.getBigDecimal("carrying_amount")?.stripTrailingZeros()?.toPlainString(),r.getObject("inventory_account_id",UUID::class.java),
-                r.getObject("journal_id",UUID::class.java),r.getString("source_reference"),r.getObject("source_movement_id",UUID::class.java),r.getObject("flow_id",UUID::class.java),r.getObject("consumption_journal_id",UUID::class.java))},org,offset)
+                r.getObject("journal_id",UUID::class.java),r.getString("source_reference"),r.getObject("source_movement_id",UUID::class.java),r.getObject("flow_id",UUID::class.java),r.getObject("consumption_journal_id",UUID::class.java),r.getObject("adjustment_id",UUID::class.java),
+                r.getObject("adjustment_approval_id",UUID::class.java),r.getBigDecimal("adjustment_delta")?.stripTrailingZeros()?.toPlainString(),
+                r.getBigDecimal("adjustment_expected_quantity")?.stripTrailingZeros()?.toPlainString(),
+                r.getBigDecimal("adjustment_counted_quantity")?.stripTrailingZeros()?.toPlainString())},org,offset)
         return FinanceStockCostCoveragePage(org,offset,rows.size>50,counts,rows.take(50))
     }
 
