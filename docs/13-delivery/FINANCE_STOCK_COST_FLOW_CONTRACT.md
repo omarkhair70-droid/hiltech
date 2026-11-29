@@ -19,3 +19,16 @@ Database and synthetic transfer-chain tests are added. Native API/actions,
 purchase/custody full-path tests, consumption GL posting, multi-layer costing
 policy, adjustments, reversals/corrections, and final closing valuation remain
 separate work. No production activation.
+
+## Native and server integration
+The existing stock-cost tab now exposes current single-source carrying
+allocations and stale-root exceptions. The authorized finance operator can
+request the exact candidate, view quantity, cost and original source,
+supply a real company approval reference and record an immutable allocation.
+The separate action is default-OFF (HILTECH_FINANCE_STOCK_COST_FLOW_ENABLED),
+requires the existing AP/AR reporting and AP posting authorities, an independent
+actor and recent reauthentication. Idempotency retains the same request on
+an uncertain result while the screen remains mounted. No automated approval
+or financial posting is claimed; recovery after process loss, full native
+visual/UAT, multi-layer policy, stock adjustments and consumption posting
+remain open.

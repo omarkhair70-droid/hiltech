@@ -187,6 +187,8 @@ hiltech:
       enabled: ${HILTECH_FINANCE_CASH_ALLOCATION_ENABLED:${hiltech.product.internal-operations-enabled}}
     financing-receipt:
       enabled: ${HILTECH_FINANCE_FINANCING_RECEIPT_ENABLED:false}
+    stock-cost-flow:
+      enabled: ${HILTECH_FINANCE_STOCK_COST_FLOW_ENABLED:false}
     cash-allocation-void:
       enabled: ${HILTECH_FINANCE_CASH_ALLOCATION_VOID_ENABLED:${hiltech.product.internal-operations-enabled}}
     bank-statement-intake:

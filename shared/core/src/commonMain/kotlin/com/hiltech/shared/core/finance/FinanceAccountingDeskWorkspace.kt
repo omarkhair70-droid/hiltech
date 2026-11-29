@@ -12,6 +12,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -36,13 +39,14 @@ private suspend fun <T> deskAvailable(read:suspend ()->T):T? =
     }
 
 fun financeAccountingDeskWorkspace(client:FinanceAccountingDeskApiClient,identityId:String,
-    organizationId:String,installationId:String,ledgerEnabled:Boolean):NativeOperationalWorkspace =
+    organizationId:String,installationId:String,ledgerEnabled:Boolean,stockFlowOperator:Boolean=false,
+    newOperationId:(()->String)?=null,onReauthenticate:()->Unit={}):NativeOperationalWorkspace =
     NativeOperationalWorkspace(id="finance-accounting-desk",label="الحسابات والدفتر",
         canReadSource={
             deskAvailable { client.exposure(organizationId,"AP",0,installationId) }!=null
         },
         content={ _ -> key(client,identityId,organizationId,installationId) {
-            FinanceAccountingDesk(client,organizationId,installationId,ledgerEnabled)
+            FinanceAccountingDesk(client,organizationId,installationId,ledgerEnabled,stockFlowOperator,newOperationId,onReauthenticate)
         }})
 
 @Composable
@@ -59,7 +63,8 @@ private fun deskKind(kind:String):String=when(kind) {
 }
 
 @Composable
-private fun FinanceAccountingDesk(client:FinanceAccountingDeskApiClient,org:String,installation:String,ledgerEnabled:Boolean) {
+private fun FinanceAccountingDesk(client:FinanceAccountingDeskApiClient,org:String,installation:String,ledgerEnabled:Boolean,
+    stockFlowOperator:Boolean,newOperationId:(()->String)?,onReauthenticate:()->Unit) {
     var tab by remember { mutableStateOf("AP") }
     var periods by remember { mutableStateOf<FinanceDeskPeriodsDto?>(null) }
     var periodId by remember { mutableStateOf("") }
@@ -187,7 +192,7 @@ private fun FinanceAccountingDesk(client:FinanceAccountingDeskApiClient,org:Stri
         } else if(tab=="STOCK_COST"){
             if(periods==null)Text(hiltechText("لم يتأكد الوصول إلى تقارير الدفتر.","Ledger reporting access could not be confirmed."))
             stockCost?.takeIf{it.offset==offset&&!loading}?.let{data->
-                DeskStockCostCoverage(data)
+                DeskStockCostCoverage(data,client,org,installation,if(stockFlowOperator)newOperationId else null,onReauthenticate){stockCost=null;revision++}
                 DeskPage(offset,data.hasMore){offset=it;stockCost=null;loading=true}
             }
         } else exposure?.takeIf { it.kind==tab && it.offset==offset && !loading }?.let { data ->
@@ -379,12 +384,16 @@ private fun stockCostStateLabel(state:String):String=when(state){
     "OTHER_RECEIPT_COST_REQUIRED"->hiltechText("مصدر تكلفة الاستلام مطلوب","Receipt cost source required")
     "CARRYING_ALLOCATION_REQUIRED"->hiltechText("توزيع قيمة المخزون مطلوب","Carrying allocation required")
     "CONSUMPTION_COST_REQUIRED"->hiltechText("تكلفة الاستهلاك مطلوبة","Consumption cost required")
+    "COST_FLOW_ALLOCATED"->hiltechText("قيمة منقولة ومثبتة","Carrying cost allocated")
+    "CONSUMPTION_COST_ALLOCATED"->hiltechText("تكلفة استهلاك مثبتة — غير مرحلة","Consumption cost allocated — not posted")
+    "COST_FLOW_SOURCE_CHANGED"->hiltechText("تغير مصدر التكلفة — يلزم تصحيح","Cost source changed — correction required")
     "ADJUSTMENT_COST_REQUIRED"->hiltechText("تقييم تسوية الجرد مطلوب","Adjustment value required")
     else->hiltechText("حركة تحتاج مراجعة","Movement needs review")
 }
 
 @Composable
-private fun DeskStockCostCoverage(data:FinanceStockCostCoveragePageDto){
+private fun DeskStockCostCoverage(data:FinanceStockCostCoveragePageDto,client:FinanceAccountingDeskApiClient,org:String,installation:String,
+    newOperationId:(()->String)?,onReauthenticate:()->Unit,onRecorded:()->Unit){
     HiltechPanel(Modifier.fillMaxWidth()){
         Text(hiltechText("تغطية تكلفة حركات المخزون","Stock movement cost coverage"),style=MaterialTheme.typography.titleLarge)
         Text(hiltechText("القيم المثبتة هنا هي قيم افتتاح أو تكلفة شراء مرتبطة بقيود مرحلة، وليست قيمة المخزون المتبقي. الحركات التي لا توجد لها تكلفة مؤكدة تظل غير محسومة.",
@@ -419,6 +428,61 @@ private fun DeskStockCostCoverage(data:FinanceStockCostCoveragePageDto){
                 HiltechKeyValue(hiltechText("قيمة المصدر","Source carrying value"),r.carryingAmount+" "+r.currency.orEmpty())
                 r.sourceReference?.let{HiltechKeyValue(hiltechText("مرجع المصدر","Source reference"),it)}
             }else Text(hiltechText("التكلفة غير محسومة — لا يتم عرض صفر بدلًا منها.","Cost unresolved — no zero substituted."),style=MaterialTheme.typography.bodySmall)
+            if(r.costState=="CONSUMPTION_COST_ALLOCATED")Text(hiltechText("تكلفة مرتبطة بأمر العمل، وليست مصروفًا مرحّلًا بعد.","Work-order cost allocation, not a posted expense."))
+            if(newOperationId!=null&&r.costState in setOf("CARRYING_ALLOCATION_REQUIRED","CONSUMPTION_COST_REQUIRED")){
+                key(r.movementId){StockCostFlowControl(client,org,installation,r,newOperationId,onReauthenticate,onRecorded)}
+            }
         }
+    }
+}
+
+@Composable
+private fun StockCostFlowControl(client:FinanceAccountingDeskApiClient,org:String,installation:String,
+    row:FinanceStockCostCoverageRowDto,newOperationId:()->String,onReauthenticate:()->Unit,onRecorded:()->Unit){
+    val scope=rememberCoroutineScope()
+    var candidate by remember{mutableStateOf<FinanceStockFlowCandidateDto?>(null)}
+    var reference by remember{mutableStateOf("")}
+    var pending by remember{mutableStateOf<FinanceStockFlowInputDto?>(null)}
+    var busy by remember{mutableStateOf(false)}
+    var error by remember{mutableStateOf(false)}
+    fun act(block:suspend()->Unit){
+        if(busy)return
+        busy=true;error=false
+        scope.launch{try{block()}catch(cancelled:CancellationException){throw cancelled}catch(_:Exception){error=true}finally{busy=false}}
+    }
+    fun submit(input:FinanceStockFlowInputDto){
+        pending=input
+        act{client.recordStockFlow(org,input,installation);pending=null;candidate=null;onRecorded()}
+    }
+    if(candidate==null&&pending==null){
+        OutlinedButton(enabled=!busy,onClick={act{candidate=client.stockFlowCandidate(org,row,installation)}}){
+            Text(hiltechText("فحص مصدر التكلفة","Check cost source"))
+        }
+    }
+    candidate?.let{s->
+        HiltechKeyValue(hiltechText("الكمية المحددة","Exact movement quantity"),s.quantity+" "+s.unit)
+        HiltechKeyValue(hiltechText("القيمة المنقولة أو المستهلكة","Carrying or consumed cost"),s.amount+" "+s.currency)
+        HiltechKeyValue(hiltechText("مرجع حركة المصدر","Source movement"),s.sourceMovementId)
+        HiltechKeyValue(hiltechText("مرجع القيد الأصلي","Original journal"),s.rootJournalId)
+        Text(hiltechText("يسجل التخصيص فقط، ولا ينشئ حركة مخزون أو قيدًا ماليًا.","Records an allocation only; no warehouse movement or GL journal."),
+            style=MaterialTheme.typography.bodySmall)
+        OutlinedTextField(reference,{reference=it.take(160)},Modifier.fillMaxWidth(),enabled=!busy&&pending==null,
+            label={Text(hiltechText("مرجع اعتماد الشركة","Company authorization reference"))})
+        if(pending==null){
+            OutlinedButton(enabled=!busy&&stockFlowReferenceValid(reference.trim()),onClick={
+                submit(FinanceStockFlowInputDto(newOperationId(),s,reference.trim()))
+            }){Text(hiltechText("تثبيت التكلفة","Record cost allocation"))}
+        }
+    }
+    pending?.let{input->
+        Text(hiltechText("لم تتأكد نتيجة الطلب. أعد نفس العملية دون إنشاء طلب جديد.","Outcome unconfirmed. Retry the same operation."))
+        OutlinedButton(enabled=!busy,onClick={submit(input)}){Text(hiltechText("إعادة نفس الطلب","Retry same request"))}
+    }
+    if(busy)Text(hiltechText("جارٍ التحقق من المصدر…","Checking source…"))
+    if(error){
+        Text(hiltechText("المصدر غير مؤكد أو توجد أكثر من طبقة تكلفة أو لم تتأكد الصلاحية. لم يتم افتراض قيمة.",
+            "Source, unique cost layer or authority could not be confirmed. No value was assumed."),color=MaterialTheme.colorScheme.error)
+        TextButton(enabled=!busy,onClick=onReauthenticate){Text(hiltechText("تأكيد تسجيل الدخول","Confirm sign-in"))}
+        if(pending==null)TextButton(enabled=!busy,onClick={candidate=null;error=false}){Text(hiltechText("إعادة الفحص","Check again"))}
     }
 }

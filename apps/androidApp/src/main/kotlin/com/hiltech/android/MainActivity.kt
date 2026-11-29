@@ -635,6 +635,9 @@ class MainActivity : ComponentActivity() {
                                 client = accountingDesk, identityId = signed.identity.identityId,
                                 organizationId = org.organizationId, installationId = hiltechApplication.installationId,
                                 ledgerEnabled = operationAvailable(ProductOperation.FINANCE_AP_REPORTING),
+                                stockFlowOperator = operationAvailable(ProductOperation.FINANCE_AP_POSTING),
+                                newOperationId = { UUID.randomUUID().toString() },
+                                onReauthenticate = ::startReauthentication,
                             ))
                         }
                         if (financeOperationsAvailable()) {

@@ -3203,6 +3203,9 @@ fun main() {
                                 client = accountingDesk, identityId = signed.identity.identityId,
                                 organizationId = org.organizationId, installationId = runtime.physicalWarehouseInstallationId,
                                 ledgerEnabled = operationAvailable(ProductOperation.FINANCE_AP_REPORTING),
+                                stockFlowOperator = operationAvailable(ProductOperation.FINANCE_AP_POSTING),
+                                newOperationId = { java.util.UUID.randomUUID().toString() },
+                                onReauthenticate = { signIn(true) },
                             ))
                         }
                         if (financeOperationsAvailable()) {

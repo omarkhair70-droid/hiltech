@@ -137,13 +137,13 @@ internal fun financeDeskBalancesMatches(data:FinanceDeskBalancesDto,org:String,p
     val movementType:String,val quantity:String,val unit:String,val occurredOn:String,val costState:String,
     val fromLocationCode:String?=null,val toLocationCode:String?=null,val projectId:String?=null,val siteId:String?=null,val workOrderId:String?=null,
     val purchaseOrderId:String?=null,val currency:String?=null,val carryingAmount:String?=null,val inventoryAccountId:String?=null,
-    val journalId:String?=null,val sourceReference:String?=null)
+    val journalId:String?=null,val sourceReference:String?=null,val sourceMovementId:String?=null,val flowId:String?=null)
 @Serializable data class FinanceStockCostCoverageCountDto(val costState:String,val movementCount:Long)
 @Serializable data class FinanceStockCostCoveragePageDto(val organizationId:String,val offset:Int,val hasMore:Boolean,
     val counts:List<FinanceStockCostCoverageCountDto>,val records:List<FinanceStockCostCoverageRowDto>,val isClosingValuation:Boolean=false)
-internal val knownStockCostStates=setOf("OPENING_VALUED","PURCHASE_VALUED")
+internal val knownStockCostStates=setOf("OPENING_VALUED","PURCHASE_VALUED","COST_FLOW_ALLOCATED","CONSUMPTION_COST_ALLOCATED")
 internal val stockCostStates=knownStockCostStates+setOf("OPENING_COST_REQUIRED","PURCHASE_COST_REQUIRED","OTHER_RECEIPT_COST_REQUIRED",
-    "CARRYING_ALLOCATION_REQUIRED","CONSUMPTION_COST_REQUIRED","ADJUSTMENT_COST_REQUIRED","UNSUPPORTED_MOVEMENT")
+    "CARRYING_ALLOCATION_REQUIRED","CONSUMPTION_COST_REQUIRED","ADJUSTMENT_COST_REQUIRED","UNSUPPORTED_MOVEMENT","COST_FLOW_SOURCE_CHANGED")
 internal fun financeStockCoverageMatches(page:FinanceStockCostCoveragePageDto,org:String,offset:Int):Boolean {
     if(!page.organizationId.equals(org,true)||page.offset!=offset||page.isClosingValuation||page.records.size>50||
         page.counts.size>stockCostStates.size||page.counts.map{it.costState}.distinct().size!=page.counts.size||
@@ -160,16 +160,58 @@ internal fun financeStockCoverageMatches(page:FinanceStockCostCoveragePageDto,or
             r.carryingAmount?.let{settlementCanonicalAmount(it)!=null}==true&&
             r.inventoryAccountId?.let(::financeLookupIdIsUuid)==true&&r.journalId?.let(::financeLookupIdIsUuid)==true&&
             !r.sourceReference.isNullOrBlank()&&
-            (if(r.costState=="OPENING_VALUED")r.movementType=="INITIALIZE_OPENING" else r.movementType=="RECEIVE"&&r.purchaseOrderId!=null)
-        else r.currency==null&&r.carryingAmount==null&&r.inventoryAccountId==null&&r.journalId==null&&r.sourceReference==null)
+            (when(r.costState){
+                "OPENING_VALUED"->r.movementType=="INITIALIZE_OPENING"&&r.flowId==null&&r.sourceMovementId==null
+                "PURCHASE_VALUED"->r.movementType=="RECEIVE"&&r.purchaseOrderId!=null&&r.flowId==null&&r.sourceMovementId==null
+                "COST_FLOW_ALLOCATED","CONSUMPTION_COST_ALLOCATED"->r.flowId?.let(::financeLookupIdIsUuid)==true&&
+                    r.sourceMovementId?.let(::financeLookupIdIsUuid)==true&&r.sourceMovementId!=r.movementId&&
+                    (if(r.costState=="CONSUMPTION_COST_ALLOCATED")r.movementType=="CONSUME"&&r.projectId!=null&&r.workOrderId!=null
+                     else r.movementType in setOf("TRANSFER","ISSUE","RETURN"))
+                else->false
+            })
+        else r.currency==null&&r.carryingAmount==null&&r.inventoryAccountId==null&&r.journalId==null&&r.sourceReference==null&&r.sourceMovementId==null&&
+            (if(r.costState=="COST_FLOW_SOURCE_CHANGED")r.flowId?.let(::financeLookupIdIsUuid)==true else r.flowId==null))
     }
 }
+
+@Serializable data class FinanceStockFlowCandidateDto(val organizationId:String,val movementId:String,val sourceMovementId:String,
+    val rootMovementId:String,val rootJournalId:String,val stockItemId:String,val movementType:String,val unit:String,
+    val quantity:String,val amount:String,val currency:String,val inventoryAccountId:String,
+    val rootQuantity:String,val rootAmount:String,val sourceQuantity:String,val sourceAmount:String)
+@Serializable data class FinanceStockFlowInputDto(val operationId:String,val source:FinanceStockFlowCandidateDto,val authorizationReference:String)
+@Serializable data class FinanceStockFlowReceiptDto(val organizationId:String,val operationId:String,val flowId:String,val movementId:String,
+    val sourceMovementId:String,val amount:String,val currency:String,val replayed:Boolean,val journalPosted:Boolean=false)
+internal fun stockFlowCandidateMatches(s:FinanceStockFlowCandidateDto,org:String,r:FinanceStockCostCoverageRowDto):Boolean=
+    s.organizationId==org&&s.movementId==r.movementId&&s.stockItemId==r.stockItemId&&s.movementType==r.movementType&&s.unit==r.unit&&
+    s.movementType in setOf("TRANSFER","ISSUE","RETURN","CONSUME")&&s.sourceMovementId!=s.movementId&&
+    listOf(s.movementId,s.sourceMovementId,s.rootMovementId,s.rootJournalId,s.stockItemId,s.inventoryAccountId).all(::financeLookupIdIsUuid)&&
+    s.currency.matches(Regex("[A-Z]{3}"))&&
+    listOf(s.quantity,s.amount,s.rootQuantity,s.rootAmount,s.sourceQuantity,s.sourceAmount).all{settlementCanonicalAmount(it)!=null}&&
+    settlementCanonicalAmount(s.quantity)==settlementCanonicalAmount(r.quantity)
+internal fun stockFlowReceiptMatches(input:FinanceStockFlowInputDto,r:FinanceStockFlowReceiptDto):Boolean=
+    !r.journalPosted&&r.organizationId==input.source.organizationId&&r.operationId==input.operationId&&
+    r.movementId==input.source.movementId&&r.sourceMovementId==input.source.sourceMovementId&&financeLookupIdIsUuid(r.flowId)&&
+    r.currency==input.source.currency&&settlementCanonicalAmount(r.amount)==settlementCanonicalAmount(input.source.amount)
+internal fun stockFlowReferenceValid(ref:String)=ref.length in 8..160&&ref==ref.trim()&&ref.none{it.code<32||it.code==127}
 
 class FinanceAccountingDeskApiClient(private val api:HiltechApiClient,
     private val json:Json=Json { ignoreUnknownKeys=true; explicitNulls=false }) {
     private fun path(org:String):String {
         require(financeLookupIdIsUuid(org))
         return "/v1/finance/organizations/$org/accounting-desk"
+    }
+    private fun flowPath(org:String,movement:String):String{
+        require(financeLookupIdIsUuid(org)&&financeLookupIdIsUuid(movement))
+        return "/v1/finance/organizations/"+org+"/stock-cost-flows/"+movement
+    }
+    suspend fun stockFlowCandidate(org:String,row:FinanceStockCostCoverageRowDto,installation:String):FinanceStockFlowCandidateDto=
+        api.request(HttpMethod.Get,flowPath(org,row.movementId),HiltechRequestOptions(installation),
+            decode={json.decodeFromString(FinanceStockFlowCandidateDto.serializer(),it)}).also{check(stockFlowCandidateMatches(it,org,row))}
+    suspend fun recordStockFlow(org:String,input:FinanceStockFlowInputDto,installation:String):FinanceStockFlowReceiptDto{
+        require(financeLookupIdIsUuid(input.operationId)&&input.source.organizationId==org&&stockFlowReferenceValid(input.authorizationReference))
+        return api.request(HttpMethod.Post,flowPath(org,input.source.movementId),HiltechRequestOptions(installation,input.operationId),
+            json.encodeToString(FinanceStockFlowInputDto.serializer(),input),decode={json.decodeFromString(FinanceStockFlowReceiptDto.serializer(),it)})
+            .also{check(stockFlowReceiptMatches(input,it))}
     }
     suspend fun stockCostCoverage(org:String,offset:Int,installation:String):FinanceStockCostCoveragePageDto {
         require(offset in 0..1_000_000)
