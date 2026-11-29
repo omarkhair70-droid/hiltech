@@ -170,7 +170,34 @@ internal fun financeDeskTreasury(currency:String,kind:String,accounts:List<Finan
  * All sums use PostgreSQL numeric and are partitioned by currency. A reversal is
  * included in its target period, never subtracted again from the original period.
  */
+data class FinanceStockCostCoverageRow(val movementId:UUID,val stockItemId:UUID,val itemCode:String,val itemName:String,
+    val movementType:String,val quantity:String,val unit:String,val occurredOn:String,val costState:String,
+    val fromLocationCode:String?,val toLocationCode:String?,val projectId:UUID?,val siteId:UUID?,val workOrderId:UUID?,
+    val purchaseOrderId:UUID?,val currency:String?,val carryingAmount:String?,val inventoryAccountId:UUID?,
+    val journalId:UUID?,val sourceReference:String?)
+data class FinanceStockCostCoverageCount(val costState:String,val movementCount:Long)
+data class FinanceStockCostCoveragePage(val organizationId:UUID,val offset:Int,val hasMore:Boolean,
+    val counts:List<FinanceStockCostCoverageCount>,val records:List<FinanceStockCostCoverageRow>,val isClosingValuation:Boolean=false)
+
 internal class FinanceAccountingDeskReadStore(private val jdbc: JdbcTemplate) {
+    fun stockCostCoverage(org:UUID,offset:Int):FinanceStockCostCoveragePage {
+        val counts=jdbc.query("""SELECT cost_state,count(*) AS movement_count FROM finance_stock_movement_cost_coverage
+            WHERE organization_id=? GROUP BY cost_state ORDER BY cost_state""",{r,_->
+            FinanceStockCostCoverageCount(r.getString(1),r.getLong(2))},org)
+        val rows=jdbc.query("""SELECT * FROM finance_stock_movement_cost_coverage WHERE organization_id=?
+            ORDER BY occurred_at DESC,movement_id DESC LIMIT 51 OFFSET ?""",{r,_->
+            FinanceStockCostCoverageRow(r.getObject("movement_id",UUID::class.java),r.getObject("stock_item_id",UUID::class.java),
+                r.getString("item_code"),r.getString("item_name"),r.getString("movement_type"),
+                r.getBigDecimal("quantity").stripTrailingZeros().toPlainString(),r.getString("unit_code"),
+                r.getTimestamp("occurred_at").toInstant().atOffset(ZoneOffset.UTC).toLocalDate().toString(),r.getString("cost_state"),
+                r.getString("from_location_code"),r.getString("to_location_code"),r.getObject("project_id",UUID::class.java),
+                r.getObject("site_id",UUID::class.java),r.getObject("work_order_id",UUID::class.java),
+                r.getObject("purchase_order_id",UUID::class.java),r.getString("currency")?.trim(),
+                r.getBigDecimal("carrying_amount")?.stripTrailingZeros()?.toPlainString(),r.getObject("inventory_account_id",UUID::class.java),
+                r.getObject("journal_id",UUID::class.java),r.getString("source_reference"))},org,offset)
+        return FinanceStockCostCoveragePage(org,offset,rows.size>50,counts,rows.take(50))
+    }
+
     fun periods(org: UUID): FinanceDeskPeriods {
         val rows = jdbc.query(
             """SELECT p.id,p.date_start,p.date_end,
@@ -472,6 +499,13 @@ class FinanceAccountingDeskService @org.springframework.beans.factory.annotation
     }
 
     @Transactional(readOnly=true, isolation=Isolation.REPEATABLE_READ)
+    fun stockCostCoverage(actor:UUID,org:UUID,offset:Int):FinanceStockCostCoveragePage {
+        if(offset !in 0..1_000_000)financeDeskUnavailable()
+        authorize(actor,org,true)
+        return store.stockCostCoverage(org,offset)
+    }
+
+    @Transactional(readOnly=true, isolation=Isolation.REPEATABLE_READ)
     fun periods(actor: UUID,org: UUID): FinanceDeskPeriods {
         authorize(actor,org,true)
         return store.periods(org)
@@ -502,6 +536,11 @@ class FinanceAccountingDeskService @org.springframework.beans.factory.annotation
 
 @RestController
 class FinanceAccountingDeskController(private val desk: FinanceAccountingDeskService) {
+    @GetMapping("/v1/finance/organizations/{orgId}/accounting-desk/stock-cost-coverage")
+    fun stockCostCoverage(http:HttpServletRequest,@PathVariable orgId:UUID,@RequestParam(defaultValue="0") offset:Int)=
+        org.springframework.http.ResponseEntity.ok().cacheControl(org.springframework.http.CacheControl.noStore())
+            .body(desk.stockCostCoverage(actor(http),orgId,offset))
+
     @GetMapping("/v1/finance/organizations/{orgId}/accounting-desk/periods")
     fun periods(http: HttpServletRequest,@PathVariable orgId: UUID) = desk.periods(actor(http),orgId)
 

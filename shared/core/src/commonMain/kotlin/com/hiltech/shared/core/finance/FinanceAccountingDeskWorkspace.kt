@@ -51,6 +51,7 @@ private fun deskKind(kind:String):String=when(kind) {
     "AR" -> hiltechText("العملاء","Customers")
     "AP_REVERSAL" -> hiltechText("عكس قيد مورد","Supplier reversal")
     "BALANCES" -> hiltechText("أرصدة الحسابات","Account balances")
+    "STOCK_COST" -> hiltechText("تكلفة المخزون","Stock cost")
     "OPENING_BALANCE" -> hiltechText("قيد افتتاح","Opening journal")
     "BANK_ALLOCATION","CASH_VOUCHER","BANK_VOID","FINANCING_RECEIPT","FINANCING_REPAYMENT","EMPLOYEE_FUNDING","EMPLOYEE_RETURN","IMPREST_EXPENSE","EXPENSE_REIMBURSEMENT","PAYROLL_RECOVERY","PAYROLL_OPENING_PAYMENT" -> settlementLedgerTitle(kind)
     in payrollDeskSources -> payrollGlTitle(kind)
@@ -65,6 +66,7 @@ private fun FinanceAccountingDesk(client:FinanceAccountingDeskApiClient,org:Stri
     var exposure by remember { mutableStateOf<FinanceDeskExposureDto?>(null) }
     var ledger by remember { mutableStateOf<FinanceDeskLedgerDto?>(null) }
     var balances by remember { mutableStateOf<FinanceDeskBalancesDto?>(null) }
+    var stockCost by remember { mutableStateOf<FinanceStockCostCoveragePageDto?>(null) }
     var offset by remember { mutableIntStateOf(0) }
     var revision by remember { mutableIntStateOf(0) }
     var loading by remember { mutableStateOf(true) }
@@ -86,13 +88,15 @@ private fun FinanceAccountingDesk(client:FinanceAccountingDeskApiClient,org:Stri
         }
     }
     LaunchedEffect(client,org,installation,tab,periodId,offset,revision,periods?.records) {
-        loading=true; error=false; exposure=null; ledger=null; balances=null; selectedJournal=null
+        loading=true; error=false; exposure=null; ledger=null; balances=null; stockCost=null; selectedJournal=null
         try {
             if (tab=="LEDGER") {
                 if (periods?.records?.any { it.id==periodId }==true)
                     ledger=client.ledger(org,periodId,offset,installation)
             } else if(tab=="BALANCES") {
                 if(periods?.records?.any{it.id==periodId}==true) balances=client.balances(org,periodId,installation)
+            } else if(tab=="STOCK_COST") {
+                if(periods!=null)stockCost=client.stockCostCoverage(org,offset,installation)
             } else exposure=client.exposure(org,tab,offset,installation)
         } catch (cancelled:CancellationException) { throw cancelled }
         catch (_:Exception) { error=true }
@@ -105,14 +109,14 @@ private fun FinanceAccountingDesk(client:FinanceAccountingDeskApiClient,org:Stri
             hiltechText("من القيود المسجلة إلى المستحقات الفعلية، دون خلط العملات أو افتراض حركة نقدية.",
                 "From posted journals to recorded obligations, without mixing currencies or inferring cash movement."))
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-            val tabs=listOf("AP","AR")+(if(periods!=null) listOf("BALANCES","LEDGER") else emptyList())
+            val tabs=listOf("AP","AR")+(if(periods!=null) listOf("BALANCES","LEDGER","STOCK_COST") else emptyList())
             tabs.forEach { item ->
                 FilterChip(selected=tab==item,onClick={
-                    if(tab!=item) { tab=item; offset=0; exposure=null; ledger=null; balances=null; loading=true }
+                    if(tab!=item) { tab=item; offset=0; exposure=null; ledger=null; balances=null; stockCost=null; loading=true }
                 },label={Text(deskKind(item))})
             }
         }
-        TextButton(onClick={offset=0;exposure=null;ledger=null;balances=null;loading=true;revision++},enabled=!loading) {
+        TextButton(onClick={offset=0;exposure=null;ledger=null;balances=null;stockCost=null;loading=true;revision++},enabled=!loading) {
             Text(hiltechText("تحديث من المصدر","Refresh from source"))
         }
         if(tab=="LEDGER"||tab=="BALANCES") {
@@ -179,6 +183,12 @@ private fun FinanceAccountingDesk(client:FinanceAccountingDeskApiClient,org:Stri
                     }
                 }
                 DeskPage(offset,data.hasMore){offset=it;ledger=null;loading=true}
+            }
+        } else if(tab=="STOCK_COST"){
+            if(periods==null)Text(hiltechText("لم يتأكد الوصول إلى تقارير الدفتر.","Ledger reporting access could not be confirmed."))
+            stockCost?.takeIf{it.offset==offset&&!loading}?.let{data->
+                DeskStockCostCoverage(data)
+                DeskPage(offset,data.hasMore){offset=it;stockCost=null;loading=true}
             }
         } else exposure?.takeIf { it.kind==tab && it.offset==offset && !loading }?.let { data ->
             Text(hiltechText("حتى تاريخ المصدر: ","Source as of: ")+data.asOfDate,style=MaterialTheme.typography.bodySmall)
@@ -357,5 +367,58 @@ private fun DeskPage(offset:Int,hasMore:Boolean,onPage:(Int)->Unit) {
         OutlinedButton(enabled=offset>0,onClick={onPage((offset-50).coerceAtLeast(0))}) { Text(hiltechText("السابق","Previous")) }
         Text((offset/50+1).toString(),style=MaterialTheme.typography.titleMedium)
         OutlinedButton(enabled=hasMore && offset<1_000_000,onClick={onPage(offset+50)}) { Text(hiltechText("التالي","Next")) }
+    }
+}
+
+@Composable
+private fun stockCostStateLabel(state:String):String=when(state){
+    "OPENING_VALUED"->hiltechText("افتتاح بقيمة مثبتة","Verified opening value")
+    "PURCHASE_VALUED"->hiltechText("استلام مرتبط بقيد شراء","Receipt tied to posted purchase")
+    "OPENING_COST_REQUIRED"->hiltechText("قيمة افتتاح مطلوبة","Opening cost required")
+    "PURCHASE_COST_REQUIRED"->hiltechText("قيد شراء أو مطابقة تكلفة مطلوبة","Purchase cost or match required")
+    "OTHER_RECEIPT_COST_REQUIRED"->hiltechText("مصدر تكلفة الاستلام مطلوب","Receipt cost source required")
+    "CARRYING_ALLOCATION_REQUIRED"->hiltechText("توزيع قيمة المخزون مطلوب","Carrying allocation required")
+    "CONSUMPTION_COST_REQUIRED"->hiltechText("تكلفة الاستهلاك مطلوبة","Consumption cost required")
+    "ADJUSTMENT_COST_REQUIRED"->hiltechText("تقييم تسوية الجرد مطلوب","Adjustment value required")
+    else->hiltechText("حركة تحتاج مراجعة","Movement needs review")
+}
+
+@Composable
+private fun DeskStockCostCoverage(data:FinanceStockCostCoveragePageDto){
+    HiltechPanel(Modifier.fillMaxWidth()){
+        Text(hiltechText("تغطية تكلفة حركات المخزون","Stock movement cost coverage"),style=MaterialTheme.typography.titleLarge)
+        Text(hiltechText("القيم المثبتة هنا هي قيم افتتاح أو تكلفة شراء مرتبطة بقيود مرحلة، وليست قيمة المخزون المتبقي. الحركات التي لا توجد لها تكلفة مؤكدة تظل غير محسومة.",
+            "Verified values here are opening or purchase carrying inputs tied to posted journals, not closing inventory. Unresolved costs remain unknown."),style=MaterialTheme.typography.bodySmall)
+        HiltechKeyValue(hiltechText("الحركات بقيمة مصدر مثبتة","Movements with verified source cost"),
+            data.counts.filter{it.costState in knownStockCostStates}.sumOf{it.movementCount}.toString())
+        HiltechKeyValue(hiltechText("الحركات التي تحتاج إكمال التكلفة","Movements requiring cost work"),
+            data.counts.filter{it.costState !in knownStockCostStates}.sumOf{it.movementCount}.toString())
+        data.counts.forEach{count->HiltechKeyValue(stockCostStateLabel(count.costState),count.movementCount.toString())}
+    }
+    if(data.records.isEmpty())Text(hiltechText("لا توجد حركات في الصفحة الحالية.","No movements in this page."))
+    data.records.forEach{r->
+        HiltechPanel(Modifier.fillMaxWidth()){
+            Text(r.itemName,style=MaterialTheme.typography.titleMedium)
+            HiltechKeyValue(hiltechText("الصنف","Item"),r.itemCode)
+            HiltechKeyValue(hiltechText("التاريخ والكمية","Date and quantity"),r.occurredOn+" · "+r.quantity+" "+r.unit)
+            val movement=when(r.movementType){
+                "INITIALIZE_OPENING"->hiltechText("افتتاح","Opening")
+                "RECEIVE"->hiltechText("استلام","Receive")
+                "TRANSFER"->hiltechText("نقل","Transfer")
+                "ISSUE"->hiltechText("صرف للعهدة","Issue to custody")
+                "RETURN"->hiltechText("مرتجع من العهدة","Custody return")
+                "CONSUME"->hiltechText("استهلاك","Consume")
+                "ADJUSTMENT"->hiltechText("تسوية جرد","Stocktake adjustment")
+                else->r.movementType
+            }
+            HiltechKeyValue(hiltechText("الحركة","Movement"),movement)
+            r.fromLocationCode?.let{HiltechKeyValue(hiltechText("من الموقع المخزني","From location"),it)}
+            r.toLocationCode?.let{HiltechKeyValue(hiltechText("إلى الموقع المخزني","To location"),it)}
+            HiltechKeyValue(hiltechText("حالة التكلفة","Cost state"),stockCostStateLabel(r.costState))
+            if(r.carryingAmount!=null) {
+                HiltechKeyValue(hiltechText("قيمة المصدر","Source carrying value"),r.carryingAmount+" "+r.currency.orEmpty())
+                r.sourceReference?.let{HiltechKeyValue(hiltechText("مرجع المصدر","Source reference"),it)}
+            }else Text(hiltechText("التكلفة غير محسومة — لا يتم عرض صفر بدلًا منها.","Cost unresolved — no zero substituted."),style=MaterialTheme.typography.bodySmall)
+        }
     }
 }

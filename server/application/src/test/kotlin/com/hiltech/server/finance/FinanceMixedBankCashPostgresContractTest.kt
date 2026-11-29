@@ -1034,9 +1034,25 @@ class FinanceMixedBankCashPostgresContractTest {
        rejectedOpening{postOpening(openingWithObligations(stockAmount="125.49"))}
        rejectedOpening{postOpening(openingWithObligations(employeeId=UUID.randomUUID()))}
        rejectedOpening{postOpening(openingWithObligations(employeeResidual="59.999999"))}
+       val beforeStockCost=desk.stockCostCoverage(org,0).records.single{it.movementId==stockMovement}
+       assertEquals("OPENING_COST_REQUIRED",beforeStockCost.costState)
+       assertNull(beforeStockCost.carryingAmount)
+       assertNull(beforeStockCost.journalId)
        val openingId=postOpening(openingWithObligations())
        val postedStock=jdbc.queryForMap("""SELECT movement_id,quantity,carrying_amount FROM finance_gl_opening_stock_value
            WHERE organization_id=? AND opening_journal_id=?""",org,openingId)
+       val verifiedStockCost=desk.stockCostCoverage(org,0).records.single{it.movementId==stockMovement}
+       assertEquals("OPENING_VALUED",verifiedStockCost.costState)
+       assertEquals(openingId,verifiedStockCost.journalId)
+       assertEquals(stockAsset,verifiedStockCost.inventoryAccountId)
+       assertEquals(0,stockValue.compareTo(verifiedStockCost.carryingAmount!!.toBigDecimal()))
+       assertEquals("EGP",verifiedStockCost.currency)
+       assertFalse(desk.stockCostCoverage(org,0).isClosingValuation)
+       val splitCost=jdbc.queryForList("""SELECT finance_stock_acquisition_share(100,0,1,3) AS first,
+           finance_stock_acquisition_share(100,1,2,3) AS second,finance_stock_acquisition_share(100,2,3,3) AS third""").single()
+       assertEquals(0,BigDecimal("100").compareTo((splitCost["first"] as BigDecimal)+(splitCost["second"] as BigDecimal)+(splitCost["third"] as BigDecimal)))
+       assertEquals(0,BigDecimal("33.333334").compareTo(splitCost["second"] as BigDecimal))
+       assertNull(jdbc.queryForObject("SELECT finance_stock_acquisition_share(100,2,4,3)",BigDecimal::class.java))
        assertEquals(stockMovement,postedStock["movement_id"])
        assertEquals(0,quantity.compareTo(postedStock["quantity"] as BigDecimal))
        assertEquals(0,stockValue.compareTo(postedStock["carrying_amount"] as BigDecimal))

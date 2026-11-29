@@ -133,12 +133,53 @@ internal fun financeDeskBalancesMatches(data:FinanceDeskBalancesDto,org:String,p
             f.categories.map{it.category}.toSet()==data.treasurySources.filter{it.currency==f.currency}.map{it.category}.toSet() &&
             f.categories.all{it.category in cashFlowCategories && amount(it.debit)&&amount(it.credit)&&signedAmount(it.net)}}
 
+@Serializable data class FinanceStockCostCoverageRowDto(val movementId:String,val stockItemId:String,val itemCode:String,val itemName:String,
+    val movementType:String,val quantity:String,val unit:String,val occurredOn:String,val costState:String,
+    val fromLocationCode:String?=null,val toLocationCode:String?=null,val projectId:String?=null,val siteId:String?=null,val workOrderId:String?=null,
+    val purchaseOrderId:String?=null,val currency:String?=null,val carryingAmount:String?=null,val inventoryAccountId:String?=null,
+    val journalId:String?=null,val sourceReference:String?=null)
+@Serializable data class FinanceStockCostCoverageCountDto(val costState:String,val movementCount:Long)
+@Serializable data class FinanceStockCostCoveragePageDto(val organizationId:String,val offset:Int,val hasMore:Boolean,
+    val counts:List<FinanceStockCostCoverageCountDto>,val records:List<FinanceStockCostCoverageRowDto>,val isClosingValuation:Boolean=false)
+internal val knownStockCostStates=setOf("OPENING_VALUED","PURCHASE_VALUED")
+internal val stockCostStates=knownStockCostStates+setOf("OPENING_COST_REQUIRED","PURCHASE_COST_REQUIRED","OTHER_RECEIPT_COST_REQUIRED",
+    "CARRYING_ALLOCATION_REQUIRED","CONSUMPTION_COST_REQUIRED","ADJUSTMENT_COST_REQUIRED","UNSUPPORTED_MOVEMENT")
+internal fun financeStockCoverageMatches(page:FinanceStockCostCoveragePageDto,org:String,offset:Int):Boolean {
+    if(!page.organizationId.equals(org,true)||page.offset!=offset||page.isClosingValuation||page.records.size>50||
+        page.counts.size>stockCostStates.size||page.counts.map{it.costState}.distinct().size!=page.counts.size||
+        page.counts.any{it.costState !in stockCostStates||it.movementCount<=0}||
+        page.records.map{it.movementId.lowercase()}.distinct().size!=page.records.size)return false
+    if(page.records.groupBy{it.costState}.any{(state,rows)->(page.counts.singleOrNull{it.costState==state}?.movementCount?:0)<rows.size})return false
+    return page.records.all{r->
+        val valued=r.costState in knownStockCostStates
+        financeLookupIdIsUuid(r.movementId)&&financeLookupIdIsUuid(r.stockItemId)&&r.itemCode.isNotBlank()&&r.itemName.isNotBlank()&&
+        r.movementType.isNotBlank()&&r.costState in stockCostStates&&r.unit.isNotBlank()&&financeValidCalendarDate(r.occurredOn)&&
+        r.quantity.matches(Regex("[0-9]{1,14}([.][0-9]{1,6})?"))&&r.quantity.any{it in '1'..'9'}&&
+        listOfNotNull(r.projectId,r.siteId,r.workOrderId,r.purchaseOrderId).all(::financeLookupIdIsUuid)&&
+        (if(valued)r.currency?.matches(Regex("[A-Z]{3}"))==true&&
+            r.carryingAmount?.let{settlementCanonicalAmount(it)!=null}==true&&
+            r.inventoryAccountId?.let(::financeLookupIdIsUuid)==true&&r.journalId?.let(::financeLookupIdIsUuid)==true&&
+            !r.sourceReference.isNullOrBlank()&&
+            (if(r.costState=="OPENING_VALUED")r.movementType=="INITIALIZE_OPENING" else r.movementType=="RECEIVE"&&r.purchaseOrderId!=null)
+        else r.currency==null&&r.carryingAmount==null&&r.inventoryAccountId==null&&r.journalId==null&&r.sourceReference==null)
+    }
+}
+
 class FinanceAccountingDeskApiClient(private val api:HiltechApiClient,
     private val json:Json=Json { ignoreUnknownKeys=true; explicitNulls=false }) {
     private fun path(org:String):String {
         require(financeLookupIdIsUuid(org))
         return "/v1/finance/organizations/$org/accounting-desk"
     }
+    suspend fun stockCostCoverage(org:String,offset:Int,installation:String):FinanceStockCostCoveragePageDto {
+        require(offset in 0..1_000_000)
+        return api.request(HttpMethod.Get,path(org)+"/stock-cost-coverage?offset="+offset,
+            options=HiltechRequestOptions(installationId=installation),
+            decode={json.decodeFromString(FinanceStockCostCoveragePageDto.serializer(),it)}).also{
+                check(financeStockCoverageMatches(it,org,offset)){"FINANCE_STOCK_COVERAGE_SCOPE_MISMATCH"}
+            }
+    }
+
     suspend fun periods(org:String,installation:String):FinanceDeskPeriodsDto {
         val result=api.request(HttpMethod.Get,path(org)+"/periods",options=HiltechRequestOptions(installationId=installation),
             decode={json.decodeFromString(FinanceDeskPeriodsDto.serializer(),it)})
