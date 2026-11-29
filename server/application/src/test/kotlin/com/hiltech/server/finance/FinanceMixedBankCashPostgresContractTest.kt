@@ -1060,6 +1060,57 @@ class FinanceMixedBankCashPostgresContractTest {
        assertEquals(0,quantity.compareTo(jdbc.queryForObject(
            "SELECT on_hand_qty FROM stock_balance WHERE stock_item_id=? AND storage_location_id=?",BigDecimal::class.java,stockItem,location)))
        rejectedOpening{postOpening(openingPayload(fixed,equity))}
+       val stockCostSavepoint=connection.setSavepoint()
+       try {
+           val dest=UUID.randomUUID();val otherDest=UUID.randomUUID()
+           for((loc,code) in listOf(dest to "SYNTH-COST-DEST",otherDest to "SYNTH-COST-OTHER")){
+               insert("""INSERT INTO storage_location(id,organization_id,warehouse_id,code,name,kind,lifecycle_state)
+                   VALUES(?,?,?,?,'Synthetic cost location','WAREHOUSE','ACTIVE')""",loc,org,warehouse,code)
+           }
+           fun transfer(from:UUID,to:UUID,qty:String,hour:Long):UUID{
+               val id=UUID.randomUUID()
+               insert("""INSERT INTO stock_movement(id,stock_item_id,organization_id,operation_id,quantity,unit_code,movement_type,
+                   from_storage_location_id,to_storage_location_id,occurred_at,recorded_at,recorded_by,correlation_id,reason_code)
+                   VALUES(?,?,?,?,?,'SYNTH-PC','TRANSFER',?,?,?,?,?,'synthetic-cost-transfer','TRANSFER')""",
+                   id,stockItem,org,UUID.randomUUID(),BigDecimal(qty),from,to,t.plusHours(hour),t.plusHours(hour),creator)
+               return id
+           }
+           fun candidate(id:UUID)=jdbc.queryForList("SELECT * FROM finance_stock_cost_flow_candidate WHERE organization_id=? AND movement_id=?",org,id).singleOrNull()
+           val first=transfer(location,dest,"3",16)
+           val second=transfer(location,otherDest,"2",17)
+           val back=transfer(dest,location,"1",18)
+           assertNull(candidate(second));assertNull(candidate(back))
+           assertEquals(stockMovement,checkNotNull(candidate(first))["source_movement_id"])
+           fun record(movement:UUID,actor:UUID=journalRecorder,overrideAmount:BigDecimal?=null):UUID{
+               val id=UUID.randomUUID()
+               val source=checkNotNull(candidate(movement))
+               insert("""INSERT INTO finance_stock_cost_flow(id,operation_id,organization_id,movement_id,source_movement_id,root_movement_id,
+                   root_journal_id,stock_item_id,currency,inventory_account_id,quantity,amount,root_quantity,root_amount,source_quantity,source_amount,
+                   authorization_reference,recorded_by_user_id,recorded_at,correlation_id)
+                   VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'SYNTHETIC-COST-AUTH',?,?,'synthetic-cost-flow')""",
+                   id,UUID.randomUUID(),org,movement,source["source_movement_id"],source["root_movement_id"],source["root_journal_id"],
+                   stockItem,source["currency"],source["inventory_account_id"],source["quantity"],overrideAmount?:source["amount"],
+                   source["root_quantity"],source["root_amount"],source["source_quantity"],source["source_amount"],actor,t.plusHours(19))
+               return id
+           }
+           rejectedOpening{record(first,creator)}
+           rejectedOpening{record(first,overrideAmount=BigDecimal("0.01"))}
+           val firstFlow=record(first)
+           assertNull(candidate(first))
+           assertEquals(stockMovement,checkNotNull(candidate(second))["source_movement_id"])
+           record(second)
+           assertEquals(first,checkNotNull(candidate(back))["source_movement_id"])
+           record(back)
+           val coverage=jdbc.queryForMap("SELECT * FROM finance_stock_full_cost_coverage WHERE organization_id=? AND movement_id=?",org,first)
+           assertEquals("COST_FLOW_ALLOCATED",coverage["cost_state"])
+           assertEquals(firstFlow,coverage["flow_id"]);assertEquals(openingId,coverage["journal_id"])
+           assertEquals(4L,jdbc.queryForObject("SELECT count(*) FROM stock_movement WHERE organization_id=? AND stock_item_id=?",Long::class.java,org,stockItem))
+           val layers=jdbc.queryForList("SELECT remaining_quantity,remaining_amount FROM finance_stock_cost_input_layer WHERE organization_id=? AND stock_item_id=?",org,stockItem)
+           assertEquals(0,quantity.compareTo(layers.fold(BigDecimal.ZERO){sum,r->sum+(r["remaining_quantity"] as BigDecimal)}))
+           assertEquals(0,stockValue.compareTo(layers.fold(BigDecimal.ZERO){sum,r->sum+(r["remaining_amount"] as BigDecimal)}))
+           assertNull(candidate(transfer(location,dest,"1",20)))
+           rejectedOpening{insert("UPDATE finance_stock_cost_flow SET authorization_reference='MUTATED-REFERENCE' WHERE id=?",firstFlow)}
+       } finally {connection.rollback(stockCostSavepoint);connection.releaseSavepoint(stockCostSavepoint)}
        rejectedOpening{insert("UPDATE finance_gl_opening_journal SET source_reference='MUTATED-REFERENCE' WHERE id=?",openingId)}
        rejectedOpening{
            insert("""INSERT INTO finance_gl_period(id,organization_id,date_start,date_end,state,approved_company_period_reference,created_at)
