@@ -44,6 +44,7 @@ internal fun settlementLedgerTitle(type:String):String=when(type) {
     "FINANCING_RECEIPT"->hiltechText("استلام تمويل","Financing receipt")
     "FINANCING_REPAYMENT"->hiltechText("سداد أصل قرض","Loan principal repayment")
     "STOCK_CONSUMPTION"->hiltechText("ترحيل تكلفة استهلاك المشروع","Post project consumption cost")
+    "STOCKTAKE_ADJUSTMENT"->hiltechText("ترحيل تسوية الجرد","Post stocktake adjustment")
     "BANK_VOID"->hiltechText("عكس تخصيص سابق","Reverse an earlier allocation")
     "EMPLOYEE_FUNDING"->hiltechText("صرف سلفة أو عهدة","Employee advance or imprest funding")
     "EMPLOYEE_RETURN"->hiltechText("استرداد سلفة أو رد عهدة","Employee advance recovery or custody return")

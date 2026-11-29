@@ -60,13 +60,14 @@ data class FinanceSettlementReceipt(
     val moneyTransferredByHiltech:Boolean=false,val accountingTreatmentRef:String?=null,
 )
 
-internal val settlementTypes=setOf("BANK_ALLOCATION","CASH_VOUCHER","BANK_VOID","FINANCING_RECEIPT","FINANCING_REPAYMENT","STOCK_CONSUMPTION")
+internal val settlementTypes=setOf("BANK_ALLOCATION","CASH_VOUCHER","BANK_VOID","FINANCING_RECEIPT","FINANCING_REPAYMENT","STOCK_CONSUMPTION","STOCKTAKE_ADJUSTMENT")
 internal val employeeSettlementTypes=setOf("EMPLOYEE_FUNDING","EMPLOYEE_RETURN","IMPREST_EXPENSE","EXPENSE_REIMBURSEMENT","PAYROLL_RECOVERY","PAYROLL_OPENING_PAYMENT")
 private val costAccountKinds=setOf("EXPENSE","INVENTORY_ASSET","FIXED_ASSET","OTHER_ASSET")
 internal fun settlementSourcePair(type:String,kind:String):Boolean=when(type) {
     "FINANCING_RECEIPT" -> kind in setOf("FC","FL")
     "FINANCING_REPAYMENT" -> kind=="FL"
     "STOCK_CONSUMPTION" -> kind=="SC"
+    "STOCKTAKE_ADJUSTMENT" -> kind=="ST"
     in settlementTypes -> kind in setOf("AP","AR")
     "EMPLOYEE_FUNDING","EMPLOYEE_RETURN" -> kind in setOf("EA","EI")
     "IMPREST_EXPENSE" -> kind=="EI"

@@ -57,7 +57,7 @@ private fun deskKind(kind:String):String=when(kind) {
     "BALANCES" -> hiltechText("أرصدة الحسابات","Account balances")
     "STOCK_COST" -> hiltechText("تكلفة المخزون","Stock cost")
     "OPENING_BALANCE" -> hiltechText("قيد افتتاح","Opening journal")
-    "BANK_ALLOCATION","CASH_VOUCHER","BANK_VOID","FINANCING_RECEIPT","FINANCING_REPAYMENT","STOCK_CONSUMPTION","EMPLOYEE_FUNDING","EMPLOYEE_RETURN","IMPREST_EXPENSE","EXPENSE_REIMBURSEMENT","PAYROLL_RECOVERY","PAYROLL_OPENING_PAYMENT" -> settlementLedgerTitle(kind)
+    "BANK_ALLOCATION","CASH_VOUCHER","BANK_VOID","FINANCING_RECEIPT","FINANCING_REPAYMENT","STOCK_CONSUMPTION","STOCKTAKE_ADJUSTMENT","EMPLOYEE_FUNDING","EMPLOYEE_RETURN","IMPREST_EXPENSE","EXPENSE_REIMBURSEMENT","PAYROLL_RECOVERY","PAYROLL_OPENING_PAYMENT" -> settlementLedgerTitle(kind)
     in payrollDeskSources -> payrollGlTitle(kind)
     else -> hiltechText("القيود","Journal entries")
 }
@@ -391,6 +391,8 @@ private fun stockCostStateLabel(state:String):String=when(state){
     "ADJUSTMENT_COST_REQUIRED"->hiltechText("تقييم تسوية الجرد مطلوب","Adjustment value required")
     "SHORTAGE_COST_REQUIRED"->hiltechText("نقص جرد — يلزم تحديد التكلفة","Stocktake shortage — cost required")
     "SHORTAGE_COST_ALLOCATED"->hiltechText("تكلفة النقص مثبتة — غير مرحلة","Shortage cost allocated — not posted")
+    "SHORTAGE_COST_POSTED"->hiltechText("قيد نقص الجرد مرحّل","Stocktake shortage posted")
+    "SURPLUS_COST_POSTED"->hiltechText("قيمة زيادة الجرد مرحلة","Stocktake surplus posted")
     "SURPLUS_VALUATION_REQUIRED"->hiltechText("زيادة جرد — يلزم تقييم مالي موثق","Stocktake surplus — documented valuation required")
     "ADJUSTMENT_SOURCE_UNVERIFIED"->hiltechText("لم يتأكد مصدر تسوية الجرد","Stocktake adjustment source unverified")
     else->hiltechText("حركة تحتاج مراجعة","Movement needs review")
@@ -449,6 +451,10 @@ private fun DeskStockCostCoverage(data:FinanceStockCostCoveragePageDto,client:Fi
                 if(newOperationId!=null&&r.flowId!=null)key(r.movementId){
                     StockConsumptionPreparation(client,org,installation,r,newOperationId,onReauthenticate)
                 }
+            }
+            r.adjustmentJournalId?.let{journal->
+                HiltechKeyValue(hiltechText("قيد تسوية الجرد","Stocktake adjustment journal"),journal)
+                if(r.costState=="COST_FLOW_SOURCE_CHANGED")Text(hiltechText("القيد محفوظ؛ يلزم تصحيح مصدر التكلفة.","Journal retained; cost source correction required."),color=MaterialTheme.colorScheme.error)
             }
             r.consumptionJournalId?.let{journal->
                 HiltechKeyValue(hiltechText("قيد استهلاك المشروع","Project consumption journal"),journal)

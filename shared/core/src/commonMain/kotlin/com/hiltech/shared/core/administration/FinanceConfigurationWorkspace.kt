@@ -50,6 +50,7 @@ import kotlinx.serialization.json.Json
     "SUPPLIER_PAYABLE" -> hiltechText("مستحقات الموردين","Supplier payables")
     "CUSTOMER_RECEIVABLE" -> hiltechText("مستحقات العملاء","Customer receivables")
     "SALES_REVENUE" -> hiltechText("إيرادات المبيعات","Sales revenue")
+    "OTHER_INCOME" -> hiltechText("إيرادات أخرى غير المبيعات","Other income, not sales")
     "EXPENSE" -> hiltechText("مصروفات","Expenses")
     "INVENTORY_ASSET" -> hiltechText("أصول المخزون","Inventory assets")
     "FIXED_ASSET" -> hiltechText("أصول ثابتة","Fixed assets")

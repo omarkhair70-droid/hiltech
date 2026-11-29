@@ -107,7 +107,7 @@ private val assetKinds=setOf("INVENTORY_ASSET","FIXED_ASSET","TAX_RECOVERABLE","
     "CUSTOMER_RECEIVABLE","BANK_ASSET","CASH_ASSET","EMPLOYEE_ADVANCE_ASSET","EMPLOYEE_IMPREST_ASSET")
 private val liabilityKinds=setOf("SUPPLIER_PAYABLE","TAX_PAYABLE","PAYROLL_PAYABLE","PAYROLL_DEDUCTION_PAYABLE","OTHER_LIABILITY")
 private val expenseKinds=setOf("EXPENSE","PAYROLL_EXPENSE")
-private val resultKinds=expenseKinds+"SALES_REVENUE"
+private val resultKinds=expenseKinds+setOf("SALES_REVENUE","OTHER_INCOME")
 private val classifiedKinds=assetKinds+liabilityKinds+resultKinds+"EQUITY"
 private val treasuryKinds=setOf("BANK_ASSET","CASH_ASSET")
 private val cashFlowCategories=listOf("OPERATING","INVESTING","FINANCING","UNCLASSIFIED","ACCOUNTING_ADJUSTMENT")
@@ -176,7 +176,7 @@ data class FinanceStockCostCoverageRow(val movementId:UUID,val stockItemId:UUID,
     val purchaseOrderId:UUID?,val currency:String?,val carryingAmount:String?,val inventoryAccountId:UUID?,
     val journalId:UUID?,val sourceReference:String?,val sourceMovementId:UUID?=null,val flowId:UUID?=null,val consumptionJournalId:UUID?=null,
     val adjustmentId:UUID?=null,val adjustmentApprovalId:UUID?=null,val adjustmentDelta:String?=null,
-    val adjustmentExpectedQuantity:String?=null,val adjustmentCountedQuantity:String?=null)
+    val adjustmentExpectedQuantity:String?=null,val adjustmentCountedQuantity:String?=null,val adjustmentJournalId:UUID?=null)
 data class FinanceStockCostCoverageCount(val costState:String,val movementCount:Long)
 data class FinanceStockCostCoveragePage(val organizationId:UUID,val offset:Int,val hasMore:Boolean,
     val counts:List<FinanceStockCostCoverageCount>,val records:List<FinanceStockCostCoverageRow>,val isClosingValuation:Boolean=false)
@@ -203,7 +203,7 @@ internal class FinanceAccountingDeskReadStore(private val jdbc: JdbcTemplate) {
                 r.getObject("journal_id",UUID::class.java),r.getString("source_reference"),r.getObject("source_movement_id",UUID::class.java),r.getObject("flow_id",UUID::class.java),r.getObject("consumption_journal_id",UUID::class.java),r.getObject("adjustment_id",UUID::class.java),
                 r.getObject("adjustment_approval_id",UUID::class.java),r.getBigDecimal("adjustment_delta")?.stripTrailingZeros()?.toPlainString(),
                 r.getBigDecimal("adjustment_expected_quantity")?.stripTrailingZeros()?.toPlainString(),
-                r.getBigDecimal("adjustment_counted_quantity")?.stripTrailingZeros()?.toPlainString())},org,offset)
+                r.getBigDecimal("adjustment_counted_quantity")?.stripTrailingZeros()?.toPlainString(),r.getObject("adjustment_journal_id",UUID::class.java))},org,offset)
         return FinanceStockCostCoveragePage(org,offset,rows.size>50,counts,rows.take(50))
     }
 
@@ -249,7 +249,7 @@ internal class FinanceAccountingDeskReadStore(private val jdbc: JdbcTemplate) {
             SELECT j.source_type,j.id,j.posted_at,j.currency,l.line_number,l.gl_account_id,l.side,l.amount,s.current_period
             FROM period_scope s JOIN finance_settlement_gl_journal j ON j.organization_id=s.org AND j.period_id=s.period
             JOIN finance_settlement_gl_journal_line l ON l.organization_id=s.org AND l.journal_id=j.id
-            ${if(includeEmployee) "" else "WHERE j.source_type IN('BANK_ALLOCATION','CASH_VOUCHER','BANK_VOID','FINANCING_RECEIPT','FINANCING_REPAYMENT','STOCK_CONSUMPTION')"}
+            ${if(includeEmployee) "" else "WHERE j.source_type IN('BANK_ALLOCATION','CASH_VOUCHER','BANK_VOID','FINANCING_RECEIPT','FINANCING_REPAYMENT','STOCK_CONSUMPTION','STOCKTAKE_ADJUSTMENT')"}
             """ else ""}
             ${if(includePayroll) """
             UNION ALL
@@ -311,7 +311,7 @@ internal class FinanceAccountingDeskReadStore(private val jdbc: JdbcTemplate) {
         }
         return FinanceDeskLedger(org,period,offset,page.size>PAGE_SIZE,movements,page.take(PAGE_SIZE),
             includedSources=listOf("AP","AR","AP_REVERSAL")+
-                (if(includeSettlements) listOf("BANK_ALLOCATION","CASH_VOUCHER","BANK_VOID","FINANCING_RECEIPT","FINANCING_REPAYMENT","STOCK_CONSUMPTION") else emptyList())+
+                (if(includeSettlements) listOf("BANK_ALLOCATION","CASH_VOUCHER","BANK_VOID","FINANCING_RECEIPT","FINANCING_REPAYMENT","STOCK_CONSUMPTION","STOCKTAKE_ADJUSTMENT") else emptyList())+
                 (if(includeSettlements && includeEmployee) listOf("EMPLOYEE_FUNDING","EMPLOYEE_RETURN","IMPREST_EXPENSE","EXPENSE_REIMBURSEMENT","PAYROLL_RECOVERY","PAYROLL_OPENING_PAYMENT") else emptyList())+
                 (if(includePayroll) listOf("PAYROLL_ACCRUAL","PAYROLL_PAYMENT","PAYROLL_RETURN","PAYROLL_VOID") else emptyList())+
                 (if(includeOpening) listOf("OPENING_BALANCE") else emptyList()),
@@ -369,7 +369,7 @@ internal class FinanceAccountingDeskReadStore(private val jdbc: JdbcTemplate) {
             val od=sum{it.openingDebit};val oc=sum{it.openingCredit}
             val pd=sum{it.periodDebit};val pc=sum{it.periodCredit}
             val cd=sum{it.closingDebit};val cc=sum{it.closingCredit}
-            val revenue=accounts.filter{it.accountKind=="SALES_REVENUE"}.fold(BigDecimal.ZERO){total,a->
+            val revenue=accounts.filter{it.accountKind in setOf("SALES_REVENUE","OTHER_INCOME")}.fold(BigDecimal.ZERO){total,a->
                 total+BigDecimal(a.periodCredit)-BigDecimal(a.periodDebit)}
             val expense=accounts.filter{it.accountKind in setOf("EXPENSE","PAYROLL_EXPENSE")}.fold(BigDecimal.ZERO){total,a->
                 total+BigDecimal(a.periodDebit)-BigDecimal(a.periodCredit)}
@@ -434,7 +434,7 @@ internal class FinanceAccountingDeskReadStore(private val jdbc: JdbcTemplate) {
             {r,_->r.getString(1).trim()},org,java.sql.Date.valueOf(coverage.start))
         return FinanceDeskBalances(org,period,coverage.start,coverage.end,
             listOf("AP","AR","AP_REVERSAL")+
-                (if(includeSettlements)listOf("BANK_ALLOCATION","CASH_VOUCHER","BANK_VOID","FINANCING_RECEIPT","FINANCING_REPAYMENT","STOCK_CONSUMPTION")else emptyList())+
+                (if(includeSettlements)listOf("BANK_ALLOCATION","CASH_VOUCHER","BANK_VOID","FINANCING_RECEIPT","FINANCING_REPAYMENT","STOCK_CONSUMPTION","STOCKTAKE_ADJUSTMENT")else emptyList())+
                 (if(includeSettlements&&includeEmployee)listOf("EMPLOYEE_FUNDING","EMPLOYEE_RETURN","IMPREST_EXPENSE","EXPENSE_REIMBURSEMENT","PAYROLL_RECOVERY","PAYROLL_OPENING_PAYMENT")else emptyList())+
                 (if(includePayroll)listOf("PAYROLL_ACCRUAL","PAYROLL_PAYMENT","PAYROLL_RETURN","PAYROLL_VOID")else emptyList())+listOf("OPENING_BALANCE"),
             coverage.count,coverage.first,coverage.gaps,openingBasis=if(recordedOpenings.isEmpty())"PRIOR_POSTED_MOVEMENTS_ONLY" else "RECORDED_OPENING_PLUS_PRIOR_MOVEMENTS",

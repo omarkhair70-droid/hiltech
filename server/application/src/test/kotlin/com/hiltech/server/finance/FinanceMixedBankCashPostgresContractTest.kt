@@ -1194,6 +1194,56 @@ class FinanceMixedBankCashPostgresContractTest {
            assertNull(flowStore.candidate(org,surplus,journalRecorder))
            assertEquals(0L,jdbc.queryForObject("SELECT count(*) FROM finance_stock_cost_input_layer WHERE organization_id=? AND movement_id=?",Long::class.java,org,surplus))
            assertEquals(3L,jdbc.queryForObject("SELECT count(*) FROM stock_movement WHERE organization_id=? AND stock_item_id=?",Long::class.java,org,stockItem))
+           val otherIncome=chart("OTHER_INCOME","SYNTH-STOCKTAKE-INCOME")
+           val policy="SYNTH_STOCKTAKE_GL"
+           approval("FINANCE_STOCKTAKE_POSTING",UUID.randomUUID(),1L,policy,bankPreparer,t.plusHours(17))
+           fun prepare(movement:UUID,id:UUID,amount:BigDecimal,flow:UUID?,counterpart:UUID,reference:String,proof:UUID?,sha:String?,hour:Long){
+               val source=jdbc.queryForMap("SELECT * FROM finance_stocktake_applied_adjustment WHERE organization_id=? AND movement_id=?",org,movement)
+               insert("""INSERT INTO finance_stocktake_posting_proposal(id,operation_id,organization_id,adjustment_id,movement_id,
+                   cost_flow_id,delta_quantity,amount,currency,period_id,inventory_account_id,counterpart_account_id,
+                   valuation_reference,treatment_reference,evidence_id,evidence_sha256,subject_version,policy_key,policy_version,prepared_by_user_id,created_at)
+                   VALUES(?,?,?,?,?,?,?,?,'EGP',?,?,?,?,?,?,?,1,?,1,?,?)""",
+                   id,UUID.randomUUID(),org,source["adjustment_id"],movement,flow,source["delta_quantity"],amount,period,stockAsset,counterpart,
+                   reference,"SYNTHETIC-APPROVED-STOCKTAKE-TREATMENT",proof,sha,policy,bankPreparer,t.plusHours(hour))
+           }
+           val posting=FinanceSettlementLedgerStore(jdbc)
+           val shortageProposal=UUID.randomUUID()
+           rejectedOpening{prepare(shortage,shortageProposal,BigDecimal("0.01"),flowId,expenseGl,"SYNTHETIC-STOCKTAKE-COST",null,null,17)}
+           rejectedOpening{prepare(shortage,shortageProposal,cost.amount.toBigDecimal(),flowId,otherIncome,"SYNTHETIC-STOCKTAKE-COST",null,null,17)}
+           prepare(shortage,shortageProposal,cost.amount.toBigDecimal(),flowId,expenseGl,"SYNTHETIC-STOCKTAKE-COST",null,null,17)
+           assertNull(posting.source(org,"STOCKTAKE_ADJUSTMENT",shortageProposal))
+           approval("FINANCE_STOCKTAKE_POSTING",shortageProposal,1L,policy,bankPreparer,t.plusHours(18))
+           val lossSource=checkNotNull(posting.source(org,"STOCKTAKE_ADJUSTMENT",shortageProposal))
+           val lossRequest=FinanceSettlementPost(UUID.randomUUID(),"STOCKTAKE_ADJUSTMENT",shortageProposal,"ST",period,expenseGl,stockAsset,lossSource.amount,"EGP")
+           rejectedOpening{posting.insert(org,reviewer,lossRequest,lossSource,UUID.randomUUID(),t.plusHours(19),"wrong-stocktake-reviewer")}
+           rejectedOpening{posting.insert(org,journalRecorder,lossRequest.copy(creditAccountId=otherIncome),lossSource,UUID.randomUUID(),t.plusHours(19),"wrong-stocktake-credit")}
+           val lossJournal=UUID.randomUUID()
+           posting.insert(org,journalRecorder,lossRequest,lossSource,lossJournal,t.plusHours(19),"synthetic-shortage-post")
+           rejectedOpening{posting.insert(org,journalRecorder,lossRequest.copy(operationId=UUID.randomUUID()),lossSource,UUID.randomUUID(),t.plusHours(19),"duplicate-stocktake-post")}
+           val loss=desk.stockCostCoverage(org,0).records.single{it.movementId==shortage}
+           assertEquals("SHORTAGE_COST_POSTED",loss.costState);assertEquals(lossJournal,loss.adjustmentJournalId)
+           val surplusProposal=UUID.randomUUID()
+           val surplusAdjustment=checkNotNull(gain.adjustmentId)
+           val proofSha="f".repeat(64)
+           val wrongProof=evidence("FINANCE_STOCKTAKE_VALUATION",UUID.randomUUID(),proofSha)
+           val proof=evidence("FINANCE_STOCKTAKE_VALUATION",surplusAdjustment,proofSha)
+           rejectedOpening{prepare(surplus,surplusProposal,BigDecimal("11"),null,otherIncome,"SYNTHETIC-DOCUMENTED-SURPLUS",wrongProof,proofSha,19)}
+           rejectedOpening{prepare(surplus,surplusProposal,BigDecimal("11"),null,sales,"SYNTHETIC-DOCUMENTED-SURPLUS",proof,proofSha,19)}
+           prepare(surplus,surplusProposal,BigDecimal("11"),null,otherIncome,"SYNTHETIC-DOCUMENTED-SURPLUS",proof,proofSha,19)
+           assertNull(posting.source(org,"STOCKTAKE_ADJUSTMENT",surplusProposal))
+           assertEquals(0L,jdbc.queryForObject("SELECT count(*) FROM finance_stock_cost_root WHERE organization_id=? AND movement_id=?",Long::class.java,org,surplus))
+           approval("FINANCE_STOCKTAKE_POSTING",surplusProposal,1L,policy,bankPreparer,t.plusHours(20))
+           val gainSource=checkNotNull(posting.source(org,"STOCKTAKE_ADJUSTMENT",surplusProposal))
+           val gainRequest=FinanceSettlementPost(UUID.randomUUID(),"STOCKTAKE_ADJUSTMENT",surplusProposal,"ST",period,stockAsset,otherIncome,gainSource.amount,"EGP")
+           val gainJournal=UUID.randomUUID()
+           posting.insert(org,journalRecorder,gainRequest,gainSource,gainJournal,t.plusHours(21),"synthetic-surplus-post")
+           val gained=desk.stockCostCoverage(org,0).records.single{it.movementId==surplus}
+           assertEquals("SURPLUS_COST_POSTED",gained.costState);assertEquals(gainJournal,gained.adjustmentJournalId)
+           assertEquals("11",gained.carryingAmount);assertEquals(gainJournal,gained.journalId)
+           assertEquals(0,BigDecimal("11").compareTo(jdbc.queryForObject("SELECT remaining_amount FROM finance_stock_cost_input_layer WHERE organization_id=? AND movement_id=?",BigDecimal::class.java,org,surplus)))
+           val balances=desk.balances(org,period,true,true,false)
+           assertEquals(0,BigDecimal("11").compareTo(balances.rows.single{it.accountId==otherIncome}.periodCredit.toBigDecimal()))
+           assertEquals(3L,jdbc.queryForObject("SELECT count(*) FROM stock_movement WHERE organization_id=? AND stock_item_id=?",Long::class.java,org,stockItem))
        } finally {connection.rollback(stocktakeCostSavepoint);connection.releaseSavepoint(stocktakeCostSavepoint)}
        rejectedOpening{insert("UPDATE finance_gl_opening_journal SET source_reference='MUTATED-REFERENCE' WHERE id=?",openingId)}
        rejectedOpening{

@@ -139,16 +139,16 @@ internal fun financeDeskBalancesMatches(data:FinanceDeskBalancesDto,org:String,p
     val purchaseOrderId:String?=null,val currency:String?=null,val carryingAmount:String?=null,val inventoryAccountId:String?=null,
     val journalId:String?=null,val sourceReference:String?=null,val sourceMovementId:String?=null,val flowId:String?=null,val consumptionJournalId:String?=null,
     val adjustmentId:String?=null,val adjustmentApprovalId:String?=null,val adjustmentDelta:String?=null,
-    val adjustmentExpectedQuantity:String?=null,val adjustmentCountedQuantity:String?=null)
+    val adjustmentExpectedQuantity:String?=null,val adjustmentCountedQuantity:String?=null,val adjustmentJournalId:String?=null)
 @Serializable data class FinanceStockCostCoverageCountDto(val costState:String,val movementCount:Long)
 @Serializable data class FinanceStockCostCoveragePageDto(val organizationId:String,val offset:Int,val hasMore:Boolean,
     val counts:List<FinanceStockCostCoverageCountDto>,val records:List<FinanceStockCostCoverageRowDto>,val isClosingValuation:Boolean=false)
-internal val knownStockCostStates=setOf("OPENING_VALUED","PURCHASE_VALUED","COST_FLOW_ALLOCATED","CONSUMPTION_COST_ALLOCATED","CONSUMPTION_COST_POSTED","SHORTAGE_COST_ALLOCATED")
+internal val knownStockCostStates=setOf("OPENING_VALUED","PURCHASE_VALUED","COST_FLOW_ALLOCATED","CONSUMPTION_COST_ALLOCATED","CONSUMPTION_COST_POSTED","SHORTAGE_COST_ALLOCATED","SHORTAGE_COST_POSTED","SURPLUS_COST_POSTED")
 internal val stockCostStates=knownStockCostStates+setOf("OPENING_COST_REQUIRED","PURCHASE_COST_REQUIRED","OTHER_RECEIPT_COST_REQUIRED",
     "CARRYING_ALLOCATION_REQUIRED","CONSUMPTION_COST_REQUIRED","ADJUSTMENT_COST_REQUIRED","UNSUPPORTED_MOVEMENT","COST_FLOW_SOURCE_CHANGED","SHORTAGE_COST_REQUIRED","SURPLUS_VALUATION_REQUIRED","ADJUSTMENT_SOURCE_UNVERIFIED")
 internal fun stocktakeCoverageSourceValid(r:FinanceStockCostCoverageRowDto):Boolean{
     val sourceFields=listOf(r.adjustmentId,r.adjustmentApprovalId,r.adjustmentDelta,r.adjustmentExpectedQuantity,r.adjustmentCountedQuantity)
-    val needsSource=r.costState in setOf("SHORTAGE_COST_REQUIRED","SHORTAGE_COST_ALLOCATED","SURPLUS_VALUATION_REQUIRED")||
+    val needsSource=r.costState in setOf("SHORTAGE_COST_REQUIRED","SHORTAGE_COST_ALLOCATED","SHORTAGE_COST_POSTED","SURPLUS_VALUATION_REQUIRED","SURPLUS_COST_POSTED")||
         (r.movementType=="ADJUSTMENT"&&r.costState=="COST_FLOW_SOURCE_CHANGED")
     if(!needsSource)return sourceFields.all{it==null}
     if(r.movementType!="ADJUSTMENT"||r.adjustmentId?.let(::financeLookupIdIsUuid)!=true||
@@ -179,9 +179,9 @@ internal fun stocktakeCoverageSourceValid(r:FinanceStockCostCoverageRowDto):Bool
         if(carry!=0)result.append(carry)
         return result.reverse().toString().trimStart('0').ifEmpty{"0"}
     }
-    return if(delta.startsWith("-"))r.costState!="SURPLUS_VALUATION_REQUIRED"&&
+    return if(delta.startsWith("-"))r.costState !in setOf("SURPLUS_VALUATION_REQUIRED","SURPLUS_COST_POSTED")&&
         r.fromLocationCode!=null&&r.toLocationCode==null&&add(scaled(counted),scaled(unsigned))==scaled(expected)
-    else r.costState=="SURPLUS_VALUATION_REQUIRED"&&r.fromLocationCode==null&&r.toLocationCode!=null&&
+    else r.costState in setOf("SURPLUS_VALUATION_REQUIRED","SURPLUS_COST_POSTED")&&r.fromLocationCode==null&&r.toLocationCode!=null&&
         add(scaled(expected),scaled(unsigned))==scaled(counted)
 }
 
@@ -197,7 +197,8 @@ internal fun financeStockCoverageMatches(page:FinanceStockCostCoveragePageDto,or
         financeLookupIdIsUuid(r.movementId)&&financeLookupIdIsUuid(r.stockItemId)&&r.itemCode.isNotBlank()&&r.itemName.isNotBlank()&&
         r.movementType.isNotBlank()&&r.costState in stockCostStates&&r.unit.isNotBlank()&&financeValidCalendarDate(r.occurredOn)&&
         r.quantity.matches(Regex("[0-9]{1,14}([.][0-9]{1,6})?"))&&r.quantity.any{it in '1'..'9'}&&
-        listOfNotNull(r.projectId,r.siteId,r.workOrderId,r.purchaseOrderId,r.consumptionJournalId).all(::financeLookupIdIsUuid)&&
+        listOfNotNull(r.projectId,r.siteId,r.workOrderId,r.purchaseOrderId,r.consumptionJournalId,r.adjustmentJournalId).all(::financeLookupIdIsUuid)&&
+        (if(r.costState in setOf("SHORTAGE_COST_POSTED","SURPLUS_COST_POSTED"))r.adjustmentJournalId!=null else if(r.costState=="COST_FLOW_SOURCE_CHANGED")r.adjustmentJournalId==null||r.movementType=="ADJUSTMENT" else r.adjustmentJournalId==null)&&
         (if(r.costState=="CONSUMPTION_COST_POSTED")r.consumptionJournalId!=null else if(r.costState=="COST_FLOW_SOURCE_CHANGED")r.consumptionJournalId==null||r.movementType=="CONSUME" else r.consumptionJournalId==null)&&
         (if(valued)r.currency?.matches(Regex("[A-Z]{3}"))==true&&
             r.carryingAmount?.let{settlementCanonicalAmount(it)!=null}==true&&
@@ -206,10 +207,11 @@ internal fun financeStockCoverageMatches(page:FinanceStockCostCoveragePageDto,or
             (when(r.costState){
                 "OPENING_VALUED"->r.movementType=="INITIALIZE_OPENING"&&r.flowId==null&&r.sourceMovementId==null
                 "PURCHASE_VALUED"->r.movementType=="RECEIVE"&&r.purchaseOrderId!=null&&r.flowId==null&&r.sourceMovementId==null
-                "COST_FLOW_ALLOCATED","CONSUMPTION_COST_ALLOCATED","CONSUMPTION_COST_POSTED","SHORTAGE_COST_ALLOCATED"->r.flowId?.let(::financeLookupIdIsUuid)==true&&
+                "SURPLUS_COST_POSTED"->r.movementType=="ADJUSTMENT"&&r.flowId==null&&r.sourceMovementId==null&&r.adjustmentDelta?.startsWith("-")==false&&r.journalId==r.adjustmentJournalId
+                "COST_FLOW_ALLOCATED","CONSUMPTION_COST_ALLOCATED","CONSUMPTION_COST_POSTED","SHORTAGE_COST_ALLOCATED","SHORTAGE_COST_POSTED"->r.flowId?.let(::financeLookupIdIsUuid)==true&&
                     r.sourceMovementId?.let(::financeLookupIdIsUuid)==true&&r.sourceMovementId!=r.movementId&&
                     (if(r.costState in setOf("CONSUMPTION_COST_ALLOCATED","CONSUMPTION_COST_POSTED"))r.movementType=="CONSUME"&&r.projectId!=null&&r.workOrderId!=null
-                     else if(r.costState=="SHORTAGE_COST_ALLOCATED")r.movementType=="ADJUSTMENT"&&r.adjustmentDelta?.startsWith("-")==true
+                     else if(r.costState in setOf("SHORTAGE_COST_ALLOCATED","SHORTAGE_COST_POSTED"))r.movementType=="ADJUSTMENT"&&r.adjustmentDelta?.startsWith("-")==true
                      else r.movementType in setOf("TRANSFER","ISSUE","RETURN"))
                 else->false
             })
