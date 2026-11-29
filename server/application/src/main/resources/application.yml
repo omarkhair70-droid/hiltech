@@ -189,6 +189,11 @@ hiltech:
       enabled: ${HILTECH_FINANCE_FINANCING_RECEIPT_ENABLED:false}
     stock-cost-flow:
       enabled: ${HILTECH_FINANCE_STOCK_COST_FLOW_ENABLED:false}
+    stock-consumption:
+      enabled: ${HILTECH_FINANCE_STOCK_CONSUMPTION_ENABLED:false}
+      policy-key: ${HILTECH_FINANCE_STOCK_CONSUMPTION_POLICY_KEY:}
+      preparer-authority-key: ${HILTECH_FINANCE_STOCK_CONSUMPTION_PREPARER_AUTHORITY_KEY:}
+      operator-authority-key: ${HILTECH_FINANCE_STOCK_CONSUMPTION_OPERATOR_AUTHORITY_KEY:}
     cash-allocation-void:
       enabled: ${HILTECH_FINANCE_CASH_ALLOCATION_VOID_ENABLED:${hiltech.product.internal-operations-enabled}}
     bank-statement-intake:

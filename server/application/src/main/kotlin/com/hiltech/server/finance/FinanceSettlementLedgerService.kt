@@ -171,6 +171,7 @@ class FinanceSettlementLedgerService @org.springframework.beans.factory.annotati
     jdbc:JdbcTemplate,private val approvals:ApprovalPersistencePort,private val environment:Environment,
     private val clock:Clock,private val commands:IdempotentCommandExecutor,private val audit:AuditEventWriter,
     private val operationalAuthority:OperationalAuthorityPort?=null,
+    private val stockConsumption:FinanceStockConsumptionSubject?=null,
 ) {
     private val store=FinanceSettlementLedgerStore(jdbc)
     private fun authorized(actor:UUID,org:UUID,type:String,kind:String):Boolean {
@@ -238,6 +239,11 @@ class FinanceSettlementLedgerService @org.springframework.beans.factory.annotati
                 val now=clock.instant()
                 val period=store.period(org,LocalDate.ofInstant(now,ZoneOffset.UTC)) ?: settlementChanged()
                 val source=store.source(org,request.sourceType,request.sourceId) ?: settlementChanged()
+                if(request.sourceType=="STOCK_CONSUMPTION"){
+                    val p=stockConsumption?.current(org,request.sourceId)?:settlementChanged()
+                    if(p.periodId!=request.periodId||p.expenseAccountId!=request.debitAccountId||p.inventoryAccountId!=request.creditAccountId||
+                        p.preparedBy==actor||stockConsumption.allowed(actor,org,true)!=true)settlementChanged()
+                }
                 if(period.id!=request.periodId || source.sourceKind!=request.sourceKind ||
                     !store.debitMatches(org,source,request.debitAccountId) || source.creditAccountId!=request.creditAccountId ||
                     source.currency!=request.currency || BigDecimal(source.amount).compareTo(amount)!=0) settlementChanged()
