@@ -54,3 +54,6 @@ polished linked project detail. Screen-local retry preserves the operation
 ID during the mounted session; process-loss decision recovery, full
 consumption-to-post positive integration scenario, live policy assignment,
 actual CI and device visual tests remain release gates.
+
+## Authorization regression repair
+The stock-consumption-only preparer and operator configuration keys are not in the closed operational responsibility catalog. They now require explicit current company authority bindings AND the existing AP prepare/post responsibility. Blank/missing bindings fail closed, without invoking the catalog with an unknown property. The settlement queue uses the same gate. No new company role or grant is implicitly installed. Tests cover disabled/unconfigured routes, missing and cross-organization bindings, and the independent canonical AP grant.

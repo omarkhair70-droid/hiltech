@@ -176,9 +176,9 @@ class FinanceSettlementLedgerService @org.springframework.beans.factory.annotati
     private val store=FinanceSettlementLedgerStore(jdbc)
     private fun authorized(actor:UUID,org:UUID,type:String,kind:String):Boolean {
         if(!settlementSourcePair(type,kind)) return false
+        if(type=="STOCK_CONSUMPTION")return stockConsumption?.allowed(actor,org,true)==true
         val source=when(type) {
             "BANK_ALLOCATION","FINANCING_RECEIPT","FINANCING_REPAYMENT"->"hiltech.finance.cash-allocation" to ".operator-authority-key"
-            "STOCK_CONSUMPTION"->"hiltech.finance.stock-consumption" to ".operator-authority-key"
             "CASH_VOUCHER"->"hiltech.finance.cashbox" to ".voucher-operator-authority-key"
             "BANK_VOID"->"hiltech.finance.cash-allocation-void" to ".operator-authority-key"
             "EMPLOYEE_FUNDING"->"hiltech.finance.employee-funding" to ".operator-authority-key"
@@ -187,7 +187,7 @@ class FinanceSettlementLedgerService @org.springframework.beans.factory.annotati
             else->return false
         }
         val posting=when(kind) {
-            "AP","EA","EI","ER","PR","PO","FC","FL","SC"->"hiltech.finance.ap-posting"
+            "AP","EA","EI","ER","PR","PO","FC","FL"->"hiltech.finance.ap-posting"
             "AR"->"hiltech.finance.receivables.ar-posting"
             else->return false
         }

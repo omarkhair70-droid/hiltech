@@ -71,10 +71,19 @@ class FinanceStockConsumptionSubject @org.springframework.beans.factory.annotati
     fun allowed(actor:UUID,org:UUID,operator:Boolean):Boolean{
         if(!enabled())return false
         val suffix=if(operator)".operator-authority-key" else ".preparer-authority-key"
-        return listOf(ROUTE+suffix,"hiltech.finance.ap-posting"+suffix).all{key->
-            val actual=environment.getProperty(key)
-            currentOperationalAuthority(operationalAuthority,approvals,actor,org,key,actual,clock.instant())!=null
-        }
+        // This optional route is not part of the closed operational responsibility
+        // catalog. Require its explicitly configured, current company binding in
+        // addition to the canonical AP responsibility; never use a default role.
+        val explicitKey=environment.getProperty(ROUTE+suffix)?.trim()
+            ?.takeIf{it.matches(Regex("[A-Z][A-Z0-9_]{2,79}"))}?:return false
+        val now=clock.instant()
+        if(!approvals.isActiveOrganizationMember(org,actor,now))return false
+        val binding=approvals.resolveCurrentAuthority(org,explicitKey,now)?:return false
+        if(binding.organizationId!=org||binding.authorityKey!=explicitKey||
+            !approvals.actorMatchesAuthority(actor,binding,now))return false
+        val canonical="hiltech.finance.ap-posting"+suffix
+        return currentOperationalAuthority(operationalAuthority,approvals,actor,org,canonical,
+            environment.getProperty(canonical),now)!=null
     }
     fun binding(org:UUID,preparer:UUID):StockConsumptionBinding?{
         if(!allowed(preparer,org,false))return null
