@@ -135,3 +135,21 @@ The financing register shows recorded repayments, posted repayments,
 outstanding posted principal and remaining repayable principal for loans.
 This completes the application-layer wiring described above, not release
 verification. The financing feature remains disabled by default.
+
+## V0154: historical loan principal at ledger cutover
+
+An immutable opening credit schedule associates each old loan's remaining
+principal with its approved financing agreement, historical document and
+matching company liability account/currency. The schedule must equal the
+control-account opening credit, and an agreement cannot appear twice or
+overlap already recorded financing movements. Opening principal enters the
+existing repayment capacity calculation only after the opening journal is
+posted and never creates a financing receipt or cash-flow event.
+For historical loans the prior cumulative draw history is not inferred from
+the remaining principal: further receipts on that agreement are blocked
+until a separate verified draw-history contract exists. A zero remaining
+draw capacity here is a restriction, not a claim the contractual limit
+is exhausted. Loan opening registration must precede posting the immutable
+opening journal; no retroactive fabrication or automatic journal amendment.
+The migration and synthetic database contract are included. Native opening
+schedule entry and register labelling require the accompanying UI update.

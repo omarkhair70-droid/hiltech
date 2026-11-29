@@ -811,6 +811,49 @@ class FinanceMixedBankCashPostgresContractTest {
        rejectedOpening{postOpening(openingPayload(receivable,equity))}
        rejectedOpening{postOpening(openingPayload(bankGl,equity,bankStatement=intake))}
        rejectedOpening{postOpening(openingPayload(fixed,equity),nextPeriod,end.plusDays(1))}
+       // Historical loan principal belongs to the opening journal only.
+       val openingLoanSavepoint=connection.setSavepoint()
+       try {
+           val oldLoan=UUID.randomUUID()
+           val oldLoanAccount=chart("OTHER_LIABILITY","OPENING-LEGACY-LOAN")
+           insert("""INSERT INTO finance_financing_source(id,operation_id,organization_id,source_kind,agreement_reference,
+               funder_reference,currency,authorized_amount,control_account_id,authorization_reference,registered_by_user_id,registered_at)
+               VALUES(?,?,?,'OWNER_LOAN','SYNTH-OLD-LOAN','Synthetic historical lender','EGP',300,?,'SYNTH-LOAN-AUTH',?,?)""",
+               oldLoan,UUID.randomUUID(),org,oldLoanAccount,creator,t)
+           fun loanPayload(source:UUID=oldLoan,documentDate:LocalDate=day.minusDays(30),residual:String="250",
+               account:UUID=oldLoanAccount,schedule:Boolean=true,duplicate:Boolean=false):String {
+               val row="""{"financingSourceId":"$source","documentReference":"SYNTH-LEGACY-LOAN","documentDate":"$documentDate","amount":"$residual"}"""
+               val rows=if(duplicate)"$row,"+row.replace("SYNTH-LEGACY-LOAN","SYNTH-SECOND-LOAN-REF") else row
+               val details=if(schedule)""","loanObligations":[$rows]""" else ""
+               return """[{"accountId":"$fixed","side":"DEBIT","amount":"250","reference":"SYNTHETIC-ASSET-SCHEDULE"},
+                   {"accountId":"$account","side":"CREDIT","amount":"250","reference":"SYNTHETIC-LOAN-SCHEDULE"$details}]"""
+           }
+           rejectedOpening{postOpening(loanPayload(schedule=false))}
+           rejectedOpening{postOpening(loanPayload(source=UUID.randomUUID()))}
+           rejectedOpening{postOpening(loanPayload(documentDate=day))}
+           rejectedOpening{postOpening(loanPayload(residual="249.999999"))}
+           rejectedOpening{postOpening(loanPayload(account=equity))}
+           rejectedOpening{postOpening(loanPayload(residual="125",duplicate=true))}
+           val oldJournal=postOpening(loanPayload())
+           val historical=jdbc.queryForMap("""SELECT * FROM finance_gl_opening_loan_obligation WHERE organization_id=? AND opening_journal_id=?""",org,oldJournal)
+           assertEquals(oldLoan,historical["financing_source_id"]);assertEquals(oldLoanAccount,historical["control_account_id"])
+           assertEquals(0,BigDecimal("250").compareTo(historical["amount"] as BigDecimal))
+           assertEquals(64,(historical["source_fingerprint"] as String).length)
+           val register=jdbc.queryForMap("SELECT * FROM finance_financing_receipt_balance WHERE organization_id=? AND id=?",org,oldLoan)
+           for(column in listOf("recorded_amount","posted_amount","remaining_authorized_amount","repayment_recorded_amount"))
+               assertEquals(0,(register[column] as BigDecimal).signum())
+           for(column in listOf("opening_principal_amount","posted_principal_outstanding","repayable_amount"))
+               assertEquals(0,BigDecimal("250").compareTo(register[column] as BigDecimal))
+           assertEquals(0,BigDecimal("250").compareTo(jdbc.queryForObject(
+               "SELECT finance_financing_repayable_principal(?,?,?,?)",BigDecimal::class.java,org,oldLoan,day,t.plusHours(16))))
+           assertEquals(0,jdbc.queryForObject(
+               "SELECT finance_financing_repayable_principal(?,?,?,?)",BigDecimal::class.java,org,oldLoan,day.minusDays(16),t.plusHours(16))!!.signum())
+           assertEquals(0L,jdbc.queryForObject("SELECT count(*) FROM finance_financing_receipt_record WHERE organization_id=? AND financing_source_id=?",Long::class.java,org,oldLoan))
+           val oldBalances=desk.balances(org,period,true,true,false)
+           assertEquals(0,BigDecimal("250").compareTo(oldBalances.rows.single{it.accountId==oldLoanAccount}.openingCredit.toBigDecimal()))
+           assertTrue(oldBalances.totals.single().balanced)
+           assertEquals(0,balances.totals.single().recognizedResult.toBigDecimal().compareTo(oldBalances.totals.single().recognizedResult.toBigDecimal()))
+       } finally {connection.rollback(openingLoanSavepoint);connection.releaseSavepoint(openingLoanSavepoint)}
        // A historical payroll residual is an opening liability only; isolate
        // this fixture from the mixed AP/AR, stock and custody opening below.
        val payrollOpening=chart("PAYROLL_PAYABLE","OPENING-PAYROLL")
