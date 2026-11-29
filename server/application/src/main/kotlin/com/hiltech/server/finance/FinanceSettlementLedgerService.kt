@@ -60,12 +60,13 @@ data class FinanceSettlementReceipt(
     val moneyTransferredByHiltech:Boolean=false,val accountingTreatmentRef:String?=null,
 )
 
-internal val settlementTypes=setOf("BANK_ALLOCATION","CASH_VOUCHER","BANK_VOID","FINANCING_RECEIPT","FINANCING_REPAYMENT")
+internal val settlementTypes=setOf("BANK_ALLOCATION","CASH_VOUCHER","BANK_VOID","FINANCING_RECEIPT","FINANCING_REPAYMENT","STOCK_CONSUMPTION")
 internal val employeeSettlementTypes=setOf("EMPLOYEE_FUNDING","EMPLOYEE_RETURN","IMPREST_EXPENSE","EXPENSE_REIMBURSEMENT","PAYROLL_RECOVERY","PAYROLL_OPENING_PAYMENT")
 private val costAccountKinds=setOf("EXPENSE","INVENTORY_ASSET","FIXED_ASSET","OTHER_ASSET")
 internal fun settlementSourcePair(type:String,kind:String):Boolean=when(type) {
     "FINANCING_RECEIPT" -> kind in setOf("FC","FL")
     "FINANCING_REPAYMENT" -> kind=="FL"
+    "STOCK_CONSUMPTION" -> kind=="SC"
     in settlementTypes -> kind in setOf("AP","AR")
     "EMPLOYEE_FUNDING","EMPLOYEE_RETURN" -> kind in setOf("EA","EI")
     "IMPREST_EXPENSE" -> kind=="EI"
@@ -176,6 +177,7 @@ class FinanceSettlementLedgerService @org.springframework.beans.factory.annotati
         if(!settlementSourcePair(type,kind)) return false
         val source=when(type) {
             "BANK_ALLOCATION","FINANCING_RECEIPT","FINANCING_REPAYMENT"->"hiltech.finance.cash-allocation" to ".operator-authority-key"
+            "STOCK_CONSUMPTION"->"hiltech.finance.stock-consumption" to ".operator-authority-key"
             "CASH_VOUCHER"->"hiltech.finance.cashbox" to ".voucher-operator-authority-key"
             "BANK_VOID"->"hiltech.finance.cash-allocation-void" to ".operator-authority-key"
             "EMPLOYEE_FUNDING"->"hiltech.finance.employee-funding" to ".operator-authority-key"
@@ -184,7 +186,7 @@ class FinanceSettlementLedgerService @org.springframework.beans.factory.annotati
             else->return false
         }
         val posting=when(kind) {
-            "AP","EA","EI","ER","PR","PO","FC","FL"->"hiltech.finance.ap-posting"
+            "AP","EA","EI","ER","PR","PO","FC","FL","SC"->"hiltech.finance.ap-posting"
             "AR"->"hiltech.finance.receivables.ar-posting"
             else->return false
         }
@@ -200,7 +202,7 @@ class FinanceSettlementLedgerService @org.springframework.beans.factory.annotati
     fun queue(actor:UUID,org:UUID,offset:Int,includeEmployee:Boolean=false):FinanceSettlementQueue {
         if(offset !in 0..1_000_000) settlementDenied()
         val types=settlementTypes+(if(includeEmployee) employeeSettlementTypes else emptySet())
-        val pairs=types.flatMap {type->listOf("AP","AR","EA","EI","ER","PR","PO","FC","FL").map{type to it}}
+        val pairs=types.flatMap {type->listOf("AP","AR","EA","EI","ER","PR","PO","FC","FL","SC").map{type to it}}
             .filter{authorized(actor,org,it.first,it.second)}
         if(pairs.isEmpty()) settlementDenied()
         val period=store.period(org,LocalDate.ofInstant(clock.instant(),ZoneOffset.UTC))

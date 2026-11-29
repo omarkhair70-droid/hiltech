@@ -240,7 +240,7 @@ internal class FinanceAccountingDeskReadStore(private val jdbc: JdbcTemplate) {
             SELECT j.source_type,j.id,j.posted_at,j.currency,l.line_number,l.gl_account_id,l.side,l.amount,s.current_period
             FROM period_scope s JOIN finance_settlement_gl_journal j ON j.organization_id=s.org AND j.period_id=s.period
             JOIN finance_settlement_gl_journal_line l ON l.organization_id=s.org AND l.journal_id=j.id
-            ${if(includeEmployee) "" else "WHERE j.source_type IN('BANK_ALLOCATION','CASH_VOUCHER','BANK_VOID','FINANCING_RECEIPT','FINANCING_REPAYMENT')"}
+            ${if(includeEmployee) "" else "WHERE j.source_type IN('BANK_ALLOCATION','CASH_VOUCHER','BANK_VOID','FINANCING_RECEIPT','FINANCING_REPAYMENT','STOCK_CONSUMPTION')"}
             """ else ""}
             ${if(includePayroll) """
             UNION ALL
@@ -302,7 +302,7 @@ internal class FinanceAccountingDeskReadStore(private val jdbc: JdbcTemplate) {
         }
         return FinanceDeskLedger(org,period,offset,page.size>PAGE_SIZE,movements,page.take(PAGE_SIZE),
             includedSources=listOf("AP","AR","AP_REVERSAL")+
-                (if(includeSettlements) listOf("BANK_ALLOCATION","CASH_VOUCHER","BANK_VOID","FINANCING_RECEIPT","FINANCING_REPAYMENT") else emptyList())+
+                (if(includeSettlements) listOf("BANK_ALLOCATION","CASH_VOUCHER","BANK_VOID","FINANCING_RECEIPT","FINANCING_REPAYMENT","STOCK_CONSUMPTION") else emptyList())+
                 (if(includeSettlements && includeEmployee) listOf("EMPLOYEE_FUNDING","EMPLOYEE_RETURN","IMPREST_EXPENSE","EXPENSE_REIMBURSEMENT","PAYROLL_RECOVERY","PAYROLL_OPENING_PAYMENT") else emptyList())+
                 (if(includePayroll) listOf("PAYROLL_ACCRUAL","PAYROLL_PAYMENT","PAYROLL_RETURN","PAYROLL_VOID") else emptyList())+
                 (if(includeOpening) listOf("OPENING_BALANCE") else emptyList()),
@@ -425,7 +425,7 @@ internal class FinanceAccountingDeskReadStore(private val jdbc: JdbcTemplate) {
             {r,_->r.getString(1).trim()},org,java.sql.Date.valueOf(coverage.start))
         return FinanceDeskBalances(org,period,coverage.start,coverage.end,
             listOf("AP","AR","AP_REVERSAL")+
-                (if(includeSettlements)listOf("BANK_ALLOCATION","CASH_VOUCHER","BANK_VOID","FINANCING_RECEIPT","FINANCING_REPAYMENT")else emptyList())+
+                (if(includeSettlements)listOf("BANK_ALLOCATION","CASH_VOUCHER","BANK_VOID","FINANCING_RECEIPT","FINANCING_REPAYMENT","STOCK_CONSUMPTION")else emptyList())+
                 (if(includeSettlements&&includeEmployee)listOf("EMPLOYEE_FUNDING","EMPLOYEE_RETURN","IMPREST_EXPENSE","EXPENSE_REIMBURSEMENT","PAYROLL_RECOVERY","PAYROLL_OPENING_PAYMENT")else emptyList())+
                 (if(includePayroll)listOf("PAYROLL_ACCRUAL","PAYROLL_PAYMENT","PAYROLL_RETURN","PAYROLL_VOID")else emptyList())+listOf("OPENING_BALANCE"),
             coverage.count,coverage.first,coverage.gaps,openingBasis=if(recordedOpenings.isEmpty())"PRIOR_POSTED_MOVEMENTS_ONLY" else "RECORDED_OPENING_PLUS_PRIOR_MOVEMENTS",

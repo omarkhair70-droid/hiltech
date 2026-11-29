@@ -1096,6 +1096,11 @@ class FinanceMixedBankCashPostgresContractTest {
            rejectedOpening{record(first,creator)}
            rejectedOpening{record(first,overrideAmount=BigDecimal("0.01"))}
            val firstFlow=record(first)
+           // Moving inventory between locations is not consumption.
+           assertEquals(0L,jdbc.queryForObject("SELECT count(*) FROM finance_stock_consumption_basis WHERE organization_id=? AND flow_id=?",Long::class.java,org,firstFlow))
+           assertNull(FinanceSettlementLedgerStore(jdbc).source(org,"STOCK_CONSUMPTION",firstFlow))
+           assertTrue(settlementSourcePair("STOCK_CONSUMPTION","SC"))
+           assertFalse(settlementSourcePair("STOCK_CONSUMPTION","AP"))
            assertNull(candidate(first))
            assertEquals(stockMovement,checkNotNull(candidate(second))["source_movement_id"])
            record(second)

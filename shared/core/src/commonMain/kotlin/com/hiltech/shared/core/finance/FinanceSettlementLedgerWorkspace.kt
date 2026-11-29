@@ -43,6 +43,7 @@ internal fun settlementLedgerTitle(type:String):String=when(type) {
     "CASH_VOUCHER"->hiltechText("سند خزنة","Cash voucher")
     "FINANCING_RECEIPT"->hiltechText("استلام تمويل","Financing receipt")
     "FINANCING_REPAYMENT"->hiltechText("سداد أصل قرض","Loan principal repayment")
+    "STOCK_CONSUMPTION"->hiltechText("ترحيل تكلفة استهلاك المشروع","Post project consumption cost")
     "BANK_VOID"->hiltechText("عكس تخصيص سابق","Reverse an earlier allocation")
     "EMPLOYEE_FUNDING"->hiltechText("صرف سلفة أو عهدة","Employee advance or imprest funding")
     "EMPLOYEE_RETURN"->hiltechText("استرداد سلفة أو رد عهدة","Employee advance recovery or custody return")
@@ -140,6 +141,7 @@ internal fun FinanceSettlementLedgerSection(client:FinanceSettlementLedgerApiCli
                 }
                 debitName?.let {HiltechKeyValue(hiltechText("مدين","Debit"),it)}
                 item.creditAccountName?.let {HiltechKeyValue(hiltechText("دائن","Credit"),it)}
+                if(item.sourceType=="STOCK_CONSUMPTION")Text(hiltechText("تكلفة استهلاك معتمدة؛ القيد لا يغير الكميات ولا يحرك النقد.","Reviewed consumption cost; this journal changes no stock quantity or cash."))
                 if(item.sourceType=="BANK_VOID") Text(hiltechText("تصحيح قيد التخصيص؛ لا يعني رد أموال من البنك.","Accounting allocation correction, not proof of a bank refund."))
                 val debitId=selectedChoice?.id ?: item.debitAccountId
                 val treatmentRef=treatment.trim().takeIf {required=="COST"}
