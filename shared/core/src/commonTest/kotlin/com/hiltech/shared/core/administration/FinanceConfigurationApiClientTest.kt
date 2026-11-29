@@ -127,7 +127,7 @@ class FinanceConfigurationApiClientTest {
 
     @Test fun historicalLoanResidualIsNotAnAggregateOrNewReceipt() {
         val row=FinanceOpeningLoanObligationDto(account,"SYNTH-OLD-LOAN","2026-09-30","250.25")
-        val line=FinanceOpeningLineDto(credit,"CREDIT","250.25","SYNTHETIC-LOAN-SCHEDULE",loanObligations=listOf(row))
+        val line=FinanceOpeningLineDto(account,"CREDIT","250.25","SYNTHETIC-LOAN-SCHEDULE",loanObligations=listOf(row))
         assertTrue(openingLineValid(line))
         assertEquals("250.250000",openingLoanTotal(listOf(row)))
         assertFalse(openingLineValid(line.copy(side="DEBIT")))
