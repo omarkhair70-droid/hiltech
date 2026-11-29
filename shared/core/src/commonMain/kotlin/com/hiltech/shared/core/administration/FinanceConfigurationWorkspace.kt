@@ -168,7 +168,9 @@ fun FinanceConfigurationWorkspace(org: String,client: FinanceConfigurationApiCli
                     row.authorizedAmount?.let{HiltechKeyValue(hiltechText("المبلغ المعتمد — ليس رصيدًا","Authorized amount — not a balance"),it+" "+row.currency.orEmpty())}
                     row.recordedAmount?.let{HiltechKeyValue(hiltechText("المستلم المثبت","Recorded receipts"),it+" "+row.currency.orEmpty())}
                     row.postedAmount?.let{HiltechKeyValue(hiltechText("المستلم المرحّل","Posted receipts"),it+" "+row.currency.orEmpty())}
-                    row.remainingAuthorizedAmount?.let{HiltechKeyValue(hiltechText("المتبقي من الاتفاق","Remaining agreement amount"),it+" "+row.currency.orEmpty())}
+                    row.openingPrincipalAmount?.let{HiltechKeyValue(hiltechText("أصل القرض الافتتاحي","Opening loan principal"),it+" "+row.currency.orEmpty())}
+                    if(row.openingPrincipalAmount!=null)HiltechKeyValue(hiltechText("السحب الإضافي","Further draw"),hiltechText("غير متاح؛ السحوبات التاريخية غير مثبتة","Blocked; historical draws not verified"))
+                    else row.remainingAuthorizedAmount?.let{HiltechKeyValue(hiltechText("المتبقي من الاتفاق","Remaining agreement amount"),it+" "+row.currency.orEmpty())}
                     row.repaymentRecordedAmount?.let{HiltechKeyValue(hiltechText("سداد الأصل المثبت","Recorded principal repayments"),it+" "+row.currency.orEmpty())}
                     row.repaymentPostedAmount?.let{HiltechKeyValue(hiltechText("سداد الأصل المرحّل","Posted principal repayments"),it+" "+row.currency.orEmpty())}
                     row.postedPrincipalOutstanding?.let{HiltechKeyValue(hiltechText("أصل القرض المتبقي بالدفتر","Outstanding posted principal"),it+" "+row.currency.orEmpty())}
@@ -351,6 +353,7 @@ private fun FinanceOpeningSection(org:String,client:FinanceConfigurationApiClien
     var amount by remember{mutableStateOf("")}
     var reference by remember{mutableStateOf("")}
     var employeeObligations by remember(org,currency,accountId){mutableStateOf<List<FinanceOpeningEmployeeObligationDto>>(emptyList())}
+    var loanObligations by remember(org,currency,accountId){mutableStateOf<List<FinanceOpeningLoanObligationDto>>(emptyList())}
     var stockValues by remember(org,currency,accountId){mutableStateOf<List<FinanceOpeningStockValueDto>>(emptyList())}
     var obligations by remember(org,currency,accountId){mutableStateOf<List<FinanceOpeningObligationDto>>(emptyList())}
     var partyId by remember(org,currency,accountId){mutableStateOf("")}
@@ -400,14 +403,38 @@ private fun FinanceOpeningSection(org:String,client:FinanceConfigurationApiClien
                     val inventory=account?.accountKind=="INVENTORY_ASSET"
                     val employeeControl=account?.accountKind in openingEmployeeKinds
                     val payrollControl=account?.accountKind=="PAYROLL_PAYABLE"
+                    val loanControl=account?.requiresLoanSchedule==true
                     if(choices.isNotEmpty()&&lines.size<32) {
                         HiltechRecordPicker(hiltechText("الحساب المعتمد","Approved account"),accountId,
                             choices.map{HiltechRecordChoice(it.id,it.name,it.code)},onChange={id->
                                 accountId=id;val picked=choices.singleOrNull{it.id==id}
-                                side=picked?.bankSide?:if(picked?.accountKind in setOf("SUPPLIER_PAYABLE","PAYROLL_PAYABLE"))"CREDIT" else "DEBIT";amount=picked?.bankAmount.orEmpty()
+                                side=picked?.bankSide?:if(picked?.requiresLoanSchedule==true||picked?.accountKind in setOf("SUPPLIER_PAYABLE","PAYROLL_PAYABLE"))"CREDIT" else "DEBIT";amount=picked?.bankAmount.orEmpty()
                                 reference=if(picked?.bankStatementId!=null)"APPROVED BANK STATEMENT" else ""
                             },allowKnownReference=false,enabled=editable)
-                        if((employeeControl||payrollControl)&&first!=null){
+                        if(loanControl&&first!=null){
+                            val loans=data.loanChoices.filter{it.accountId==accountId}
+                            Text(hiltechText("أدخل أصل القرض المتبقي فقط من الكشف المعتمد، وليس قيمة القرض الأصلية أو الفوائد. لا ينشئ هذا البند استلامًا بنكيًا.",
+                                "Enter remaining principal from the approved historical schedule, not the original loan amount or interest. This entry creates no bank receipt."),style=MaterialTheme.typography.bodySmall)
+                            HiltechRecordPicker(hiltechText("اتفاق القرض","Loan agreement"),partyId,
+                                loans.map{HiltechRecordChoice(it.id,it.funderReference,it.agreementReference+" · "+it.authorizedAmount+" "+currency)},
+                                onChange={partyId=it},allowKnownReference=false,enabled=editable)
+                            if(loans.isEmpty())Text(hiltechText("لا يوجد اتفاق قرض مؤهل. سجل اتفاقًا معتمدًا أولًا أو راجع السجل.","No eligible agreement. Register an approved loan or review the register first."))
+                            if(data.hasMoreLoanChoices)Text(hiltechText("تظهر أول 500 اتفاق مؤهل.","Showing the first 500 eligible loan agreements."))
+                            SetupField(hiltechText("مرجع كشف القرض التاريخي","Historical loan document"),documentRef,editable){documentRef=it.take(96)}
+                            SetupField(hiltechText("تاريخ المستند YYYY-MM-DD","Document date YYYY-MM-DD"),documentDate,editable){documentDate=it.take(10)}
+                            SetupField(hiltechText("أصل القرض المتبقي","Remaining principal"),residual,editable){residual=it.take(25)}
+                            val item=FinanceOpeningLoanObligationDto(partyId,documentRef.trim(),documentDate,residual)
+                            TextButton(enabled=editable&&openingLoanObligationValid(item)&&documentDate<first.dateStart&&loans.any{it.id==partyId}&&
+                                loanObligations.none{it.financingSourceId==partyId}&&lines.none{line->line.loanObligations.any{it.financingSourceId==partyId}}&&
+                                lines.sumOf{it.loanObligations.size}+loanObligations.size<1000,onClick={
+                                loanObligations=loanObligations+item;documentRef="";documentDate="";residual=""
+                            }){Text(hiltechText("إضافة القرض","Add loan residual"))}
+                            loanObligations.forEachIndexed{index,o->
+                                HiltechKeyValue(loans.singleOrNull{it.id==o.financingSourceId}?.funderReference.orEmpty()+" · "+o.documentReference,o.amount+" "+currency)
+                                TextButton(enabled=editable,onClick={loanObligations=loanObligations.filterIndexed{i,_->i!=index}}){Text(hiltechText("حذف الرصيد","Remove residual"))}
+                            }
+                            HiltechKeyValue(hiltechText("إجمالي أصل القروض","Total loan principal"),openingLoanTotal(loanObligations).orEmpty()+" "+currency)
+                        } else if((employeeControl||payrollControl)&&first!=null){
                             val employees=data.counterparties.filter{it.kind=="EMPLOYEE"}
                             Text(if(payrollControl)hiltechText("صافي الراتب القديم غير المصروف لكل موظف؛ لا يُنشئ مصروفًا أو صرفًا جديدًا.","Historical unpaid net salary per employee; does not create an expense or payment.")
                                 else hiltechText("الرصيد التاريخي المتبقي على الموظف عند الافتتاح، وليس تمويلًا جديدًا.","Historical residual owed by the employee at cutover, not a new disbursement."),style=MaterialTheme.typography.bodySmall)
@@ -466,13 +493,14 @@ private fun FinanceOpeningSection(org:String,client:FinanceConfigurationApiClien
                         } else HiltechKeyValue(hiltechText("رصيد البنك المؤيد","Evidenced bank opening"),
                             (if(side=="DEBIT")hiltechText("مدين: ","Debit: ")else hiltechText("دائن: ","Credit: "))+amount+" "+currency)
                         SetupField(hiltechText("مرجع إثبات البند","Line source reference"),reference,editable){reference=it.take(240)}
-                        val line=FinanceOpeningLineDto(accountId,side,when{
+                        val line=FinanceOpeningLineDto(accountId,if(loanControl)"CREDIT" else side,when{
+                            loanControl->openingLoanTotal(loanObligations).orEmpty()
                             (employeeControl||payrollControl)->openingEmployeeTotal(employeeObligations).orEmpty()
                             inventory->openingStockTotal(stockValues).orEmpty()
                             control->openingObligationTotal(obligations).orEmpty()
                             else->amount
-                        },reference.trim(),account?.bankStatementId,if(control)obligations else emptyList(),if(inventory)stockValues else emptyList(),if(employeeControl)employeeObligations else emptyList(),if(payrollControl)employeeObligations else emptyList())
-                        TextButton(enabled=editable&&account!=null&&(!control||obligations.isNotEmpty())&&
+                        },reference.trim(),account?.bankStatementId,if(control)obligations else emptyList(),if(inventory)stockValues else emptyList(),if(employeeControl)employeeObligations else emptyList(),if(payrollControl)employeeObligations else emptyList(),if(loanControl)loanObligations else emptyList())
+                        TextButton(enabled=editable&&account!=null&&(!control||obligations.isNotEmpty())&&(!loanControl||loanObligations.isNotEmpty())&&
                             (!(employeeControl||payrollControl)||employeeObligations.isNotEmpty())&&(!inventory||(stockValues.isNotEmpty()&&lines.sumOf{it.stockValues.size}+stockValues.size<=1000))&&openingLineValid(line),onClick={
                             lines=lines+line;accountId="";amount="";reference="";side="DEBIT"
                         }){Text(hiltechText("إضافة بند","Add line"))}
@@ -481,6 +509,7 @@ private fun FinanceOpeningSection(org:String,client:FinanceConfigurationApiClien
                     lines.forEach{line->
                         val name=data.accounts.singleOrNull{it.id==line.accountId}?.name.orEmpty()
                         HiltechKeyValue(name,(if(line.side=="DEBIT")hiltechText("مدين: ","Debit: ")else hiltechText("دائن: ","Credit: "))+line.amount+" "+currency)
+                        line.loanObligations.forEach{o->Text((data.loanChoices.singleOrNull{it.id==o.financingSourceId}?.funderReference?:o.financingSourceId)+" · "+o.documentReference+" · "+o.documentDate+" · "+o.amount+" "+currency,style=MaterialTheme.typography.bodySmall)}
                         (line.employeeObligations+line.payrollObligations).forEach{o->Text((data.counterparties.singleOrNull{it.kind=="EMPLOYEE"&&it.id==o.employeeId}?.name.orEmpty())+" · "+o.documentReference+" · "+o.documentDate+" · "+o.amount+" "+currency,style=MaterialTheme.typography.bodySmall)}
                         line.stockValues.forEach{v->Text(v.quantity+" "+v.unit+" · "+v.amount+" "+currency+" · "+v.valuationReference,style=MaterialTheme.typography.bodySmall)}
                         line.obligations.forEach{o->
@@ -507,6 +536,7 @@ private fun FinanceOpeningSection(org:String,client:FinanceConfigurationApiClien
                     val name=view?.accounts?.singleOrNull{it.id==line.accountId}?.name?:hiltechText("الحساب المحدد سابقًا","Previously selected account")
                     HiltechKeyValue(name,(if(line.side=="DEBIT")hiltechText("مدين: ","Debit: ")else hiltechText("دائن: ","Credit: "))+line.amount+" "+input.currency)
                     Text(line.reference,style=MaterialTheme.typography.bodySmall)
+                    line.loanObligations.forEach{o->Text((view?.loanChoices?.singleOrNull{it.id==o.financingSourceId}?.funderReference?:o.financingSourceId)+" · "+o.documentReference+" · "+o.documentDate+" · "+o.amount+" "+input.currency,style=MaterialTheme.typography.bodySmall)}
                     (line.employeeObligations+line.payrollObligations).forEach{o->Text((view?.counterparties?.singleOrNull{it.kind=="EMPLOYEE"&&it.id==o.employeeId}?.name?:o.employeeId)+" · "+o.documentReference+" · "+o.documentDate+" · "+o.amount+" "+input.currency,style=MaterialTheme.typography.bodySmall)}
                     line.stockValues.forEach{v->Text(v.quantity+" "+v.unit+" · "+v.amount+" "+input.currency+" · "+v.valuationReference,style=MaterialTheme.typography.bodySmall)}
                     line.obligations.forEach{o->Text(o.documentReference+" · "+o.documentDate+" · "+o.amount+" "+input.currency,style=MaterialTheme.typography.bodySmall)}

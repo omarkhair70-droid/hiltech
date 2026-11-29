@@ -124,4 +124,15 @@ class FinanceConfigurationApiClientTest {
         assertFalse(openingLineValid(line.copy(bankStatementId=employee)))
         assertFalse(openingLineValid(line.copy(amount="300.50",payrollObligations=listOf(row,row.copy(documentReference="SYNTH-OTHER-REF")))))
     }
+
+    @Test fun historicalLoanResidualIsNotAnAggregateOrNewReceipt() {
+        val row=FinanceOpeningLoanObligationDto(account,"SYNTH-OLD-LOAN","2026-09-30","250.25")
+        val line=FinanceOpeningLineDto(credit,"CREDIT","250.25","SYNTHETIC-LOAN-SCHEDULE",loanObligations=listOf(row))
+        assertTrue(openingLineValid(line))
+        assertEquals("250.250000",openingLoanTotal(listOf(row)))
+        assertFalse(openingLineValid(line.copy(side="DEBIT")))
+        assertFalse(openingLineValid(line.copy(loanObligations=listOf(row.copy(amount="250.24")))))
+        assertFalse(openingLineValid(line.copy(amount="500.50",loanObligations=listOf(row,row))))
+        assertFalse(openingLineValid(line.copy(bankStatementId=account)))
+    }
 }

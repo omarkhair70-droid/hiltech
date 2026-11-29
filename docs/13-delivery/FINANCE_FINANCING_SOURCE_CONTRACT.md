@@ -153,3 +153,17 @@ is exhausted. Loan opening registration must precede posting the immutable
 opening journal; no retroactive fabrication or automatic journal amendment.
 The migration and synthetic database contract are included. Native opening
 schedule entry and register labelling require the accompanying UI update.
+
+### V0154 native opening and register integration
+
+The existing company opening workspace now selects approved loan agreements
+belonging to the selected liability account and currency, records a historical
+document date/reference and exact remaining principal, and includes the
+individual schedule in the same reviewed immutable opening journal. The
+approved loan control accounts require a separate loan schedule, and the
+setup register displays opening principal separately from post-cutover
+receipts and repayments. Historical draw capacity is shown as blocked
+rather than asserted as an exhausted contractual amount. Native and server
+validation tests cover exact totals, duplicate agreements and incompatible
+schedule types. The API and database remain authoritative; real-device and
+release verification are still required.

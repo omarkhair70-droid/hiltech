@@ -31,7 +31,7 @@ private val bankMaskPattern = Regex("(?:[A-Za-z][A-Za-z0-9_-]{0,23}:)?[*]{2,12}[
     val financingKind: String?=null,val financingAccountId: String?=null,val authorizedAmount: String?=null,
     val recordedAmount: String?=null,val postedAmount: String?=null,val remainingAuthorizedAmount: String?=null,
     val repaymentRecordedAmount:String?=null,val repaymentPostedAmount:String?=null,
-    val postedPrincipalOutstanding:String?=null,val repayableAmount:String?=null,
+    val postedPrincipalOutstanding:String?=null,val repayableAmount:String?=null,val openingPrincipalAmount:String?=null,
 )
 @Serializable data class FinanceTreasuryInstrumentDto(val id:String,val name:String,val currency:String)
 @Serializable data class FinanceTreasuryInstrumentPageDto(val organizationId:String,val accountKind:String,
@@ -91,19 +91,23 @@ internal fun financeConfigurationReceiptMatches(org: String,input: FinanceConfig
 @Serializable data class FinanceOpeningStockValueDto(val movementId:String,val quantity:String,val unit:String,val sourceFingerprint:String,
     val amount:String,val valuationReference:String)
 @Serializable data class FinanceOpeningEmployeeObligationDto(val employeeId:String,val documentReference:String,val documentDate:String,val amount:String)
+@Serializable data class FinanceOpeningLoanObligationDto(val financingSourceId:String,val documentReference:String,val documentDate:String,val amount:String)
 @Serializable data class FinanceOpeningLineDto(val accountId:String,val side:String,val amount:String,val reference:String,val bankStatementId:String?=null,
     val obligations:List<FinanceOpeningObligationDto> = emptyList(),val stockValues:List<FinanceOpeningStockValueDto> = emptyList(),
     val employeeObligations:List<FinanceOpeningEmployeeObligationDto> = emptyList(),
-    val payrollObligations:List<FinanceOpeningEmployeeObligationDto> = emptyList())
+    val payrollObligations:List<FinanceOpeningEmployeeObligationDto> = emptyList(),
+    val loanObligations:List<FinanceOpeningLoanObligationDto> = emptyList())
 @Serializable data class FinanceOpeningInputDto(val operationId:String,val periodId:String,val currency:String,
     val companyReference:String,val sourceReference:String,val lines:List<FinanceOpeningLineDto>)
 @Serializable data class FinanceOpeningAccountDto(val id:String,val code:String,val name:String,val accountKind:String,
-    val bankStatementId:String?=null,val bankSide:String?=null,val bankAmount:String?=null)
+    val bankStatementId:String?=null,val bankSide:String?=null,val bankAmount:String?=null,val requiresLoanSchedule:Boolean=false)
 @Serializable data class FinanceOpeningPeriodDto(val id:String,val dateStart:String,val dateEnd:String)
 @Serializable data class FinanceOpeningCounterpartyDto(val id:String,val kind:String,val code:String,val name:String)
+@Serializable data class FinanceOpeningLoanChoiceDto(val id:String,val accountId:String,val agreementReference:String,val funderReference:String,val authorizedAmount:String)
 @Serializable data class FinanceOpeningViewDto(val organizationId:String,val currency:String,val period:FinanceOpeningPeriodDto?=null,
     val existingJournalId:String?=null,val canPost:Boolean,val accounts:List<FinanceOpeningAccountDto>,val hasMore:Boolean,
-    val counterparties:List<FinanceOpeningCounterpartyDto> = emptyList(),val hasMoreCounterparties:Boolean=false)
+    val counterparties:List<FinanceOpeningCounterpartyDto> = emptyList(),val hasMoreCounterparties:Boolean=false,
+    val loanChoices:List<FinanceOpeningLoanChoiceDto> = emptyList(),val hasMoreLoanChoices:Boolean=false)
 @Serializable data class FinanceOpeningStockChoiceDto(val movementId:String,val itemCode:String,val itemName:String,val locationCode:String,
     val quantity:String,val unit:String,val sourceFingerprint:String)
 @Serializable data class FinanceOpeningStockChoicesDto(val organizationId:String,val periodId:String,val currency:String,val offset:Int,
@@ -124,6 +128,9 @@ internal fun openingStockValueValid(v:FinanceOpeningStockValueDto)=financeLookup
 internal fun openingEmployeeObligationValid(o:FinanceOpeningEmployeeObligationDto)=financeLookupIdIsUuid(o.employeeId)&&
     plain(o.documentReference,2,96)&&financeValidCalendarDate(o.documentDate)&&
     o.amount.matches(Regex("[0-9]{1,12}([.][0-9]{1,6})?"))&&com.hiltech.shared.core.finance.settlementCanonicalAmount(o.amount)!=null
+internal fun openingLoanObligationValid(o:FinanceOpeningLoanObligationDto)=financeLookupIdIsUuid(o.financingSourceId)&&
+    plain(o.documentReference,2,96)&&financeValidCalendarDate(o.documentDate)&&
+    com.hiltech.shared.core.finance.settlementCanonicalAmount(o.amount)!=null
 internal fun openingLineValid(line:FinanceOpeningLineDto)=financeLookupIdIsUuid(line.accountId) &&
     line.side in setOf("DEBIT","CREDIT") && com.hiltech.shared.core.finance.settlementCanonicalAmount(line.amount)!=null &&
     plain(line.reference,8,240) && (line.bankStatementId==null||financeLookupIdIsUuid(line.bankStatementId)) &&
@@ -142,7 +149,11 @@ internal fun openingLineValid(line:FinanceOpeningLineDto)=financeLookupIdIsUuid(
         line.payrollObligations.size<=1000&&line.payrollObligations.all(::openingEmployeeObligationValid)&&
         line.payrollObligations.map{it.employeeId.lowercase() to it.documentReference.lowercase()}.distinct().size==line.payrollObligations.size&&
         line.payrollObligations.map{it.employeeId.lowercase() to it.documentDate}.distinct().size==line.payrollObligations.size&&
-        openingEmployeeTotal(line.payrollObligations)==openingAmountsTotal(listOf(line.amount))))
+        openingEmployeeTotal(line.payrollObligations)==openingAmountsTotal(listOf(line.amount)))) &&
+    (line.loanObligations.isEmpty()||(line.side=="CREDIT"&&line.bankStatementId==null&&line.stockValues.isEmpty()&&line.obligations.isEmpty()&&line.employeeObligations.isEmpty()&&line.payrollObligations.isEmpty()&&
+        line.loanObligations.size<=1000&&line.loanObligations.all(::openingLoanObligationValid)&&
+        line.loanObligations.map{it.financingSourceId.lowercase()}.distinct().size==line.loanObligations.size&&
+        openingLoanTotal(line.loanObligations)==openingAmountsTotal(listOf(line.amount))))
 // Exact decimal addition without Double or currency rounding. A schedule may
 // contain up to 1000 source documents; a single posting account still has
 // its existing numeric(24,6) bound.
@@ -159,6 +170,7 @@ private fun openingAmountsTotal(amounts:List<String>):String? {
     val scaled=digits.reversed().joinToString("").trimStart('0').padStart(7,'0')
     return scaled.dropLast(6)+"."+scaled.takeLast(6)
 }
+internal fun openingLoanTotal(rows:List<FinanceOpeningLoanObligationDto>):String?=openingAmountsTotal(rows.map{it.amount})
 internal fun openingEmployeeTotal(rows:List<FinanceOpeningEmployeeObligationDto>):String?=openingAmountsTotal(rows.map{it.amount})
 internal fun openingStockTotal(rows:List<FinanceOpeningStockValueDto>):String?=openingAmountsTotal(rows.map{it.amount})
 internal fun openingObligationTotal(rows:List<FinanceOpeningObligationDto>):String?=openingAmountsTotal(rows.map{it.amount})
@@ -171,6 +183,7 @@ internal fun openingInputValid(input:FinanceOpeningInputDto)=financeLookupIdIsUu
     input.lines.flatMap{it.payrollObligations}.let{rows->rows.map{it.employeeId.lowercase() to it.documentDate}.distinct().size==rows.size&&
         rows.map{it.employeeId.lowercase() to it.documentReference.lowercase()}.distinct().size==rows.size} &&
     input.lines.flatMap{it.stockValues}.let{values->values.map{it.movementId.lowercase()}.distinct().size==values.size} &&
+    input.lines.flatMap{it.loanObligations}.let{rows->rows.size<=1000&&rows.map{it.financingSourceId.lowercase()}.distinct().size==rows.size} &&
     input.lines.all(::openingLineValid) && input.lines.any{it.side=="DEBIT"} && input.lines.any{it.side=="CREDIT"} &&
     openingTotal(input.lines,"DEBIT")?.let{it==openingTotal(input.lines,"CREDIT")&&it!="0.000000"}==true
 
@@ -225,8 +238,11 @@ class FinanceConfigurationApiClient(private val api: HiltechApiClient,
                     (!v.canPost||(v.period!=null&&v.existingJournalId==null))&&v.accounts.size<=100&&
                     v.counterparties.size<=500&&v.counterparties.map{it.kind to it.id.lowercase()}.distinct().size==v.counterparties.size&&
                     v.counterparties.all{financeLookupIdIsUuid(it.id)&&it.kind in setOf("AP","AR","EMPLOYEE")&&it.code.isNotBlank()&&it.name.isNotBlank()}&&
+                    v.loanChoices.size<=500&&v.loanChoices.map{it.id.lowercase()}.distinct().size==v.loanChoices.size&&
+                    v.loanChoices.all{financeLookupIdIsUuid(it.id)&&financeLookupIdIsUuid(it.accountId)&&it.agreementReference.isNotBlank()&&it.funderReference.isNotBlank()&&
+                        com.hiltech.shared.core.finance.settlementCanonicalAmount(it.authorizedAmount)!=null}&&
                     v.accounts.map{it.id.lowercase()}.distinct().size==v.accounts.size&&v.accounts.all{a->
-                        financeLookupIdIsUuid(a.id)&&a.name.isNotBlank()&&a.code.isNotBlank()&&a.accountKind in openingKinds&&
+                        financeLookupIdIsUuid(a.id)&&a.name.isNotBlank()&&a.code.isNotBlank()&&a.accountKind in openingKinds&&(!a.requiresLoanSchedule||a.accountKind=="OTHER_LIABILITY")&&
                         (if(a.accountKind=="BANK_ASSET")a.bankStatementId?.let(::financeLookupIdIsUuid)==true&&
                             a.bankSide in setOf("DEBIT","CREDIT")&&a.bankAmount?.let{com.hiltech.shared.core.finance.settlementCanonicalAmount(it)!=null}==true
                          else a.bankStatementId==null&&a.bankSide==null&&a.bankAmount==null)})

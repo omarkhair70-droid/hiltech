@@ -57,6 +57,7 @@ data class FinanceConfigurationRecord(
     val repaymentPostedAmount: String? = null,
     val postedPrincipalOutstanding: String? = null,
     val repayableAmount: String? = null,
+    val openingPrincipalAmount: String? = null,
 )
 data class FinanceTreasuryInstrument(val id: UUID,val name: String,val currency: String)
 data class FinanceTreasuryInstrumentPage(val organizationId: UUID,val accountKind: String,
@@ -306,7 +307,8 @@ class FinanceConfigurationService(
                      repaymentRecordedAmount=r.getBigDecimal("repayment_recorded_amount")?.stripTrailingZeros()?.toPlainString(),
                      repaymentPostedAmount=r.getBigDecimal("repayment_posted_amount")?.stripTrailingZeros()?.toPlainString(),
                      postedPrincipalOutstanding=r.getBigDecimal("posted_principal_outstanding")?.stripTrailingZeros()?.toPlainString(),
-                     repayableAmount=r.getBigDecimal("repayable_amount")?.stripTrailingZeros()?.toPlainString())
+                     repayableAmount=r.getBigDecimal("repayable_amount")?.stripTrailingZeros()?.toPlainString(),
+                     openingPrincipalAmount=r.getBigDecimal("opening_principal_amount")?.stripTrailingZeros()?.toPlainString())
             },*args)
             FinanceConfigurationKind.BANK -> jdbc.query("""SELECT r.* FROM finance_bank_account_register r
                 WHERE r.organization_id=?$predicate ORDER BY r.bank_name,r.masked_account_reference,r.id LIMIT ? OFFSET ?""", { r,_ ->

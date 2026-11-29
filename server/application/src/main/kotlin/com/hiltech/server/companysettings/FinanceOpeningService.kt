@@ -32,19 +32,23 @@ data class FinanceOpeningObligation(val counterpartyId:UUID,val documentReferenc
 data class FinanceOpeningStockValue(val movementId:UUID,val quantity:String,val unit:String,val sourceFingerprint:String,
     val amount:String,val valuationReference:String)
 data class FinanceOpeningEmployeeObligation(val employeeId:UUID,val documentReference:String,val documentDate:String,val amount:String)
+data class FinanceOpeningLoanObligation(val financingSourceId:UUID,val documentReference:String,val documentDate:String,val amount:String)
 data class FinanceOpeningLine(val accountId:UUID,val side:String,val amount:String,val reference:String,val bankStatementId:UUID?=null,
     val obligations:List<FinanceOpeningObligation> = emptyList(),val stockValues:List<FinanceOpeningStockValue> = emptyList(),
     val employeeObligations:List<FinanceOpeningEmployeeObligation> = emptyList(),
-    val payrollObligations:List<FinanceOpeningEmployeeObligation> = emptyList())
+    val payrollObligations:List<FinanceOpeningEmployeeObligation> = emptyList(),
+    val loanObligations:List<FinanceOpeningLoanObligation> = emptyList())
 data class FinanceOpeningInput(val operationId:UUID,val periodId:UUID,val currency:String,
     val companyReference:String,val sourceReference:String,val lines:List<FinanceOpeningLine>)
 data class FinanceOpeningAccount(val id:UUID,val code:String,val name:String,val accountKind:String,
-    val bankStatementId:UUID?,val bankSide:String?,val bankAmount:String?)
+    val bankStatementId:UUID?,val bankSide:String?,val bankAmount:String?,val requiresLoanSchedule:Boolean=false)
 data class FinanceOpeningPeriod(val id:UUID,val dateStart:String,val dateEnd:String)
 data class FinanceOpeningCounterparty(val id:UUID,val kind:String,val code:String,val name:String)
+data class FinanceOpeningLoanChoice(val id:UUID,val accountId:UUID,val agreementReference:String,val funderReference:String,val authorizedAmount:String)
 data class FinanceOpeningView(val organizationId:UUID,val currency:String,val period:FinanceOpeningPeriod?,
     val existingJournalId:UUID?,val canPost:Boolean,val accounts:List<FinanceOpeningAccount>,val hasMore:Boolean,
-    val counterparties:List<FinanceOpeningCounterparty> = emptyList(),val hasMoreCounterparties:Boolean=false)
+    val counterparties:List<FinanceOpeningCounterparty> = emptyList(),val hasMoreCounterparties:Boolean=false,
+    val loanChoices:List<FinanceOpeningLoanChoice> = emptyList(),val hasMoreLoanChoices:Boolean=false)
 data class FinanceOpeningStockChoice(val movementId:UUID,val itemCode:String,val itemName:String,val locationCode:String,
     val quantity:String,val unit:String,val sourceFingerprint:String)
 data class FinanceOpeningStockChoices(val organizationId:UUID,val periodId:UUID,val currency:String,val offset:Int,
@@ -104,6 +108,16 @@ internal fun validFinanceOpening(input:FinanceOpeningInput):Boolean {
     val payroll=input.lines.flatMap{it.payrollObligations}
     if(payroll.map{it.employeeId to it.documentDate}.distinct().size!=payroll.size||
         payroll.map{it.employeeId to it.documentReference.lowercase(java.util.Locale.ROOT)}.distinct().size!=payroll.size)return false
+    val loans=input.lines.flatMap{it.loanObligations}
+    if(loans.size>1000||loans.map{it.financingSourceId}.distinct().size!=loans.size)return false
+    for(line in input.lines.filter{it.loanObligations.isNotEmpty()}){
+        if(line.side!="CREDIT"||line.bankStatementId!=null||line.obligations.isNotEmpty()||line.stockValues.isNotEmpty()||
+            line.employeeObligations.isNotEmpty()||line.payrollObligations.isNotEmpty()||
+            line.loanObligations.any{o->o.documentReference.length !in 2..96||o.documentReference!=o.documentReference.trim()||
+                o.documentReference.any{it.code<32||it.code==127}||runCatching{LocalDate.parse(o.documentDate)}.getOrNull()==null||
+                openingAmount(o.amount)==null}||
+            line.loanObligations.fold(BigDecimal.ZERO){sum,o->sum+BigDecimal(o.amount)}.compareTo(BigDecimal(line.amount))!=0)return false
+    }
     fun total(side:String)=input.lines.filter{it.side==side}.fold(BigDecimal.ZERO){sum,line->sum+BigDecimal(line.amount)}
     val debit=total("DEBIT")
     return debit.signum()>0 && debit.compareTo(total("CREDIT"))==0
@@ -141,7 +155,9 @@ class FinanceOpeningService @org.springframework.beans.factory.annotation.Autowi
             {r,_->r.getObject(1,UUID::class.java)},org,currency).singleOrNull()
         val first=period(org)
         val accounts=if(first==null||existing!=null)emptyList() else jdbc.query("""
-            SELECT a.id,a.account_code,a.account_name,a.account_kind,s.id AS statement_id,s.opening_balance
+            SELECT a.id,a.account_code,a.account_name,a.account_kind,s.id AS statement_id,s.opening_balance,
+                EXISTS(SELECT 1 FROM finance_financing_source f WHERE f.organization_id=a.organization_id
+                   AND f.control_account_id=a.id AND f.currency=? AND f.source_kind IN('OWNER_LOAN','EXTERNAL_LOAN')) AS loan_schedule
             FROM finance_gl_account a
             LEFT JOIN LATERAL (
                 SELECT b.id,b.opening_balance FROM finance_bank_statement_intake b
@@ -158,8 +174,8 @@ class FinanceOpeningService @org.springframework.beans.factory.annotation.Autowi
             val bank=r.getBigDecimal("opening_balance")
             FinanceOpeningAccount(r.getObject("id",UUID::class.java),r.getString("account_code"),r.getString("account_name"),
                 r.getString("account_kind"),r.getObject("statement_id",UUID::class.java),
-                bank?.let{if(it.signum()>0)"DEBIT" else "CREDIT"},bank?.abs()?.toPlainString())
-        },currency,java.sql.Date.valueOf(first.dateStart),clock.instant().atOffset(ZoneOffset.UTC),org,currency)
+                bank?.let{if(it.signum()>0)"DEBIT" else "CREDIT"},bank?.abs()?.toPlainString(),r.getBoolean("loan_schedule"))
+        },currency,currency,java.sql.Date.valueOf(first.dateStart),clock.instant().atOffset(ZoneOffset.UTC),org,currency)
         val counterparties=if(first==null||existing!=null)emptyList()else jdbc.query("""
             SELECT q.id,q.kind,q.code,q.name FROM (
                 SELECT c.counterparty_id AS id,c.source_kind AS kind,o.organization_code AS code,o.display_name AS name
@@ -169,8 +185,18 @@ class FinanceOpeningService @org.springframework.beans.factory.annotation.Autowi
             ) q ORDER BY q.kind,q.name,q.id LIMIT 501
         """.trimIndent(),{r,_->FinanceOpeningCounterparty(r.getObject(1,UUID::class.java),r.getString(2),
             r.getString(3),r.getString(4))},org,org)
+        val loans=if(first==null||existing!=null)emptyList()else jdbc.query("""
+            SELECT f.id,f.control_account_id,f.agreement_reference,f.funder_reference,f.authorized_amount
+            FROM finance_financing_source f JOIN finance_gl_account a ON a.organization_id=f.organization_id AND a.id=f.control_account_id
+            WHERE f.organization_id=? AND f.currency=? AND f.source_kind IN('OWNER_LOAN','EXTERNAL_LOAN')
+              AND a.account_kind='OTHER_LIABILITY' AND a.state='APPROVED' AND (a.currency IS NULL OR a.currency=f.currency)
+              AND f.registered_at<=? AND NOT EXISTS(SELECT 1 FROM finance_financing_receipt_record r
+                 WHERE r.organization_id=f.organization_id AND r.financing_source_id=f.id)
+            ORDER BY f.agreement_reference,f.id LIMIT 501
+        """.trimIndent(),{r,_->FinanceOpeningLoanChoice(r.getObject(1,UUID::class.java),r.getObject(2,UUID::class.java),
+            r.getString(3),r.getString(4),r.getBigDecimal(5).stripTrailingZeros().toPlainString())},org,currency,clock.instant().atOffset(ZoneOffset.UTC))
         return FinanceOpeningView(org,currency,first,existing,first!=null&&existing==null,accounts.take(100),accounts.size>100,
-            counterparties.take(500),counterparties.size>500)
+            counterparties.take(500),counterparties.size>500,loans.take(500),loans.size>500)
     }
 
     @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
@@ -209,6 +235,12 @@ class FinanceOpeningService @org.springframework.beans.factory.annotation.Autowi
                 if(line.payrollObligations.isNotEmpty())put("payrollObligations",buildJsonArray{
                     line.payrollObligations.sortedWith(compareBy({it.employeeId.toString()},{it.documentReference})).forEach{o->add(buildJsonObject{
                         put("employeeId",o.employeeId.toString());put("documentReference",o.documentReference)
+                        put("documentDate",o.documentDate);put("amount",BigDecimal(o.amount).stripTrailingZeros().toPlainString())
+                    })}
+                })
+                if(line.loanObligations.isNotEmpty())put("loanObligations",buildJsonArray{
+                    line.loanObligations.sortedBy{it.financingSourceId.toString()}.forEach{o->add(buildJsonObject{
+                        put("financingSourceId",o.financingSourceId.toString());put("documentReference",o.documentReference)
                         put("documentDate",o.documentDate);put("amount",BigDecimal(o.amount).stripTrailingZeros().toPlainString())
                     })}
                 })

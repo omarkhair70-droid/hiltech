@@ -40,4 +40,16 @@ class FinanceOpeningServiceTest {
         assertFalse(validFinanceOpening(input.copy(lines=listOf(debit.copy(amount="300.50"),liability.copy(amount="300.50",
             payrollObligations=listOf(row,row.copy(documentReference="SYNTH-OTHER-REF")))))))
     }
+
+    @Test fun historicalLoanOpeningRequiresDistinctAgreementAndExactCredit() {
+        val row=FinanceOpeningLoanObligation(UUID.randomUUID(),"SYNTH-OLD-LOAN","2026-09-30","250.25")
+        val liability=FinanceOpeningLine(UUID.randomUUID(),"CREDIT","250.25","SYNTHETIC-LOAN-SCHEDULE",loanObligations=listOf(row))
+        val debit=FinanceOpeningLine(UUID.randomUUID(),"DEBIT","250.25","SYNTHETIC-OPENING-ASSET")
+        val input=FinanceOpeningInput(UUID.randomUUID(),UUID.randomUUID(),"EGP","SYNTHETIC-AUTH","SYNTHETIC-SCHEDULE",listOf(debit,liability))
+        assertTrue(validFinanceOpening(input))
+        assertFalse(validFinanceOpening(input.copy(lines=listOf(debit,liability.copy(loanObligations=listOf(row.copy(amount="250.24")))))))
+        assertFalse(validFinanceOpening(input.copy(lines=listOf(debit.copy(side="CREDIT"),liability.copy(side="DEBIT")))))
+        assertFalse(validFinanceOpening(input.copy(lines=listOf(debit.copy(amount="500.50"),liability.copy(amount="500.50",loanObligations=listOf(row,row))))))
+        assertFalse(validFinanceOpening(input.copy(lines=listOf(debit,liability.copy(bankStatementId=UUID.randomUUID())))))
+    }
 }
