@@ -37,3 +37,20 @@ authority before inserting the journal. Route configuration is deliberately
 blank/default-OFF. One proposal per movement is supported; a rejected or
 stale proposal requires an explicit correction/reproposal contract, not
 overwriting audit history. Native prepare/review actions remain to wire.
+
+## Native integration and posted status
+
+The existing stock-cost panel now reads exact consumption candidates, offers
+approved expense accounts, obtains a company treatment reference, and
+persists the proposal and actual review request. Windows and Android use
+the same native component. The currently assigned reviewer sees the actual
+source amount, project/site/work references, debit, credit and treatment in
+Inbox and decides via the existing approval API; approval itself never
+posts. The independent posting queue remains the final action. The stock
+coverage read model distinguishes allocated cost from a posted consumption
+journal and retains the posted journal reference even if source truth later
+changes. Project and work references are currently identifiers, not a
+polished linked project detail. Screen-local retry preserves the operation
+ID during the mounted session; process-loss decision recovery, full
+consumption-to-post positive integration scenario, live policy assignment,
+actual CI and device visual tests remain release gates.

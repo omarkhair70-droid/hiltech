@@ -242,7 +242,7 @@ class FinanceSettlementLedgerService @org.springframework.beans.factory.annotati
                 if(request.sourceType=="STOCK_CONSUMPTION"){
                     val p=stockConsumption?.current(org,request.sourceId)?:settlementChanged()
                     if(p.periodId!=request.periodId||p.expenseAccountId!=request.debitAccountId||p.inventoryAccountId!=request.creditAccountId||
-                        p.preparedBy==actor||stockConsumption.allowed(actor,org,true)!=true)settlementChanged()
+                        p.preparedBy==actor||stockConsumption?.allowed(actor,org,true)!=true)settlementChanged()
                 }
                 if(period.id!=request.periodId || source.sourceKind!=request.sourceKind ||
                     !store.debitMatches(org,source,request.debitAccountId) || source.creditAccountId!=request.creditAccountId ||

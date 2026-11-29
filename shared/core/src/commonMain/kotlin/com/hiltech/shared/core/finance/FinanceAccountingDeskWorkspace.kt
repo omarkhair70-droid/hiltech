@@ -386,6 +386,7 @@ private fun stockCostStateLabel(state:String):String=when(state){
     "CONSUMPTION_COST_REQUIRED"->hiltechText("تكلفة الاستهلاك مطلوبة","Consumption cost required")
     "COST_FLOW_ALLOCATED"->hiltechText("قيمة منقولة ومثبتة","Carrying cost allocated")
     "CONSUMPTION_COST_ALLOCATED"->hiltechText("تكلفة استهلاك مثبتة — غير مرحلة","Consumption cost allocated — not posted")
+    "CONSUMPTION_COST_POSTED"->hiltechText("تكلفة المشروع مرحلة","Project consumption cost posted")
     "COST_FLOW_SOURCE_CHANGED"->hiltechText("تغير مصدر التكلفة — يلزم تصحيح","Cost source changed — correction required")
     "ADJUSTMENT_COST_REQUIRED"->hiltechText("تقييم تسوية الجرد مطلوب","Adjustment value required")
     else->hiltechText("حركة تحتاج مراجعة","Movement needs review")
@@ -428,7 +429,17 @@ private fun DeskStockCostCoverage(data:FinanceStockCostCoveragePageDto,client:Fi
                 HiltechKeyValue(hiltechText("قيمة المصدر","Source carrying value"),r.carryingAmount+" "+r.currency.orEmpty())
                 r.sourceReference?.let{HiltechKeyValue(hiltechText("مرجع المصدر","Source reference"),it)}
             }else Text(hiltechText("التكلفة غير محسومة — لا يتم عرض صفر بدلًا منها.","Cost unresolved — no zero substituted."),style=MaterialTheme.typography.bodySmall)
-            if(r.costState=="CONSUMPTION_COST_ALLOCATED")Text(hiltechText("تكلفة مرتبطة بأمر العمل، وليست مصروفًا مرحّلًا بعد.","Work-order cost allocation, not a posted expense."))
+            if(r.costState=="CONSUMPTION_COST_ALLOCATED"){
+                Text(hiltechText("تكلفة مرتبطة بأمر العمل، وليست مصروفًا مرحّلًا بعد.","Work-order cost allocation, not a posted expense."))
+                if(newOperationId!=null&&r.flowId!=null)key(r.movementId){
+                    StockConsumptionPreparation(client,org,installation,r,newOperationId,onReauthenticate)
+                }
+            }
+            r.consumptionJournalId?.let{journal->
+                HiltechKeyValue(hiltechText("قيد استهلاك المشروع","Project consumption journal"),journal)
+                if(r.costState=="COST_FLOW_SOURCE_CHANGED")Text(hiltechText("القيد السابق موجود؛ يلزم تصحيح المصدر محاسبيًا.","Previous journal remains; reviewed source correction required."),
+                    color=MaterialTheme.colorScheme.error)
+            }
             if(newOperationId!=null&&r.costState in setOf("CARRYING_ALLOCATION_REQUIRED","CONSUMPTION_COST_REQUIRED")){
                 key(r.movementId){StockCostFlowControl(client,org,installation,r,newOperationId,onReauthenticate,onRecorded)}
             }

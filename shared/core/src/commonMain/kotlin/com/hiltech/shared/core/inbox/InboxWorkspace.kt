@@ -45,6 +45,8 @@ import com.hiltech.shared.core.procurement.PurchaseReviewCompletedDto
 import com.hiltech.shared.core.procurement.purchaseReviewState
 import com.hiltech.shared.core.finance.FinanceFinancingReviewApiClient
 import com.hiltech.shared.core.finance.FinanceFinancingReviewSection
+import com.hiltech.shared.core.finance.FinanceAccountingDeskApiClient
+import com.hiltech.shared.core.finance.StockConsumptionReviewSection
 import com.hiltech.shared.core.finance.FinancingReviewCompletedDto
 import com.hiltech.shared.core.design.hiltechDateText
 import kotlinx.coroutines.CancellationException
@@ -72,6 +74,7 @@ fun InboxWorkspace(
     onReauthenticate: () -> Unit = {},
     financingReviews: FinanceFinancingReviewApiClient? = null,
     exportFinancingDocument: (suspend (String,String,ByteArray,String)->Boolean)? = null,
+    stockConsumptionReviews:FinanceAccountingDeskApiClient?=null,
 ) = key(sessionScope, installationId) {
     val jobs = rememberCoroutineScope()
     val colors = LocalHiltechOperationalColors.current
@@ -262,6 +265,12 @@ fun InboxWorkspace(
                                     else items.map { if (it.inboxItemId == item.inboxItemId) it.copy(actionable = false, state = "RESOLVED") else it }
                             },
                         )
+                    } else if(approval.subjectType=="FINANCE_STOCK_CONSUMPTION"&&stockConsumptionReviews!=null){
+                        StockConsumptionReviewSection(stockConsumptionReviews,approvals,approval,installationId,newOperationId,onReauthenticate){state->
+                            detail=entry.copy(item=item.copy(actionable=false,state="RESOLVED"),approval=approval.copy(state=state))
+                            items=if(filter==InboxFilter.Attention)items.filterNot{it.inboxItemId==item.inboxItemId}
+                                else items.map{if(it.inboxItemId==item.inboxItemId)it.copy(actionable=false,state="RESOLVED")else it}
+                        }
                     } else if(approval.subjectType=="FINANCE_FINANCING_RECEIPT"&&financingReviews!=null&&exportFinancingDocument!=null){
                         FinanceFinancingReviewSection(financingReviews,approvals,approval,installationId,newOperationId,exportFinancingDocument,onReauthenticate){state->
                             detail=entry.copy(item=item.copy(actionable=false,state="RESOLVED"),approval=approval.copy(state=state))

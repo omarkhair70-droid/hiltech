@@ -137,11 +137,11 @@ internal fun financeDeskBalancesMatches(data:FinanceDeskBalancesDto,org:String,p
     val movementType:String,val quantity:String,val unit:String,val occurredOn:String,val costState:String,
     val fromLocationCode:String?=null,val toLocationCode:String?=null,val projectId:String?=null,val siteId:String?=null,val workOrderId:String?=null,
     val purchaseOrderId:String?=null,val currency:String?=null,val carryingAmount:String?=null,val inventoryAccountId:String?=null,
-    val journalId:String?=null,val sourceReference:String?=null,val sourceMovementId:String?=null,val flowId:String?=null)
+    val journalId:String?=null,val sourceReference:String?=null,val sourceMovementId:String?=null,val flowId:String?=null,val consumptionJournalId:String?=null)
 @Serializable data class FinanceStockCostCoverageCountDto(val costState:String,val movementCount:Long)
 @Serializable data class FinanceStockCostCoveragePageDto(val organizationId:String,val offset:Int,val hasMore:Boolean,
     val counts:List<FinanceStockCostCoverageCountDto>,val records:List<FinanceStockCostCoverageRowDto>,val isClosingValuation:Boolean=false)
-internal val knownStockCostStates=setOf("OPENING_VALUED","PURCHASE_VALUED","COST_FLOW_ALLOCATED","CONSUMPTION_COST_ALLOCATED")
+internal val knownStockCostStates=setOf("OPENING_VALUED","PURCHASE_VALUED","COST_FLOW_ALLOCATED","CONSUMPTION_COST_ALLOCATED","CONSUMPTION_COST_POSTED")
 internal val stockCostStates=knownStockCostStates+setOf("OPENING_COST_REQUIRED","PURCHASE_COST_REQUIRED","OTHER_RECEIPT_COST_REQUIRED",
     "CARRYING_ALLOCATION_REQUIRED","CONSUMPTION_COST_REQUIRED","ADJUSTMENT_COST_REQUIRED","UNSUPPORTED_MOVEMENT","COST_FLOW_SOURCE_CHANGED")
 internal fun financeStockCoverageMatches(page:FinanceStockCostCoveragePageDto,org:String,offset:Int):Boolean {
@@ -155,7 +155,8 @@ internal fun financeStockCoverageMatches(page:FinanceStockCostCoveragePageDto,or
         financeLookupIdIsUuid(r.movementId)&&financeLookupIdIsUuid(r.stockItemId)&&r.itemCode.isNotBlank()&&r.itemName.isNotBlank()&&
         r.movementType.isNotBlank()&&r.costState in stockCostStates&&r.unit.isNotBlank()&&financeValidCalendarDate(r.occurredOn)&&
         r.quantity.matches(Regex("[0-9]{1,14}([.][0-9]{1,6})?"))&&r.quantity.any{it in '1'..'9'}&&
-        listOfNotNull(r.projectId,r.siteId,r.workOrderId,r.purchaseOrderId).all(::financeLookupIdIsUuid)&&
+        listOfNotNull(r.projectId,r.siteId,r.workOrderId,r.purchaseOrderId,r.consumptionJournalId).all(::financeLookupIdIsUuid)&&
+        (if(r.costState=="CONSUMPTION_COST_POSTED")r.consumptionJournalId!=null else if(r.costState=="COST_FLOW_SOURCE_CHANGED")r.consumptionJournalId==null||r.movementType=="CONSUME" else r.consumptionJournalId==null)&&
         (if(valued)r.currency?.matches(Regex("[A-Z]{3}"))==true&&
             r.carryingAmount?.let{settlementCanonicalAmount(it)!=null}==true&&
             r.inventoryAccountId?.let(::financeLookupIdIsUuid)==true&&r.journalId?.let(::financeLookupIdIsUuid)==true&&
@@ -163,9 +164,9 @@ internal fun financeStockCoverageMatches(page:FinanceStockCostCoveragePageDto,or
             (when(r.costState){
                 "OPENING_VALUED"->r.movementType=="INITIALIZE_OPENING"&&r.flowId==null&&r.sourceMovementId==null
                 "PURCHASE_VALUED"->r.movementType=="RECEIVE"&&r.purchaseOrderId!=null&&r.flowId==null&&r.sourceMovementId==null
-                "COST_FLOW_ALLOCATED","CONSUMPTION_COST_ALLOCATED"->r.flowId?.let(::financeLookupIdIsUuid)==true&&
+                "COST_FLOW_ALLOCATED","CONSUMPTION_COST_ALLOCATED","CONSUMPTION_COST_POSTED"->r.flowId?.let(::financeLookupIdIsUuid)==true&&
                     r.sourceMovementId?.let(::financeLookupIdIsUuid)==true&&r.sourceMovementId!=r.movementId&&
-                    (if(r.costState=="CONSUMPTION_COST_ALLOCATED")r.movementType=="CONSUME"&&r.projectId!=null&&r.workOrderId!=null
+                    (if(r.costState in setOf("CONSUMPTION_COST_ALLOCATED","CONSUMPTION_COST_POSTED"))r.movementType=="CONSUME"&&r.projectId!=null&&r.workOrderId!=null
                      else r.movementType in setOf("TRANSFER","ISSUE","RETURN"))
                 else->false
             })
@@ -194,11 +195,82 @@ internal fun stockFlowReceiptMatches(input:FinanceStockFlowInputDto,r:FinanceSto
     r.currency==input.source.currency&&settlementCanonicalAmount(r.amount)==settlementCanonicalAmount(input.source.amount)
 internal fun stockFlowReferenceValid(ref:String)=ref.length in 8..160&&ref==ref.trim()&&ref.none{it.code<32||it.code==127}
 
+@Serializable data class StockConsumptionBasisDto(val organizationId:String,val flowId:String,val movementId:String,val rootJournalId:String,
+    val projectId:String,val siteId:String,val workOrderId:String,val itemCode:String,val itemName:String,
+    val quantity:String,val unit:String,val amount:String,val currency:String,val inventoryAccountId:String,val inventoryAccountName:String,
+    val occurredOn:String,val sourceReference:String)
+@Serializable data class StockConsumptionProposalDto(val id:String,val basis:StockConsumptionBasisDto,val periodId:String,
+    val expenseAccountId:String,val expenseAccountName:String,val treatmentReference:String,val preparedBy:String,
+    val subjectVersion:Long,val policyKey:String,val policyVersion:Int)
+@Serializable data class StockConsumptionPrepareDto(val operationId:String,val basis:StockConsumptionBasisDto,val periodId:String,
+    val expenseAccountId:String,val treatmentReference:String)
+@Serializable data class StockConsumptionReviewCommandDto(val operationId:String)
+@Serializable data class StockConsumptionWorkDto(val basis:StockConsumptionBasisDto,val period:FinanceDeskPeriodDto?=null,
+    val expenseChoices:List<FinanceSettlementAccountChoiceDto>,val hasMoreExpenseChoices:Boolean,
+    val proposal:StockConsumptionProposalDto?=null,val state:String,val approvalRequestId:String?=null,val journalId:String?=null)
+@Serializable data class StockConsumptionReviewDetailDto(val approvalRequestId:String,val proposal:StockConsumptionProposalDto)
+internal fun stockConsumptionReferenceValid(ref:String)=ref.length in 8..240&&ref==ref.trim()&&ref.none{it.code<32||it.code==127}
+internal fun stockConsumptionBasisValid(b:StockConsumptionBasisDto):Boolean=
+    listOf(b.organizationId,b.flowId,b.movementId,b.rootJournalId,b.projectId,b.siteId,b.workOrderId,b.inventoryAccountId).all(::financeLookupIdIsUuid)&&
+    b.itemCode.isNotBlank()&&b.itemName.isNotBlank()&&b.unit.isNotBlank()&&b.inventoryAccountName.isNotBlank()&&b.sourceReference.isNotBlank()&&
+    settlementCanonicalAmount(b.quantity)!=null&&settlementCanonicalAmount(b.amount)!=null&&b.currency.matches(Regex("[A-Z]{3}"))&&financeValidCalendarDate(b.occurredOn)
+internal fun stockConsumptionProposalValid(p:StockConsumptionProposalDto)=stockConsumptionBasisValid(p.basis)&&
+    listOf(p.id,p.periodId,p.expenseAccountId,p.preparedBy).all(::financeLookupIdIsUuid)&&p.expenseAccountId!=p.basis.inventoryAccountId&&
+    p.expenseAccountName.isNotBlank()&&stockConsumptionReferenceValid(p.treatmentReference)&&p.subjectVersion>0&&p.policyVersion>0&&
+    p.policyKey.matches(Regex("[A-Z][A-Z0-9_]{2,79}"))
+internal fun stockConsumptionWorkMatches(w:StockConsumptionWorkDto,org:String,flow:String):Boolean{
+    if(!stockConsumptionBasisValid(w.basis)||w.basis.organizationId!=org||w.basis.flowId!=flow||
+        w.state !in setOf("AVAILABLE","BLOCKED","PREPARED","PENDING","APPROVED","REJECTED","CHANGE_REQUESTED","SUPERSEDED","STALE","POSTED"))return false
+    if(w.proposal!=null&&(!stockConsumptionProposalValid(w.proposal)||w.proposal.basis!=w.basis))return false
+    if(w.period!=null&&(!financeLookupIdIsUuid(w.period.id)||w.period.state!="OPEN"||
+        !financeValidCalendarDate(w.period.dateStart)||!financeValidCalendarDate(w.period.dateEnd)||
+        w.basis.occurredOn !in w.period.dateStart..w.period.dateEnd))return false
+    if(w.expenseChoices.size>100||w.expenseChoices.map{it.id}.distinct().size!=w.expenseChoices.size||
+        w.expenseChoices.any{!financeLookupIdIsUuid(it.id)||it.accountKind!="EXPENSE"||it.id==w.basis.inventoryAccountId||it.code.isBlank()||it.name.isBlank()})return false
+    if(w.state!="AVAILABLE"&&(w.expenseChoices.isNotEmpty()||w.hasMoreExpenseChoices))return false
+    if(w.state=="AVAILABLE"&&(w.period==null||w.proposal!=null))return false
+    if(w.state in setOf("PREPARED","PENDING","APPROVED","REJECTED","CHANGE_REQUESTED","SUPERSEDED")&&w.proposal==null)return false
+    if((w.state=="POSTED")!=(w.journalId!=null)||w.journalId?.let{!financeLookupIdIsUuid(it)}==true)return false
+    if(w.state in setOf("PENDING","APPROVED","REJECTED","CHANGE_REQUESTED","SUPERSEDED")&&w.approvalRequestId?.let(::financeLookupIdIsUuid)!=true)return false
+    return w.approvalRequestId==null||financeLookupIdIsUuid(w.approvalRequestId)
+}
+internal fun stockConsumptionReviewMatches(r:StockConsumptionReviewDetailDto,a:com.hiltech.shared.core.approval.ApprovalRequestDto)=
+    a.subjectType=="FINANCE_STOCK_CONSUMPTION"&&a.state=="PENDING"&&r.approvalRequestId==a.approvalRequestId&&
+    stockConsumptionProposalValid(r.proposal)&&r.proposal.id==a.subjectId&&r.proposal.subjectVersion==a.subjectVersion&&
+    r.proposal.policyKey==a.policyKey&&r.proposal.policyVersion==a.policyVersion
+
 class FinanceAccountingDeskApiClient(private val api:HiltechApiClient,
     private val json:Json=Json { ignoreUnknownKeys=true; explicitNulls=false }) {
     private fun path(org:String):String {
         require(financeLookupIdIsUuid(org))
         return "/v1/finance/organizations/$org/accounting-desk"
+    }
+    private fun consumptionPath(org:String,flow:String):String{
+        require(financeLookupIdIsUuid(org)&&financeLookupIdIsUuid(flow))
+        return "/v1/finance/organizations/"+org+"/stock-consumption/"+flow
+    }
+    suspend fun stockConsumptionWork(org:String,flow:String,installation:String):StockConsumptionWorkDto=
+        api.request(HttpMethod.Get,consumptionPath(org,flow),HiltechRequestOptions(installation),
+            decode={json.decodeFromString(StockConsumptionWorkDto.serializer(),it)}).also{check(stockConsumptionWorkMatches(it,org,flow))}
+    suspend fun prepareStockConsumption(org:String,input:StockConsumptionPrepareDto,installation:String):StockConsumptionWorkDto{
+        require(financeLookupIdIsUuid(input.operationId)&&stockConsumptionBasisValid(input.basis)&&input.basis.organizationId==org&&
+            financeLookupIdIsUuid(input.periodId)&&financeLookupIdIsUuid(input.expenseAccountId)&&stockConsumptionReferenceValid(input.treatmentReference))
+        return api.request(HttpMethod.Post,consumptionPath(org,input.basis.flowId),HiltechRequestOptions(installation,input.operationId),
+            json.encodeToString(StockConsumptionPrepareDto.serializer(),input),decode={json.decodeFromString(StockConsumptionWorkDto.serializer(),it)})
+            .also{w->check(stockConsumptionWorkMatches(w,org,input.basis.flowId)&&w.basis==input.basis&&
+                (w.proposal?.let{it.periodId==input.periodId&&it.expenseAccountId==input.expenseAccountId&&it.treatmentReference==input.treatmentReference}==true))}
+    }
+    suspend fun requestStockConsumptionReview(org:String,p:StockConsumptionProposalDto,operation:String,installation:String):StockConsumptionWorkDto{
+        require(stockConsumptionProposalValid(p)&&p.basis.organizationId==org&&financeLookupIdIsUuid(operation))
+        return api.request(HttpMethod.Post,"/v1/finance/organizations/"+org+"/stock-consumption-proposals/"+p.id+"/request-review",
+            HiltechRequestOptions(installation,operation),json.encodeToString(StockConsumptionReviewCommandDto.serializer(),StockConsumptionReviewCommandDto(operation)),
+            decode={json.decodeFromString(StockConsumptionWorkDto.serializer(),it)}).also{w->
+                check(stockConsumptionWorkMatches(w,org,p.basis.flowId)&&w.proposal==p&&w.state in setOf("PENDING","APPROVED","REJECTED","CHANGE_REQUESTED","SUPERSEDED"))}
+    }
+    suspend fun stockConsumptionReview(a:com.hiltech.shared.core.approval.ApprovalRequestDto,installation:String):StockConsumptionReviewDetailDto{
+        require(financeLookupIdIsUuid(a.approvalRequestId))
+        return api.request(HttpMethod.Get,"/v1/finance/stock-consumption-reviews/"+a.approvalRequestId,HiltechRequestOptions(installation),
+            decode={json.decodeFromString(StockConsumptionReviewDetailDto.serializer(),it)}).also{check(stockConsumptionReviewMatches(it,a))}
     }
     private fun flowPath(org:String,movement:String):String{
         require(financeLookupIdIsUuid(org)&&financeLookupIdIsUuid(movement))

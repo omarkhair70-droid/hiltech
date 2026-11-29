@@ -2919,6 +2919,7 @@ fun main() {
                             approvals = sessionApprovals,
                             purchaseReviews = purchaseReviews,
                             financingReviews = financingReviews,
+                            stockConsumptionReviews = accountingDesk,
                             exportFinancingDocument = { name, type, bytes, digest -> serviceDocuments.exportDocument(name,type,bytes,digest) },
                             onReauthenticate = { signIn(true) },
                             installationId = runtime.physicalWarehouseInstallationId,

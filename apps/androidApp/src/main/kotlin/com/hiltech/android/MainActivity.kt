@@ -379,6 +379,7 @@ class MainActivity : ComponentActivity() {
                             approvals = sessionApprovals,
                             purchaseReviews = purchaseReviews,
                             financingReviews = financingReviews,
+                            stockConsumptionReviews = accountingDesk,
                             exportFinancingDocument = { name, type, bytes, digest -> serviceDocuments.exportDocument(name,type,bytes,digest) },
                             onReauthenticate = ::startReauthentication,
                             installationId = hiltechApplication.installationId,

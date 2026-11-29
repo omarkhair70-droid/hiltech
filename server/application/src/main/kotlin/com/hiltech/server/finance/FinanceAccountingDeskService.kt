@@ -174,27 +174,31 @@ data class FinanceStockCostCoverageRow(val movementId:UUID,val stockItemId:UUID,
     val movementType:String,val quantity:String,val unit:String,val occurredOn:String,val costState:String,
     val fromLocationCode:String?,val toLocationCode:String?,val projectId:UUID?,val siteId:UUID?,val workOrderId:UUID?,
     val purchaseOrderId:UUID?,val currency:String?,val carryingAmount:String?,val inventoryAccountId:UUID?,
-    val journalId:UUID?,val sourceReference:String?,val sourceMovementId:UUID?=null,val flowId:UUID?=null)
+    val journalId:UUID?,val sourceReference:String?,val sourceMovementId:UUID?=null,val flowId:UUID?=null,val consumptionJournalId:UUID?=null)
 data class FinanceStockCostCoverageCount(val costState:String,val movementCount:Long)
 data class FinanceStockCostCoveragePage(val organizationId:UUID,val offset:Int,val hasMore:Boolean,
     val counts:List<FinanceStockCostCoverageCount>,val records:List<FinanceStockCostCoverageRow>,val isClosingValuation:Boolean=false)
 
 internal class FinanceAccountingDeskReadStore(private val jdbc: JdbcTemplate) {
     fun stockCostCoverage(org:UUID,offset:Int):FinanceStockCostCoveragePage {
-        val counts=jdbc.query("""SELECT cost_state,count(*) AS movement_count FROM finance_stock_full_cost_coverage
-            WHERE organization_id=? GROUP BY cost_state ORDER BY cost_state""",{r,_->
+        val scope="""SELECT c.*,p.journal_id AS consumption_journal_id,
+            CASE WHEN c.cost_state='CONSUMPTION_COST_ALLOCATED' AND p.journal_id IS NOT NULL
+                THEN 'CONSUMPTION_COST_POSTED' ELSE c.cost_state END AS display_cost_state
+            FROM finance_stock_full_cost_coverage c LEFT JOIN finance_stock_project_consumption p
+                ON p.organization_id=c.organization_id AND p.flow_id=c.flow_id
+            WHERE c.organization_id=?"""
+        val counts=jdbc.query("WITH coverage AS ($scope) SELECT display_cost_state,count(*) AS movement_count FROM coverage GROUP BY display_cost_state ORDER BY display_cost_state",{r,_->
             FinanceStockCostCoverageCount(r.getString(1),r.getLong(2))},org)
-        val rows=jdbc.query("""SELECT * FROM finance_stock_full_cost_coverage WHERE organization_id=?
-            ORDER BY occurred_at DESC,movement_id DESC LIMIT 51 OFFSET ?""",{r,_->
+        val rows=jdbc.query("WITH coverage AS ($scope) SELECT * FROM coverage ORDER BY occurred_at DESC,movement_id DESC LIMIT 51 OFFSET ?",{r,_->
             FinanceStockCostCoverageRow(r.getObject("movement_id",UUID::class.java),r.getObject("stock_item_id",UUID::class.java),
                 r.getString("item_code"),r.getString("item_name"),r.getString("movement_type"),
                 r.getBigDecimal("quantity").stripTrailingZeros().toPlainString(),r.getString("unit_code"),
-                r.getTimestamp("occurred_at").toInstant().atOffset(ZoneOffset.UTC).toLocalDate().toString(),r.getString("cost_state"),
+                r.getTimestamp("occurred_at").toInstant().atOffset(ZoneOffset.UTC).toLocalDate().toString(),r.getString("display_cost_state"),
                 r.getString("from_location_code"),r.getString("to_location_code"),r.getObject("project_id",UUID::class.java),
                 r.getObject("site_id",UUID::class.java),r.getObject("work_order_id",UUID::class.java),
                 r.getObject("purchase_order_id",UUID::class.java),r.getString("currency")?.trim(),
                 r.getBigDecimal("carrying_amount")?.stripTrailingZeros()?.toPlainString(),r.getObject("inventory_account_id",UUID::class.java),
-                r.getObject("journal_id",UUID::class.java),r.getString("source_reference"),r.getObject("source_movement_id",UUID::class.java),r.getObject("flow_id",UUID::class.java))},org,offset)
+                r.getObject("journal_id",UUID::class.java),r.getString("source_reference"),r.getObject("source_movement_id",UUID::class.java),r.getObject("flow_id",UUID::class.java),r.getObject("consumption_journal_id",UUID::class.java))},org,offset)
         return FinanceStockCostCoveragePage(org,offset,rows.size>50,counts,rows.take(50))
     }
 
