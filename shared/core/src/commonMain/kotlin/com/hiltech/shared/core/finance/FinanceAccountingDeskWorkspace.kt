@@ -440,8 +440,13 @@ private fun DeskStockCostCoverage(data:FinanceStockCostCoveragePageDto,client:Fi
             HiltechKeyValue(hiltechText("حالة التكلفة","Cost state"),stockCostStateLabel(r.costState))
             if(r.costState=="SURPLUS_VALUATION_REQUIRED")Text(hiltechText("تم إثبات الزيادة في الكمية فقط. يلزم مصدر قيمة ومعالجة محاسبية معتمدة؛ لا يتم افتراض سعر.",
                 "The physical surplus is recorded. A documented value and approved accounting treatment are required; no price is assumed."))
-            if(r.costState=="SHORTAGE_COST_ALLOCATED")Text(hiltechText("تم تخصيص قيمة النقص، ولم يُرحّل قيد تسوية الجرد بعد.",
-                "Shortage carrying value is allocated; the adjustment journal is not yet posted."))
+            if(r.costState=="SHORTAGE_COST_ALLOCATED"){
+                Text(hiltechText("تم تخصيص قيمة النقص، ولم يُرحّل قيد تسوية الجرد بعد.",
+                    "Shortage carrying value is allocated; the adjustment journal is not yet posted."))
+                if(newOperationId!=null&&r.adjustmentId!=null&&r.flowId!=null)key(org,r.movementId,r.adjustmentId,r.flowId,r.sourceReference,r.carryingAmount){
+                    StocktakeShortagePreparation(client,org,installation,r,newOperationId,onReauthenticate)
+                }
+            }
             if(r.carryingAmount!=null) {
                 HiltechKeyValue(hiltechText("قيمة المصدر","Source carrying value"),r.carryingAmount+" "+r.currency.orEmpty())
                 r.sourceReference?.let{HiltechKeyValue(hiltechText("مرجع المصدر","Source reference"),it)}
