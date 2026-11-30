@@ -285,6 +285,73 @@ internal fun stockConsumptionReviewMatches(r:StockConsumptionReviewDetailDto,a:c
     stockConsumptionProposalValid(r.proposal)&&r.proposal.id==a.subjectId&&r.proposal.subjectVersion==a.subjectVersion&&
     r.proposal.policyKey==a.policyKey&&r.proposal.policyVersion==a.policyVersion
 
+@Serializable data class StocktakeShortageBasisDto(val organizationId:String,val adjustmentId:String,val movementId:String,val flowId:String,
+    val physicalApprovalId:String,val stockItemId:String,val storageLocationId:String,val appliedBy:String,
+    val rootJournalId:String,val itemCode:String,val itemName:String,val expectedQuantity:String,val countedQuantity:String,
+    val deltaQuantity:String,val unit:String,val amount:String,val currency:String,val inventoryAccountId:String,
+    val inventoryAccountName:String,val occurredOn:String,val sourceReference:String)
+@Serializable data class StocktakeShortageProposalDto(val id:String,val basis:StocktakeShortageBasisDto,val periodId:String,
+    val expenseAccountId:String,val expenseAccountName:String,val treatmentReference:String,val preparedBy:String,
+    val subjectVersion:Long,val policyKey:String,val policyVersion:Int)
+@Serializable data class StocktakeShortagePrepareDto(val operationId:String,val basis:StocktakeShortageBasisDto,val periodId:String,
+    val expenseAccountId:String,val treatmentReference:String)
+@Serializable data class StocktakeShortageReviewCommandDto(val operationId:String)
+@Serializable data class StocktakeShortageWorkDto(val basis:StocktakeShortageBasisDto,val period:FinanceDeskPeriodDto?=null,
+    val expenseChoices:List<FinanceSettlementAccountChoiceDto>,val hasMoreExpenseChoices:Boolean,
+    val proposal:StocktakeShortageProposalDto?=null,val state:String,val approvalRequestId:String?=null,val journalId:String?=null)
+@Serializable data class StocktakeShortageReviewDetailDto(val approvalRequestId:String,val proposal:StocktakeShortageProposalDto)
+internal fun stocktakeShortageReferenceValid(ref:String)=ref.length in 8..240&&ref==ref.trim()&&ref.none{it.code<32||it.code==127}
+private fun stocktakeShortageQuantity(v:String?):String? {
+    if(v==null||!v.matches(Regex("[0-9]{1,14}([.][0-9]{1,6})?")))return null
+    val parts=v.split('.')
+    return (parts[0]+parts.getOrElse(1){""}.padEnd(6,'0')).trimStart('0').ifEmpty{"0"}
+}
+internal fun stocktakeShortageBasisValid(b:StocktakeShortageBasisDto):Boolean=
+    listOf(b.organizationId,b.adjustmentId,b.movementId,b.flowId,b.physicalApprovalId,b.stockItemId,b.storageLocationId,
+        b.appliedBy,b.rootJournalId,b.inventoryAccountId).all(::financeLookupIdIsUuid)&&
+    b.itemCode.isNotBlank()&&b.itemName.isNotBlank()&&b.unit.isNotBlank()&&b.inventoryAccountName.isNotBlank()&&
+    stocktakeShortageReferenceValid(b.sourceReference)&&settlementCanonicalAmount(b.amount)!=null&&
+    b.currency.matches(Regex("[A-Z]{3}"))&&financeValidCalendarDate(b.occurredOn)&&b.deltaQuantity.startsWith("-")&&
+    stocktakeCoverageSourceValid(FinanceStockCostCoverageRowDto(b.movementId,b.stockItemId,b.itemCode,b.itemName,
+        "ADJUSTMENT",b.deltaQuantity.removePrefix("-"),b.unit,b.occurredOn,"SHORTAGE_COST_ALLOCATED",
+        fromLocationCode=b.storageLocationId,adjustmentId=b.adjustmentId,adjustmentApprovalId=b.physicalApprovalId,
+        adjustmentDelta=b.deltaQuantity,adjustmentExpectedQuantity=b.expectedQuantity,adjustmentCountedQuantity=b.countedQuantity))
+internal fun stocktakeShortageRowMatches(b:StocktakeShortageBasisDto,org:String,r:FinanceStockCostCoverageRowDto):Boolean=
+    stocktakeShortageBasisValid(b)&&stocktakeCoverageSourceValid(r)&&r.costState=="SHORTAGE_COST_ALLOCATED"&&
+    b.organizationId==org&&b.adjustmentId==r.adjustmentId&&b.physicalApprovalId==r.adjustmentApprovalId&&
+    b.movementId==r.movementId&&b.flowId==r.flowId&&b.stockItemId==r.stockItemId&&b.itemCode==r.itemCode&&
+    b.itemName==r.itemName&&b.unit==r.unit&&b.occurredOn==r.occurredOn&&b.rootJournalId==r.journalId&&
+    b.inventoryAccountId==r.inventoryAccountId&&b.sourceReference==r.sourceReference&&b.currency==r.currency&&
+    r.adjustmentDelta?.startsWith("-")==true&&
+    settlementCanonicalAmount(b.deltaQuantity.removePrefix("-"))==r.adjustmentDelta?.removePrefix("-")?.let(::settlementCanonicalAmount)&&
+    stocktakeShortageQuantity(b.expectedQuantity)==stocktakeShortageQuantity(r.adjustmentExpectedQuantity)&&
+    stocktakeShortageQuantity(b.countedQuantity)==stocktakeShortageQuantity(r.adjustmentCountedQuantity)&&
+    settlementCanonicalAmount(b.amount)==r.carryingAmount?.let(::settlementCanonicalAmount)
+internal fun stocktakeShortageProposalValid(p:StocktakeShortageProposalDto)=stocktakeShortageBasisValid(p.basis)&&
+    listOf(p.id,p.periodId,p.expenseAccountId,p.preparedBy).all(::financeLookupIdIsUuid)&&p.expenseAccountId!=p.basis.inventoryAccountId&&p.preparedBy!=p.basis.appliedBy&&
+    p.expenseAccountName.isNotBlank()&&stocktakeShortageReferenceValid(p.treatmentReference)&&p.subjectVersion>0&&p.policyVersion>0&&
+    p.policyKey.matches(Regex("[A-Z][A-Z0-9_]{2,79}"))
+internal fun stocktakeShortageWorkMatches(w:StocktakeShortageWorkDto,org:String,adjustment:String):Boolean{
+    if(!stocktakeShortageBasisValid(w.basis)||w.basis.organizationId!=org||w.basis.adjustmentId!=adjustment||
+        w.state !in setOf("AVAILABLE","BLOCKED","PREPARED","PENDING","APPROVED","REJECTED","CHANGE_REQUESTED","SUPERSEDED","STALE","POSTED"))return false
+    if(w.proposal!=null&&(!stocktakeShortageProposalValid(w.proposal)||w.proposal.basis!=w.basis))return false
+    if(w.period!=null&&(!financeLookupIdIsUuid(w.period.id)||w.period.state!="OPEN"||
+        !financeValidCalendarDate(w.period.dateStart)||!financeValidCalendarDate(w.period.dateEnd)||
+        w.basis.occurredOn !in w.period.dateStart..w.period.dateEnd))return false
+    if(w.expenseChoices.size>100||w.expenseChoices.map{it.id}.distinct().size!=w.expenseChoices.size||
+        w.expenseChoices.any{!financeLookupIdIsUuid(it.id)||it.accountKind!="EXPENSE"||it.id==w.basis.inventoryAccountId||it.code.isBlank()||it.name.isBlank()})return false
+    if(w.state!="AVAILABLE"&&(w.expenseChoices.isNotEmpty()||w.hasMoreExpenseChoices))return false
+    if(w.state=="AVAILABLE"&&(w.period==null||w.proposal!=null))return false
+    if(w.state in setOf("PREPARED","PENDING","APPROVED","REJECTED","CHANGE_REQUESTED","SUPERSEDED")&&w.proposal==null)return false
+    if((w.state=="POSTED")!=(w.journalId!=null)||w.journalId?.let{!financeLookupIdIsUuid(it)}==true)return false
+    if(w.state in setOf("PENDING","APPROVED","REJECTED","CHANGE_REQUESTED","SUPERSEDED")&&w.approvalRequestId?.let(::financeLookupIdIsUuid)!=true)return false
+    return w.approvalRequestId==null||financeLookupIdIsUuid(w.approvalRequestId)
+}
+internal fun stocktakeShortageReviewMatches(r:StocktakeShortageReviewDetailDto,a:com.hiltech.shared.core.approval.ApprovalRequestDto)=
+    a.subjectType=="FINANCE_STOCKTAKE_POSTING"&&a.state=="PENDING"&&r.approvalRequestId==a.approvalRequestId&&
+    stocktakeShortageProposalValid(r.proposal)&&r.proposal.id==a.subjectId&&r.proposal.subjectVersion==a.subjectVersion&&
+    r.proposal.policyKey==a.policyKey&&r.proposal.policyVersion==a.policyVersion
+
 class FinanceAccountingDeskApiClient(private val api:HiltechApiClient,
     private val json:Json=Json { ignoreUnknownKeys=true; explicitNulls=false }) {
     private fun path(org:String):String {
@@ -317,6 +384,33 @@ class FinanceAccountingDeskApiClient(private val api:HiltechApiClient,
         require(financeLookupIdIsUuid(a.approvalRequestId))
         return api.request(HttpMethod.Get,"/v1/finance/stock-consumption-reviews/"+a.approvalRequestId,HiltechRequestOptions(installation),
             decode={json.decodeFromString(StockConsumptionReviewDetailDto.serializer(),it)}).also{check(stockConsumptionReviewMatches(it,a))}
+    }
+    private fun shortagePath(org:String,adjustment:String):String{
+        require(financeLookupIdIsUuid(org)&&financeLookupIdIsUuid(adjustment))
+        return "/v1/finance/organizations/"+org+"/stocktake-shortages/"+adjustment
+    }
+    suspend fun stocktakeShortageWork(org:String,adjustment:String,installation:String):StocktakeShortageWorkDto=
+        api.request(HttpMethod.Get,shortagePath(org,adjustment),HiltechRequestOptions(installation),
+            decode={json.decodeFromString(StocktakeShortageWorkDto.serializer(),it)}).also{check(stocktakeShortageWorkMatches(it,org,adjustment))}
+    suspend fun prepareStocktakeShortage(org:String,input:StocktakeShortagePrepareDto,installation:String):StocktakeShortageWorkDto{
+        require(financeLookupIdIsUuid(input.operationId)&&stocktakeShortageBasisValid(input.basis)&&input.basis.organizationId==org&&
+            financeLookupIdIsUuid(input.periodId)&&financeLookupIdIsUuid(input.expenseAccountId)&&stocktakeShortageReferenceValid(input.treatmentReference))
+        return api.request(HttpMethod.Post,shortagePath(org,input.basis.adjustmentId),HiltechRequestOptions(installation,input.operationId),
+            json.encodeToString(StocktakeShortagePrepareDto.serializer(),input),decode={json.decodeFromString(StocktakeShortageWorkDto.serializer(),it)})
+            .also{w->check(stocktakeShortageWorkMatches(w,org,input.basis.adjustmentId)&&w.basis==input.basis&&
+                (w.proposal?.let{it.periodId==input.periodId&&it.expenseAccountId==input.expenseAccountId&&it.treatmentReference==input.treatmentReference}==true))}
+    }
+    suspend fun requestStocktakeShortageReview(org:String,p:StocktakeShortageProposalDto,operation:String,installation:String):StocktakeShortageWorkDto{
+        require(stocktakeShortageProposalValid(p)&&p.basis.organizationId==org&&financeLookupIdIsUuid(operation))
+        return api.request(HttpMethod.Post,"/v1/finance/organizations/"+org+"/stocktake-shortage-proposals/"+p.id+"/request-review",
+            HiltechRequestOptions(installation,operation),json.encodeToString(StocktakeShortageReviewCommandDto.serializer(),StocktakeShortageReviewCommandDto(operation)),
+            decode={json.decodeFromString(StocktakeShortageWorkDto.serializer(),it)}).also{w->
+                check(stocktakeShortageWorkMatches(w,org,p.basis.adjustmentId)&&w.proposal==p&&w.state in setOf("PENDING","APPROVED","REJECTED","CHANGE_REQUESTED","SUPERSEDED"))}
+    }
+    suspend fun stocktakeShortageReview(a:com.hiltech.shared.core.approval.ApprovalRequestDto,installation:String):StocktakeShortageReviewDetailDto{
+        require(financeLookupIdIsUuid(a.approvalRequestId))
+        return api.request(HttpMethod.Get,"/v1/finance/stocktake-shortage-reviews/"+a.approvalRequestId,HiltechRequestOptions(installation),
+            decode={json.decodeFromString(StocktakeShortageReviewDetailDto.serializer(),it)}).also{check(stocktakeShortageReviewMatches(it,a))}
     }
     private fun flowPath(org:String,movement:String):String{
         require(financeLookupIdIsUuid(org)&&financeLookupIdIsUuid(movement))
