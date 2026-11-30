@@ -36,6 +36,8 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.hiltech.shared.core.design.HiltechOperationalTheme
+import com.hiltech.shared.core.design.HiltechDateField
+import com.hiltech.shared.core.design.hiltechDateText
 import com.hiltech.shared.core.design.HiltechLanguage
 import com.hiltech.shared.core.design.HiltechLanguageProvider
 import com.hiltech.shared.core.design.HiltechLanguagePreference
@@ -55,6 +57,7 @@ import com.hiltech.shared.core.people.EmployeeDetailDto
 import com.hiltech.shared.core.people.OnboardingRequirementDto
 import com.hiltech.shared.core.people.OnboardingCaseDto
 import com.hiltech.shared.core.people.OffboardingCaseDto
+import com.hiltech.shared.core.people.offboardingLastWorkingDateAllowed
 import com.hiltech.shared.core.people.EmployeeDocumentListDto
 import com.hiltech.shared.core.people.CertificationListDto
 import com.hiltech.shared.core.people.EmployeeDirectoryDto
@@ -1693,7 +1696,7 @@ private fun OffboardingAdminSection(
         ) -> Unit,
 ) {
     Text(
-        "Offboarding",
+        hiltechText("إنهاء الخدمة", "Offboarding"),
         style =
             MaterialTheme.typography.titleSmall,
     )
@@ -1715,23 +1718,30 @@ private fun OffboardingAdminSection(
             remember(employee.employeeId) {
                 mutableStateOf("")
             }
+        val hasEmployment = employee.currentEmploymentId != null && employee.employmentStartDate != null
+        val dateAllowed = hasEmployment &&
+            offboardingLastWorkingDateAllowed(lastWorkingDate, employee.employmentStartDate, employee.hireDate)
+        val reasonAllowed = Regex("[A-Z][A-Z0-9_-]{0,79}").matches(reasonCode.trim().uppercase())
 
         Text(
-            "Start only when the employee is actually leaving HILTECH. " +
-                "Starting offboarding does not erase employment history or automatically settle other modules.",
+            hiltechText("سجّل آخر يوم عمل متفق عليه لبدء إجراءات إنهاء الخدمة.",
+                "Record the agreed last working day to start offboarding."),
         )
-        OutlinedTextField(
+        HiltechDateField(
+            label = hiltechText("آخر يوم عمل", "Last working date"),
             value = lastWorkingDate,
-            onValueChange = {
-                lastWorkingDate = it
-            },
-            label = {
-                Text(
-                    "Last working date (YYYY-MM-DD)",
-                )
-            },
-            singleLine = true,
+            onValueChange = { lastWorkingDate = it },
+            optional = false,
+            enabled = hasEmployment,
         )
+        if (!hasEmployment) {
+            Text(hiltechText("يلزم وجود سجل توظيف نشط بتاريخ بدء محدد.", "An active employment record with a start date is required."),
+                color = MaterialTheme.colorScheme.error)
+        } else if (lastWorkingDate.isNotBlank() && !dateAllowed) {
+            Text(hiltechText("اختر تاريخًا يوافق تاريخ التعيين وبداية التوظيف الحالي أو يأتي بعدهما.",
+                "Choose a date on or after the hire date and current employment start."),
+                color = MaterialTheme.colorScheme.error)
+        }
         OutlinedTextField(
             value = reasonCode,
             onValueChange = {
@@ -1739,10 +1749,15 @@ private fun OffboardingAdminSection(
             },
             label = {
                 Text(
-                    "Reason category code",
+                    hiltechText("رمز سبب إنهاء الخدمة", "Reason category code"),
                 )
             },
             singleLine = true,
+            isError = reasonCode.isNotBlank() && !reasonAllowed,
+            supportingText = if (reasonCode.isNotBlank() && !reasonAllowed) {
+                { Text(hiltechText("ابدأ بحرف إنجليزي. استخدم الحروف والأرقام والشرطة والشرطة السفلية حتى ٨٠ حرفًا.",
+                    "Start with a letter. Use letters, numbers, hyphens or underscores, up to 80 characters.")) }
+            } else null,
         )
         OutlinedTextField(
             value = note,
@@ -1750,8 +1765,12 @@ private fun OffboardingAdminSection(
                 note = it
             },
             label = {
-                Text("Safe note (optional)")
+                Text(hiltechText("ملاحظة (اختياري)", "Note (optional)"))
             },
+            isError = note.trim().length > 500,
+            supportingText = if (note.trim().length > 500) {
+                { Text(hiltechText("الحد الأقصى للملاحظة ٥٠٠ حرف.", "Use up to 500 characters.")) }
+            } else null,
         )
         Button(
             onClick = {
@@ -1766,11 +1785,9 @@ private fun OffboardingAdminSection(
                         },
                 )
             },
-            enabled =
-                lastWorkingDate.isNotBlank() &&
-                    reasonCode.isNotBlank(),
+            enabled = dateAllowed && reasonAllowed && note.trim().length <= 500,
         ) {
-            Text("Start offboarding")
+            Text(hiltechText("بدء إجراءات إنهاء الخدمة", "Start offboarding"))
         }
         return
     }
@@ -1796,7 +1813,7 @@ private fun OffboardingAdminSection(
             " · " +
             offboarding.state +
             " · last working " +
-            offboarding.lastWorkingDate,
+            hiltechDateText(offboarding.lastWorkingDate),
     )
     Text(
         "Reason: " +
