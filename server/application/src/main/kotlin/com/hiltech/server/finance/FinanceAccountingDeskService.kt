@@ -494,6 +494,7 @@ class FinanceAccountingDeskService @org.springframework.beans.factory.annotation
 ) {
     private val store = FinanceAccountingDeskReadStore(jdbc)
     private val valuation = FinanceStockCurrentValuationStore(jdbc)
+    private val readiness = FinancePeriodReadinessStore(jdbc)
 
     private fun authorize(actor: UUID, org: UUID, ledger: Boolean) {
         val now=clock.instant()
@@ -513,6 +514,18 @@ class FinanceAccountingDeskService @org.springframework.beans.factory.annotation
         if(offset !in 0..1_000_000)financeDeskUnavailable()
         authorize(actor,org,true)
         return store.stockCostCoverage(org,offset)
+    }
+
+    @Transactional(readOnly=true, isolation=Isolation.REPEATABLE_READ)
+    fun periodReadiness(actor:UUID,org:UUID,period:UUID):FinancePeriodReadiness {
+        authorize(actor,org,true)
+        val payrollAllowed=payrollAuthority?.canPrepare(actor,org)==true||payrollAuthority?.canReview(actor,org)==true
+        // Full-scope checks include payroll journals. Do not expose their counts
+        // or balances to a ledger reader without the existing payroll authority.
+        if(!payrollAllowed)return readiness.restricted(org,period,clock.instant())
+            ?:financeDeskUnavailable()
+        return readiness.read(org,period,clock.instant(),store.balances(org,period,true,true,true))
+            ?:financeDeskUnavailable()
     }
 
     @Transactional(readOnly=true, isolation=Isolation.REPEATABLE_READ)
@@ -557,6 +570,11 @@ class FinanceAccountingDeskController(private val desk: FinanceAccountingDeskSer
     fun stockCostCoverage(http:HttpServletRequest,@PathVariable orgId:UUID,@RequestParam(defaultValue="0") offset:Int)=
         org.springframework.http.ResponseEntity.ok().cacheControl(org.springframework.http.CacheControl.noStore())
             .body(desk.stockCostCoverage(actor(http),orgId,offset))
+
+    @GetMapping("/v1/finance/organizations/{orgId}/accounting-desk/period-readiness")
+    fun periodReadiness(http:HttpServletRequest,@PathVariable orgId:UUID,@RequestParam periodId:UUID)=
+        org.springframework.http.ResponseEntity.ok().cacheControl(org.springframework.http.CacheControl.noStore())
+            .body(desk.periodReadiness(actor(http),orgId,periodId))
 
     @GetMapping("/v1/finance/organizations/{orgId}/accounting-desk/stock-current-valuation")
     fun currentStockValuation(http:HttpServletRequest,@PathVariable orgId:UUID,@RequestParam(defaultValue="0") offset:Int)=

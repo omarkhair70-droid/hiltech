@@ -1,0 +1,7 @@
+# V0163 — period journal integrity and close diagnostics
+
+The existing period-close fingerprint already includes AP, AR, AP reversals, settlement (including stocktake and consumption), payroll and opening journals. This increment checks each journal independently (at least two valid lines, positive equal debit and credit, existing scoped accounts). Opposing invalid journals cannot cancel each other into a passing aggregate. The existing approval subject refuses structurally invalid snapshots; an additional period-locking database trigger rechecks the same integrity, fingerprint and observation before closure. No existing approval or immutable close event is replaced.
+
+The accounting desk's read-only period diagnostic checks the selected period, prior journal integrity, calendar gaps, earlier closures, recorded trial balance, opening coverage, position and treasury classification. A reader lacking existing payroll authority receives only a restricted status, not full ledger counts or balances. Empty recorded activity and absent opening evidence are review conditions, not proof of completeness. Period-end inventory and subledger completeness remain NOT_VERIFIED: current inventory valuation is not a historical snapshot. The diagnostic never asserts that the company is ready to close, and no flags, approvals, policies, or production deployment are changed.
+
+Native presentation, period-bound inventory and other subledger evidence, approval-bound close checklist and actual device acceptance remain separate gates.

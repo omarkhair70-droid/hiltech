@@ -30,7 +30,7 @@ data class FinancePeriodCloseSnapshot(
 
 /**
  * A period can close only after its end date, with an actual ACTIVE company
- * SINGLE review policy. The source version includes ALL posted AP journals.
+ * SINGLE review policy. The source version includes all supported posted journal families.
  * Any new posting, reviewer change or policy revision invalidates approval.
  */
 @Component
@@ -64,15 +64,15 @@ class FinanceGlPeriodCloseApprovalSubject(
         if (reviewer.organizationId != org ||
             reviewer.authorityKey != policy.authorityKey) return null
         if (jdbc.queryForObject(
-                "SELECT to_regclass('public.finance_gl_period_close_source') IS NOT NULL",
+                "SELECT to_regclass('public.finance_gl_period_integrity') IS NOT NULL",
                 Boolean::class.java,
             ) != true) return null
         val actual = jdbc.query(
             """
             SELECT period_id,organization_id,date_end,state,
                 journal_count,snapshot_sha256
-            FROM public.finance_gl_period_close_source
-            WHERE organization_id=? AND period_id=?
+            FROM public.finance_gl_period_integrity
+            WHERE organization_id=? AND period_id=? AND structurally_balanced
                 AND NOT EXISTS (
                     SELECT 1 FROM public.finance_gl_period_close c
                     WHERE c.organization_id=? AND c.period_id=?

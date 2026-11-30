@@ -1,0 +1,71 @@
+package com.hiltech.server.finance
+
+import org.springframework.jdbc.core.JdbcTemplate
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneOffset
+import java.util.UUID
+
+data class FinancePeriodReadinessCheck(val code:String,val state:String,val count:Long?=null)
+data class FinancePeriodReadiness(val organizationId:UUID,val periodId:UUID,val dateStart:String,val dateEnd:String,
+    val periodState:String,val observedAt:String,val fullPostedScope:Boolean,
+    val journalCount:Long?,val snapshotSha256:String?,val checks:List<FinancePeriodReadinessCheck>,
+    val canCertifyCompleteClose:Boolean=false)
+
+internal fun financePeriodDiagnosticChecks(ended:Boolean,structural:Boolean,journals:Long,invalid:Long,
+    earlierInvalid:Long,gaps:Boolean,earlierOpen:Long,unbalancedCurrencies:Long,missingOpenings:Long,
+    positionExceptions:Long,cashExceptions:Long):List<FinancePeriodReadinessCheck> = listOf(
+    FinancePeriodReadinessCheck("PERIOD_ENDED",if(ended)"PASS" else "BLOCKED"),
+    FinancePeriodReadinessCheck("POSTED_JOURNAL_INTEGRITY",if(structural)"PASS" else "BLOCKED",invalid),
+    FinancePeriodReadinessCheck("RECORDED_ACTIVITY",if(journals>0)"PASS" else "REVIEW",journals),
+    FinancePeriodReadinessCheck("PRIOR_JOURNAL_INTEGRITY",if(earlierInvalid==0L)"PASS" else "BLOCKED",earlierInvalid),
+    FinancePeriodReadinessCheck("PERIOD_CONTINUITY",if(gaps)"BLOCKED" else "PASS"),
+    FinancePeriodReadinessCheck("PRIOR_PERIOD_CLOSURES",if(earlierOpen==0L)"PASS" else "REVIEW",earlierOpen),
+    FinancePeriodReadinessCheck("POSTED_TRIAL_BALANCE",if(unbalancedCurrencies==0L&&journals>0)"PASS" else if(unbalancedCurrencies>0)"BLOCKED" else "REVIEW",unbalancedCurrencies),
+    FinancePeriodReadinessCheck("RECORDED_OPENING_BASIS",if(missingOpenings==0L&&journals>0)"PASS" else "REVIEW",missingOpenings),
+    FinancePeriodReadinessCheck("RECORDED_POSITION_EQUATION",if(positionExceptions==0L&&journals>0)"PASS" else "REVIEW",positionExceptions),
+    FinancePeriodReadinessCheck("RECORDED_CASH_CLASSIFICATION",if(cashExceptions==0L&&journals>0)"PASS" else "REVIEW",cashExceptions),
+    // These require independently verified, period-bound subledger evidence.
+    // A current inventory observation is not a historical ending valuation.
+    FinancePeriodReadinessCheck("PERIOD_END_INVENTORY","NOT_VERIFIED"),
+    FinancePeriodReadinessCheck("SUBLEDGER_COMPLETENESS","NOT_VERIFIED"),
+    FinancePeriodReadinessCheck("COMPANY_CLOSE_CERTIFICATION","NOT_VERIFIED")
+)
+
+internal class FinancePeriodReadinessStore(private val jdbc:JdbcTemplate){
+    private data class Period(val start:String,val end:String,val state:String)
+    private fun period(org:UUID,id:UUID):Period?=jdbc.query("""
+        SELECT p.date_start,p.date_end,CASE WHEN EXISTS(SELECT 1 FROM finance_gl_period_close c
+         WHERE c.organization_id=p.organization_id AND c.period_id=p.id) THEN 'CLOSED' ELSE p.state END
+        FROM finance_gl_period p WHERE p.organization_id=? AND p.id=?
+    """.trimIndent(),{r,_->Period(r.getDate(1).toString(),r.getDate(2).toString(),r.getString(3))},org,id).singleOrNull()
+    fun restricted(org:UUID,id:UUID,at:Instant):FinancePeriodReadiness?{
+        val p=period(org,id)?:return null
+        return FinancePeriodReadiness(org,id,p.start,p.end,p.state,at.toString(),false,null,null,
+            listOf(FinancePeriodReadinessCheck("FULL_POSTED_SCOPE","NOT_VERIFIED")))
+    }
+    fun read(org:UUID,id:UUID,at:Instant,b:FinanceDeskBalances):FinancePeriodReadiness?{
+        val p=period(org,id)?:return null
+        check(b.organizationId==org&&b.periodId==id&&b.dateStart==p.start&&b.dateEnd==p.end)
+        check(b.includedSources.containsAll(listOf("AP","AR","AP_REVERSAL","OPENING_BALANCE","STOCKTAKE_ADJUSTMENT","STOCK_CONSUMPTION",
+            "PAYROLL_ACCRUAL","PAYROLL_PAYMENT","PAYROLL_RETURN","PAYROLL_VOID")))
+        val row=jdbc.queryForMap("""SELECT journal_count,snapshot_sha256,invalid_journal_count,structurally_balanced,
+            (last_posted_at IS NULL OR last_posted_at<=?) AS observed_postings
+            FROM finance_gl_period_integrity WHERE organization_id=? AND period_id=?""",at.atOffset(ZoneOffset.UTC),org,id)
+        val earlier=jdbc.queryForMap("""SELECT count(*) FILTER(WHERE NOT i.structurally_balanced) AS invalid,
+            count(*) FILTER(WHERE p.state<>'CLOSED' AND NOT EXISTS(SELECT 1 FROM finance_gl_period_close c
+              WHERE c.organization_id=p.organization_id AND c.period_id=p.id)) AS open_count
+            FROM finance_gl_period p JOIN finance_gl_period_integrity i ON i.organization_id=p.organization_id AND i.period_id=p.id
+            WHERE p.organization_id=? AND p.date_end<?""",org,LocalDate.parse(p.start))
+        val journals=(row["journal_count"] as Number).toLong()
+        val invalid=(row["invalid_journal_count"] as Number).toLong()
+        val checks=financePeriodDiagnosticChecks(LocalDate.ofInstant(at,ZoneOffset.UTC).isAfter(LocalDate.parse(p.end)),
+            row["structurally_balanced"]==true&&row["observed_postings"]==true,journals,invalid,
+            (earlier["invalid"] as Number).toLong(),b.priorCoverageHasGaps,(earlier["open_count"] as Number).toLong(),
+            b.totals.count{!it.balanced}.toLong(),b.totals.count{it.currency !in b.recordedOpeningCurrencies}.toLong(),
+            b.positions.count{!it.equationBalances||it.unclassifiedDebitNet.toBigDecimal().signum()!=0}.toLong(),
+            b.cashFlow.count{!it.reconcilesToLedger||it.categories.any{c->c.category=="UNCLASSIFIED"&&
+                (c.debit.toBigDecimal().signum()!=0||c.credit.toBigDecimal().signum()!=0)}}.toLong())
+        return FinancePeriodReadiness(org,id,p.start,p.end,p.state,at.toString(),true,journals,row["snapshot_sha256"].toString(),checks)
+    }
+}

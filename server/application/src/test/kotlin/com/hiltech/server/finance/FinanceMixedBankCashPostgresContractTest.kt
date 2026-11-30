@@ -1558,6 +1558,26 @@ class FinanceMixedBankCashPostgresContractTest {
        assertEquals(0,BigDecimal("40").compareTo(repaid.cashFlow.single().categories.single{it.category=="FINANCING"}.net.toBigDecimal()))
        assertTrue(repaid.cashFlow.single().reconcilesToLedger)
        assertEquals(16L,jdbc.queryForObject("SELECT journal_count FROM finance_gl_period_close_source WHERE organization_id=? AND period_id=?",Long::class.java,org,period))
+       val integrity=jdbc.queryForMap("""SELECT journal_count,checked_journal_count,invalid_journal_count,structurally_balanced
+           FROM finance_gl_period_integrity WHERE organization_id=? AND period_id=?""",org,period)
+       assertEquals(16L,(integrity["journal_count"] as Number).toLong())
+       assertEquals(16L,(integrity["checked_journal_count"] as Number).toLong())
+       assertEquals(0L,(integrity["invalid_journal_count"] as Number).toLong())
+       assertEquals(true,integrity["structurally_balanced"])
+       val readiness=FinancePeriodReadinessStore(jdbc)
+       val observed=t.plusDays(60).toInstant()
+       val restricted=checkNotNull(readiness.restricted(org,period,observed))
+       assertFalse(restricted.fullPostedScope)
+       assertNull(restricted.journalCount)
+       assertNull(restricted.snapshotSha256)
+       assertEquals(listOf("FULL_POSTED_SCOPE"),restricted.checks.map{it.code})
+       val diagnostic=checkNotNull(readiness.read(org,period,observed,desk.balances(org,period,true,true,true)))
+       assertTrue(diagnostic.fullPostedScope)
+       assertEquals(16L,diagnostic.journalCount)
+       assertEquals("PASS",diagnostic.checks.single{it.code=="POSTED_JOURNAL_INTEGRITY"}.state)
+       assertEquals("PASS",diagnostic.checks.single{it.code=="POSTED_TRIAL_BALANCE"}.state)
+       assertEquals("NOT_VERIFIED",diagnostic.checks.single{it.code=="PERIOD_END_INVENTORY"}.state)
+       assertFalse(diagnostic.canCertifyCompleteClose)
      } finally { connection.rollback() }
    }
  }
