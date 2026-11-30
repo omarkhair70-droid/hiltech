@@ -31,9 +31,8 @@ private val countedChecks = setOf(
     "RECORDED_POSITION_EQUATION", "RECORDED_CASH_CLASSIFICATION",
 )
 private val basicChecks = setOf("PERIOD_ENDED", "PERIOD_CONTINUITY")
-private val unverifiedChecks = setOf(
-    "PERIOD_END_INVENTORY", "SUBLEDGER_COMPLETENESS", "COMPANY_CLOSE_CERTIFICATION",
-)
+private const val INVENTORY_CHECK = "PERIOD_END_INVENTORY"
+private val unverifiedChecks = setOf("SUBLEDGER_COMPLETENESS", "COMPANY_CLOSE_CERTIFICATION")
 private val readinessStates = setOf("PASS", "BLOCKED", "REVIEW")
 private val snapshotDigest = Regex("[0-9a-f]{64}")
 
@@ -58,13 +57,21 @@ internal fun financePeriodReadinessMatches(
     val journalCount = report.journalCount ?: return false
     if (journalCount < 0 || report.snapshotSha256?.matches(snapshotDigest) != true) return false
     val checks = report.checks.associateBy { it.code }
-    if (checks.size != report.checks.size || checks.keys != countedChecks + basicChecks + unverifiedChecks) return false
+    if (checks.size != report.checks.size ||
+        checks.keys != countedChecks + basicChecks + unverifiedChecks + INVENTORY_CHECK
+    ) return false
     val activity = checks.getValue("RECORDED_ACTIVITY")
     if (activity.count != journalCount || activity.state != (if (journalCount == 0L) "REVIEW" else "PASS")) return false
     return report.checks.all { check ->
         when (check.code) {
             in countedChecks -> check.count != null && check.count >= 0 && check.state in readinessStates
             in basicChecks -> check.count == null && check.state in setOf("PASS", "BLOCKED")
+            INVENTORY_CHECK -> when (check.state) {
+                "PASS" -> check.count == 0L
+                "BLOCKED", "REVIEW" -> check.count != null && check.count > 0
+                "NOT_VERIFIED" -> check.count == null
+                else -> false
+            }
             else -> check.count == null && check.state == "NOT_VERIFIED"
         }
     }

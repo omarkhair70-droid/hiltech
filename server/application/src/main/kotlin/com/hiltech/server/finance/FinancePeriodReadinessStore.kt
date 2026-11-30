@@ -14,7 +14,9 @@ data class FinancePeriodReadiness(val organizationId:UUID,val periodId:UUID,val 
 
 internal fun financePeriodDiagnosticChecks(ended:Boolean,structural:Boolean,journals:Long,invalid:Long,
     earlierInvalid:Long,gaps:Boolean,earlierOpen:Long,unbalancedCurrencies:Long,missingOpenings:Long,
-    positionExceptions:Long,cashExceptions:Long):List<FinancePeriodReadinessCheck> = listOf(
+    positionExceptions:Long,cashExceptions:Long,
+    inventory:FinancePeriodReadinessCheck=FinancePeriodReadinessCheck("PERIOD_END_INVENTORY","NOT_VERIFIED"),
+):List<FinancePeriodReadinessCheck> = listOf(
     FinancePeriodReadinessCheck("PERIOD_ENDED",if(ended)"PASS" else "BLOCKED"),
     FinancePeriodReadinessCheck("POSTED_JOURNAL_INTEGRITY",if(structural)"PASS" else "BLOCKED",invalid),
     FinancePeriodReadinessCheck("RECORDED_ACTIVITY",if(journals>0)"PASS" else "REVIEW",journals),
@@ -25,14 +27,13 @@ internal fun financePeriodDiagnosticChecks(ended:Boolean,structural:Boolean,jour
     FinancePeriodReadinessCheck("RECORDED_OPENING_BASIS",if(missingOpenings==0L&&journals>0)"PASS" else "REVIEW",missingOpenings),
     FinancePeriodReadinessCheck("RECORDED_POSITION_EQUATION",if(positionExceptions==0L&&journals>0)"PASS" else "REVIEW",positionExceptions),
     FinancePeriodReadinessCheck("RECORDED_CASH_CLASSIFICATION",if(cashExceptions==0L&&journals>0)"PASS" else "REVIEW",cashExceptions),
-    // These require independently verified, period-bound subledger evidence.
-    // A current inventory observation is not a historical ending valuation.
-    FinancePeriodReadinessCheck("PERIOD_END_INVENTORY","NOT_VERIFIED"),
+    inventory,
     FinancePeriodReadinessCheck("SUBLEDGER_COMPLETENESS","NOT_VERIFIED"),
     FinancePeriodReadinessCheck("COMPANY_CLOSE_CERTIFICATION","NOT_VERIFIED")
 )
 
 internal class FinancePeriodReadinessStore(private val jdbc:JdbcTemplate){
+    private val inventory = FinancePeriodInventoryStore(jdbc)
     private data class Period(val start:String,val end:String,val state:String)
     private fun period(org:UUID,id:UUID):Period?=jdbc.query("""
         SELECT p.date_start,p.date_end,CASE WHEN EXISTS(SELECT 1 FROM finance_gl_period_close c
@@ -59,13 +60,17 @@ internal class FinancePeriodReadinessStore(private val jdbc:JdbcTemplate){
             WHERE p.organization_id=? AND p.date_end<?""",org,LocalDate.parse(p.start))
         val journals=(row["journal_count"] as Number).toLong()
         val invalid=(row["invalid_journal_count"] as Number).toLong()
-        val checks=financePeriodDiagnosticChecks(LocalDate.ofInstant(at,ZoneOffset.UTC).isAfter(LocalDate.parse(p.end)),
+        val ended = LocalDate.ofInstant(at, ZoneOffset.UTC).isAfter(LocalDate.parse(p.end))
+        val inventoryCheck = if (ended && !b.priorCoverageHasGaps) inventory.check(b, at)
+            else FinancePeriodReadinessCheck("PERIOD_END_INVENTORY", "NOT_VERIFIED")
+        val checks=financePeriodDiagnosticChecks(ended,
             row["structurally_balanced"]==true&&row["observed_postings"]==true,journals,invalid,
             (earlier["invalid"] as Number).toLong(),b.priorCoverageHasGaps,(earlier["open_count"] as Number).toLong(),
             b.totals.count{!it.balanced}.toLong(),b.totals.count{it.currency !in b.recordedOpeningCurrencies}.toLong(),
             b.positions.count{!it.equationBalances||it.unclassifiedDebitNet.toBigDecimal().signum()!=0}.toLong(),
             b.cashFlow.count{!it.reconcilesToLedger||it.categories.any{c->c.category=="UNCLASSIFIED"&&
-                (c.debit.toBigDecimal().signum()!=0||c.credit.toBigDecimal().signum()!=0)}}.toLong())
+                (c.debit.toBigDecimal().signum()!=0||c.credit.toBigDecimal().signum()!=0)}}.toLong(),
+            inventoryCheck)
         return FinancePeriodReadiness(org,id,p.start,p.end,p.state,at.toString(),true,journals,row["snapshot_sha256"].toString(),checks)
     }
 }

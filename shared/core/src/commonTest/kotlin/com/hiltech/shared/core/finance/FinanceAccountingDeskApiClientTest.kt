@@ -86,6 +86,12 @@ class FinanceAccountingDeskApiClientTest {
     fun periodReadinessRejectsIncompleteChecksAndRestrictedLeaks() {
         assertTrue(financePeriodReadinessMatches(full, org, selectedPeriod))
         assertTrue(financePeriodReadinessMatches(restricted, org, selectedPeriod))
+        fun withInventory(state: String, count: Long?) = full.copy(checks = full.checks.map {
+            if (it.code == "PERIOD_END_INVENTORY") it.copy(state = state, count = count) else it
+        })
+        assertTrue(financePeriodReadinessMatches(withInventory("PASS", 0), org, selectedPeriod))
+        assertTrue(financePeriodReadinessMatches(withInventory("REVIEW", 2), org, selectedPeriod))
+        assertTrue(financePeriodReadinessMatches(withInventory("BLOCKED", 3), org, selectedPeriod))
         val rejected = listOf(
             full.copy(organizationId = journal),
             full.copy(dateEnd = "2026-10-30"),
@@ -98,6 +104,9 @@ class FinanceAccountingDeskApiClientTest {
             restricted.copy(journalCount = 3),
             restricted.copy(snapshotSha256 = full.snapshotSha256),
             restricted.copy(checks = full.checks),
+            withInventory("PASS", 1),
+            withInventory("REVIEW", null),
+            withInventory("BLOCKED", 0),
         )
         rejected.forEach { assertFalse(financePeriodReadinessMatches(it, org, selectedPeriod)) }
     }

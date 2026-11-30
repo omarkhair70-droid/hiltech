@@ -1056,11 +1056,16 @@ class FinanceMixedBankCashPostgresContractTest {
        assertNull(beforeStockCost.carryingAmount)
        assertNull(beforeStockCost.journalId)
        val valuationStore=FinanceStockCurrentValuationStore(jdbc)
+       val periodInventory=FinancePeriodInventoryStore(jdbc)
+       val afterPeriod=t.plusDays(90).toInstant()
+       fun inventoryCheck(periodId:UUID=period)=
+           periodInventory.check(desk.balances(org,periodId,true,true,true),afterPeriod)
        fun currentValuation()=valuationStore.read(org,0,t.plusHours(23).toInstant())
        fun currentItem()=currentValuation().records.single{it.stockItemId==stockItem}
        assertEquals("UNRESOLVED_MOVEMENTS",currentItem().valuationState)
        assertNull(currentItem().amounts)
        assertEquals("INCOMPLETE",currentValuation().state)
+       assertEquals("REVIEW",inventoryCheck().state)
        val openingId=postOpening(openingWithObligations())
        val postedStock=jdbc.queryForMap("""SELECT movement_id,quantity,carrying_amount FROM finance_gl_opening_stock_value
            WHERE organization_id=? AND opening_journal_id=?""",org,openingId)
@@ -1080,6 +1085,13 @@ class FinanceMixedBankCashPostgresContractTest {
        assertEquals(0,stockValue.compareTo(openingAccount.knownCarryingAmount.toBigDecimal()))
        assertEquals(0,stockValue.compareTo(openingAccount.ledgerAmount.toBigDecimal()))
        assertEquals(0,BigDecimal.ZERO.compareTo(openingAccount.differenceToKnown.toBigDecimal()))
+       assertEquals(FinancePeriodReadinessCheck("PERIOD_END_INVENTORY","PASS",0),inventoryCheck())
+       val recordedBalances=desk.balances(org,period,true,true,true)
+       val differentLedger=recordedBalances.copy(rows=recordedBalances.rows.map { account ->
+           if (account.accountId==stockAsset) account.copy(closingDebit="126.50") else account
+       })
+       assertEquals(FinancePeriodReadinessCheck("PERIOD_END_INVENTORY","BLOCKED",1),
+           periodInventory.check(differentLedger,afterPeriod))
        val splitCost=jdbc.queryForList("""SELECT finance_stock_acquisition_share(100,0,1,3) AS first,
            finance_stock_acquisition_share(100,1,2,3) AS second,finance_stock_acquisition_share(100,2,3,3) AS third""").single()
        assertEquals(0,BigDecimal("100").compareTo((splitCost["first"] as BigDecimal)+(splitCost["second"] as BigDecimal)+(splitCost["third"] as BigDecimal)))
@@ -1108,6 +1120,13 @@ class FinanceMixedBankCashPostgresContractTest {
                return id
            }
            fun candidate(id:UUID)=jdbc.queryForList("SELECT * FROM finance_stock_cost_flow_candidate WHERE organization_id=? AND movement_id=?",org,id).singleOrNull()
+           val laterTransfer=connection.setSavepoint()
+           try {
+               transfer(location,dest,"3",24L*50)
+               assertEquals("INCOMPLETE",currentValuation().state)
+               assertEquals(FinancePeriodReadinessCheck("PERIOD_END_INVENTORY","PASS",0),inventoryCheck())
+               assertEquals("REVIEW",inventoryCheck(nextPeriod).state)
+           } finally { connection.rollback(laterTransfer); connection.releaseSavepoint(laterTransfer) }
            val first=transfer(location,dest,"3",16)
            val second=transfer(location,otherDest,"2",17)
            val back=transfer(dest,location,"1",18)
@@ -1305,6 +1324,7 @@ class FinanceMixedBankCashPostgresContractTest {
            assertEquals(0,BigDecimal.ZERO.compareTo(reconciled.differenceToKnown.toBigDecimal()))
            val balances=desk.balances(org,period,true,true,false)
            assertEquals(0,BigDecimal("11").compareTo(balances.rows.single{it.accountId==otherIncome}.periodCredit.toBigDecimal()))
+           assertEquals(FinancePeriodReadinessCheck("PERIOD_END_INVENTORY","PASS",0),inventoryCheck())
            assertEquals(3L,jdbc.queryForObject("SELECT count(*) FROM stock_movement WHERE organization_id=? AND stock_item_id=?",Long::class.java,org,stockItem))
        } finally {connection.rollback(stocktakeCostSavepoint);connection.releaseSavepoint(stocktakeCostSavepoint)}
        rejectedOpening{insert("UPDATE finance_gl_opening_journal SET source_reference='MUTATED-REFERENCE' WHERE id=?",openingId)}
@@ -1576,7 +1596,7 @@ class FinanceMixedBankCashPostgresContractTest {
        assertEquals(16L,diagnostic.journalCount)
        assertEquals("PASS",diagnostic.checks.single{it.code=="POSTED_JOURNAL_INTEGRITY"}.state)
        assertEquals("PASS",diagnostic.checks.single{it.code=="POSTED_TRIAL_BALANCE"}.state)
-       assertEquals("NOT_VERIFIED",diagnostic.checks.single{it.code=="PERIOD_END_INVENTORY"}.state)
+       assertEquals("PASS",diagnostic.checks.single{it.code=="PERIOD_END_INVENTORY"}.state)
        assertFalse(diagnostic.canCertifyCompleteClose)
      } finally { connection.rollback() }
    }

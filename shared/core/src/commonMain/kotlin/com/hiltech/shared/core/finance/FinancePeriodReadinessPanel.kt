@@ -44,7 +44,7 @@ internal fun FinancePeriodReadinessPanel(report: FinancePeriodReadinessDto) {
                 else -> hiltechText("لم يتم التحقق", "Unverified")
             }
             HiltechKeyValue(
-                readinessCheckLabel(check.code),
+                readinessCheckLabel(check),
                 check.count?.let { "$status · $it" } ?: status,
             )
         }
@@ -52,7 +52,7 @@ internal fun FinancePeriodReadinessPanel(report: FinancePeriodReadinessDto) {
 }
 
 @Composable
-private fun readinessCheckLabel(code: String): String = when (code) {
+private fun readinessCheckLabel(check: FinancePeriodReadinessCheckDto): String = when (check.code) {
     "PERIOD_ENDED" -> hiltechText("انتهاء الفترة", "Period ended")
     "POSTED_JOURNAL_INTEGRITY" -> hiltechText("سلامة قيود الفترة · عدد القيود المخالفة", "Journal integrity · invalid journals")
     "RECORDED_ACTIVITY" -> hiltechText("الحركة المسجلة · عدد القيود", "Recorded activity · journals")
@@ -63,7 +63,11 @@ private fun readinessCheckLabel(code: String): String = when (code) {
     "RECORDED_OPENING_BASIS" -> hiltechText("أساس الافتتاح · عدد العملات دون قيد افتتاح", "Opening basis · currencies without an opening journal")
     "RECORDED_POSITION_EQUATION" -> hiltechText("معادلة المركز المالي · عدد العملات للمراجعة", "Financial position equation · currencies to review")
     "RECORDED_CASH_CLASSIFICATION" -> hiltechText("تصنيف حركة النقد · عدد العملات للمراجعة", "Cash movement classification · currencies to review")
-    "PERIOD_END_INVENTORY" -> hiltechText("تقييم المخزون في نهاية الفترة", "Period-end inventory valuation")
+    "PERIOD_END_INVENTORY" -> when (check.state) {
+        "REVIEW" -> hiltechText("مخزون نهاية الفترة · استثناءات المصدر", "Period-end inventory · source exceptions")
+        "PASS", "BLOCKED" -> hiltechText("مخزون نهاية الفترة · فروق الحساب والعملة", "Period-end inventory · account and currency differences")
+        else -> hiltechText("تقييم المخزون في نهاية الفترة", "Period-end inventory valuation")
+    }
     "SUBLEDGER_COMPLETENESS" -> hiltechText("اكتمال الدفاتر الفرعية", "Subledger completeness")
     else -> hiltechText("اعتماد إقفال الشركة", "Company close certification")
 }
