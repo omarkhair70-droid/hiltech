@@ -530,6 +530,15 @@ class FinanceAccountingDeskApiClient(private val api:HiltechApiClient,
             json.encodeToString(FinanceStockFlowInputDto.serializer(),input),decode={json.decodeFromString(FinanceStockFlowReceiptDto.serializer(),it)})
             .also{check(stockFlowReceiptMatches(input,it))}
     }
+    suspend fun currentStockValuation(org:String,offset:Int,installation:String):FinanceStockCurrentValuationDto {
+        require(offset in 0..1_000_000)
+        return api.request(HttpMethod.Get,path(org)+"/stock-current-valuation?offset="+offset,
+            options=HiltechRequestOptions(installationId=installation),
+            decode={json.decodeFromString(FinanceStockCurrentValuationDto.serializer(),it)}).also{
+                check(financeStockCurrentValuationMatches(it,org,offset)){"FINANCE_STOCK_CURRENT_VALUATION_SCOPE_MISMATCH"}
+            }
+    }
+
     suspend fun stockCostCoverage(org:String,offset:Int,installation:String):FinanceStockCostCoveragePageDto {
         require(offset in 0..1_000_000)
         return api.request(HttpMethod.Get,path(org)+"/stock-cost-coverage?offset="+offset,

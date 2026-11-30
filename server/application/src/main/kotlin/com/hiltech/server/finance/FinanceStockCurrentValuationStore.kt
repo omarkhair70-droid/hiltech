@@ -13,6 +13,7 @@ data class FinanceStockCurrentAccount(val inventoryAccountId:UUID,val accountCod
     val knownCarryingAmount:String,val ledgerAmount:String,val differenceToKnown:String)
 data class FinanceStockCurrentValuation(val organizationId:UUID,val observedAt:String,val offset:Int,val hasMore:Boolean,
     val itemCount:Long,val unresolvedItemCount:Long,val unpostedMovementCount:Long,val accountCount:Long,val hasMoreAccounts:Boolean,
+    val differenceAccountCount:Long,
     val state:String,val records:List<FinanceStockCurrentItem>,val accounts:List<FinanceStockCurrentAccount>,
     val isHistoricalClosingValuation:Boolean=false)
 
@@ -53,6 +54,6 @@ internal class FinanceStockCurrentValuationStore(private val jdbc:JdbcTemplate){
                 r.number("ledger_amount"),r.number("difference_to_known"))
         },org)
         return FinanceStockCurrentValuation(org,observedAt.toString(),offset,page.size>50,items,unresolved,unposted,
-            accountCount,accounts.size>100,stockCurrentReconciliationState(items,unresolved,unposted,accountCount,differences),records,accounts.take(100))
+            accountCount,accounts.size>100,differences,stockCurrentReconciliationState(items,unresolved,unposted,accountCount,differences),records,accounts.take(100))
     }
 }
