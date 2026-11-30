@@ -52,6 +52,21 @@ class FinanceSettlementLedgerApiClientTest {
         assertFalse(financeSettlementReceiptMatches(org,intent,receipt.copy(accountingTreatmentRef=null)))
         assertNull(financeSettlementIntent(source,period,id,accountingTreatmentRef="UNEXPECTED-TREATMENT"))
     }
+    @Test fun stocktakePostingRequiresExactReviewedPeriodAndReferences(){
+        val adjustment=source.copy(sourceType="STOCKTAKE_ADJUSTMENT",sourceKind="ST",sourceJournalId=null,
+            stocktakeDirection="SHORTAGE",reviewedPeriodId=period.id,stocktakeAdjustmentId=id,
+            stocktakeValuationReference="VALUATION-001",stocktakeTreatmentReference="TREATMENT-001")
+        val intent=assertNotNull(financeSettlementIntent(adjustment,period,id))
+        assertEquals("ST",intent.sourceKind)
+        assertNull(intent.accountingTreatmentRef)
+        assertNull(financeSettlementIntent(adjustment.copy(reviewedPeriodId=debit),period,id))
+        assertNull(financeSettlementIntent(adjustment.copy(stocktakeDirection=null),period,id))
+        assertNull(financeSettlementIntent(adjustment.copy(stocktakeAdjustmentId=null),period,id))
+        assertNull(financeSettlementIntent(adjustment.copy(stocktakeTreatmentReference="short"),period,id))
+        assertNull(financeSettlementIntent(adjustment,period,id,accountingTreatmentRef="NEW-TREATMENT"))
+        assertNotNull(financeSettlementIntent(adjustment.copy(stocktakeDirection="SURPLUS",debitAccountId=credit,creditAccountId=debit),period,id))
+        assertNull(financeSettlementIntent(source.copy(stocktakeDirection="SURPLUS"),period,id))
+    }
     @Test fun exactSourceIntentIsSentWithIdempotencyKey()=runBlocking {
         val input=assertNotNull(financeSettlementIntent(source,period,id))
         val receipt=FinanceSettlementReceiptDto(org,id,credit,source.sourceType,id,"AR",period.id,debit,credit,"100","EGP",false,false)

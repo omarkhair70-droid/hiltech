@@ -88,9 +88,9 @@ internal fun FinanceSettlementLedgerSection(client:FinanceSettlementLedgerApiCli
         finally {loading=false}
     }
 
-    Text(hiltechText("قيود السداد والتحصيل","Settlement accounting"),style=MaterialTheme.typography.titleLarge)
-    Text(hiltechText("ترحيل السداد والتحصيل والسلف والعهد والمصروفات المسجلة. لا ينفّذ تحويلًا بنكيًا ولا يؤكد رصيد البنك الكامل.",
-        "Post recorded payments, collections, employee custody and paid costs. No bank transfer is initiated and no full bank balance is asserted."))
+    Text(hiltechText("ترحيل القيود المعتمدة","Approved journal posting"),style=MaterialTheme.typography.titleLarge)
+    Text(hiltechText("ترحيل السداد والتحصيل والسلف والعهد والمصروفات وتسويات المخزون المعتمدة. لا ينفّذ حركة نقدية أو مخزنية جديدة.",
+        "Post recorded payments, collections, employee custody, costs and approved stock adjustments. No new cash or stock movement is initiated."))
     if(loading) Text(hiltechText("جارٍ قراءة الحركات…","Reading recorded movements…"))
     TextButton(enabled=!busy && !loading,onClick={error=null;refresh()}) {Text(hiltechText("تحديث من المصدر","Refresh source"))}
     saved?.let { receipt ->
@@ -143,10 +143,20 @@ internal fun FinanceSettlementLedgerSection(client:FinanceSettlementLedgerApiCli
                 debitName?.let {HiltechKeyValue(hiltechText("مدين","Debit"),it)}
                 item.creditAccountName?.let {HiltechKeyValue(hiltechText("دائن","Credit"),it)}
                 if(item.sourceType=="STOCK_CONSUMPTION")Text(hiltechText("تكلفة استهلاك معتمدة؛ القيد لا يغير الكميات ولا يحرك النقد.","Reviewed consumption cost; this journal changes no stock quantity or cash."))
+                if(item.sourceType=="STOCKTAKE_ADJUSTMENT"){
+                    HiltechKeyValue(hiltechText("نوع تسوية الجرد","Stocktake direction"),
+                        if(item.stocktakeDirection=="SHORTAGE")hiltechText("نقص جرد","Shortage")else hiltechText("زيادة جرد","Surplus"))
+                    HiltechKeyValue(hiltechText("مرجع تسوية الجرد","Adjustment reference"),item.stocktakeAdjustmentId.orEmpty())
+                    HiltechKeyValue(hiltechText("مرجع التقييم","Valuation reference"),item.stocktakeValuationReference.orEmpty())
+                    HiltechKeyValue(hiltechText("مرجع المعالجة المعتمدة","Reviewed treatment reference"),item.stocktakeTreatmentReference.orEmpty())
+                    HiltechKeyValue(hiltechText("مرجع الموافقة","Approval reference"),item.sourceApprovalId)
+                    Text(hiltechText("ترحيل الأثر المالي فقط للحسابين المعتمدين؛ لا يعيد تنفيذ الجرد ولا يغير الكمية أو النقد.",
+                        "Post only the approved financial effect; no second count, quantity or cash movement."))
+                }
                 if(item.sourceType=="BANK_VOID") Text(hiltechText("تصحيح قيد التخصيص؛ لا يعني رد أموال من البنك.","Accounting allocation correction, not proof of a bank refund."))
                 val debitId=selectedChoice?.id ?: item.debitAccountId
                 val treatmentRef=treatment.trim().takeIf {required=="COST"}
-                val ready=q.period!=null && debitId!=null && item.creditAccountId!=null &&
+                val ready=financeStocktakePostingSourceValid(item,q.period) && q.period!=null && debitId!=null && item.creditAccountId!=null &&
                     debitId!=item.creditAccountId && debitName!=null && item.creditAccountName!=null &&
                     (required==null || selectedChoice!=null) && (required!="COST" || (firstRecognition && treatmentRef.orEmpty().length>=8))
                 OutlinedButton(enabled=ready && pending==null && !busy,onClick={
@@ -173,6 +183,12 @@ internal fun FinanceSettlementLedgerSection(client:FinanceSettlementLedgerApiCli
             HiltechKeyValue(hiltechText("الفترة","Period"),attempt.period.dateStart+" — "+attempt.period.dateEnd)
             HiltechKeyValue(hiltechText("مدين","Debit"),attempt.source.debitAccountName.orEmpty())
             HiltechKeyValue(hiltechText("دائن","Credit"),attempt.source.creditAccountName.orEmpty())
+            if(attempt.source.sourceType=="STOCKTAKE_ADJUSTMENT"){
+                HiltechKeyValue(hiltechText("مرجع تسوية الجرد","Adjustment reference"),attempt.source.stocktakeAdjustmentId.orEmpty())
+                HiltechKeyValue(hiltechText("مرجع الموافقة","Approval reference"),attempt.source.sourceApprovalId)
+                HiltechKeyValue(hiltechText("مرجع المعالجة المعتمدة","Reviewed treatment reference"),attempt.source.stocktakeTreatmentReference.orEmpty())
+                Text(hiltechText("لا ينشئ هذا القيد حركة مخزون أو نقد إضافية.","This journal creates no additional stock or cash movement."))
+            }
             attempt.intent.accountingTreatmentRef?.let {HiltechKeyValue(hiltechText("مرجع المعالجة","Treatment reference"),it)}
             if(uncertain) Text(hiltechText("نتيجة الطلب السابق غير مؤكدة. إعادة نفس الطلب آمنة ولا تنشئ قيدًا ثانيًا.",
                 "Previous outcome is unconfirmed. Retry the identical request; it cannot create a second journal."))

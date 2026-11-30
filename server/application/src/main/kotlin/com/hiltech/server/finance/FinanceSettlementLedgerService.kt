@@ -42,6 +42,8 @@ data class FinanceSettlementSource(
     val debitAccountId:UUID?,val debitAccountName:String?,val creditAccountId:UUID?,val creditAccountName:String?,
     val employeeFundingRecordId:UUID?=null,val expenseClaimId:UUID?=null,val requiredDebitKind:String?=null,
     val debitChoices:List<FinanceSettlementAccountChoice> = emptyList(),val hasMoreDebitChoices:Boolean=false,
+    val stocktakeDirection:String?=null,val reviewedPeriodId:UUID?=null,val stocktakeAdjustmentId:UUID?=null,
+    val stocktakeValuationReference:String?=null,val stocktakeTreatmentReference:String?=null,
 )
 data class FinanceSettlementAccountChoice(val id:UUID,val code:String,val name:String,val accountKind:String)
 data class FinanceSettlementQueue(
@@ -116,12 +118,15 @@ internal class FinanceSettlementLedgerStore(private val jdbc:JdbcTemplate) {
         r.getObject("credit_account_id",UUID::class.java),r.getString("credit_name"),
         r.getObject("employee_funding_record_id",UUID::class.java),r.getObject("expense_claim_id",UUID::class.java),r.getString("required_debit_kind"))
 
-    fun queue(org:UUID,pairs:List<Pair<String,String>>,offset:Int):List<FinanceSettlementSource> {
+    fun queue(org:UUID,pairs:List<Pair<String,String>>,offset:Int,stocktakeActor:UUID?=null,
+        stocktakePeriod:UUID?=null,stocktakeAt:OffsetDateTime?=null):List<FinanceSettlementSource> {
         if(pairs.isEmpty()) return emptyList()
         val predicate=pairs.joinToString(" OR ") { "(s.source_type=? AND s.source_kind=?)" }
-        val args=listOf<Any>(org)+pairs.flatMap { listOf(it.first,it.second) }+listOf(51,offset)
+        val args=listOf<Any?>(org)+pairs.flatMap { listOf(it.first,it.second) }+listOf(stocktakeActor,stocktakePeriod,stocktakeAt,51,offset)
         return jdbc.query(select+"""
             WHERE s.organization_id=? AND ($predicate)
+              AND (s.source_type<>'STOCKTAKE_ADJUSTMENT' OR finance_stocktake_posting_eligible(
+                    s.organization_id,s.source_id,s.source_approval_id,?::uuid,?::uuid,?::timestamptz))
               AND NOT EXISTS(SELECT 1 FROM finance_settlement_gl_journal j
                 WHERE j.organization_id=s.organization_id AND j.source_type=s.source_type AND j.source_id=s.source_id)
             ORDER BY s.source_recorded_at,s.source_type,s.source_id LIMIT ? OFFSET ?
@@ -173,11 +178,13 @@ class FinanceSettlementLedgerService @org.springframework.beans.factory.annotati
     private val clock:Clock,private val commands:IdempotentCommandExecutor,private val audit:AuditEventWriter,
     private val operationalAuthority:OperationalAuthorityPort?=null,
     private val stockConsumption:FinanceStockConsumptionSubject?=null,
+    private val stocktakePosting:FinanceStocktakePostingGate?=null,
 ) {
     private val store=FinanceSettlementLedgerStore(jdbc)
     private fun authorized(actor:UUID,org:UUID,type:String,kind:String):Boolean {
         if(!settlementSourcePair(type,kind)) return false
         if(type=="STOCK_CONSUMPTION")return stockConsumption?.allowed(actor,org,true)==true
+        if(type=="STOCKTAKE_ADJUSTMENT")return stocktakePosting?.allowed(actor,org)==true
         val source=when(type) {
             "BANK_ALLOCATION","FINANCING_RECEIPT","FINANCING_REPAYMENT"->"hiltech.finance.cash-allocation" to ".operator-authority-key"
             "CASH_VOUCHER"->"hiltech.finance.cashbox" to ".voucher-operator-authority-key"
@@ -204,13 +211,15 @@ class FinanceSettlementLedgerService @org.springframework.beans.factory.annotati
     fun queue(actor:UUID,org:UUID,offset:Int,includeEmployee:Boolean=false):FinanceSettlementQueue {
         if(offset !in 0..1_000_000) settlementDenied()
         val types=settlementTypes+(if(includeEmployee) employeeSettlementTypes else emptySet())
-        val pairs=types.flatMap {type->listOf("AP","AR","EA","EI","ER","PR","PO","FC","FL","SC").map{type to it}}
+        val pairs=types.flatMap {type->listOf("AP","AR","EA","EI","ER","PR","PO","FC","FL","SC","ST").map{type to it}}
             .filter{authorized(actor,org,it.first,it.second)}
         if(pairs.isEmpty()) settlementDenied()
-        val period=store.period(org,LocalDate.ofInstant(clock.instant(),ZoneOffset.UTC))
-        val records=store.queue(org,pairs,offset)
+        val now=clock.instant()
+        val period=store.period(org,LocalDate.ofInstant(now,ZoneOffset.UTC))
+        val records=store.queue(org,pairs,offset,actor,period?.id,now.atOffset(ZoneOffset.UTC))
         val choices=mutableMapOf<Pair<String,String>,List<FinanceSettlementAccountChoice>>()
-        val page=records.take(50).map { row ->
+        val page=records.take(50).mapNotNull { row ->
+            if(row.sourceType=="STOCKTAKE_ADJUSTMENT")return@mapNotNull stocktakePosting?.queueRow(actor,org,row,period,now)
             val required=row.requiredDebitKind
             if(required==null) row else {
                 val available=choices.getOrPut(row.currency to required){store.debitChoices(org,row.currency,required)}
@@ -245,6 +254,8 @@ class FinanceSettlementLedgerService @org.springframework.beans.factory.annotati
                     if(p.periodId!=request.periodId||p.expenseAccountId!=request.debitAccountId||p.basis.inventoryAccountId!=request.creditAccountId||
                         p.preparedBy==actor||stockConsumption?.allowed(actor,org,true)!=true)settlementChanged()
                 }
+                if(request.sourceType=="STOCKTAKE_ADJUSTMENT"&&
+                    stocktakePosting?.canPost(actor,org,request,source,period,now)!=true)settlementChanged()
                 if(period.id!=request.periodId || source.sourceKind!=request.sourceKind ||
                     !store.debitMatches(org,source,request.debitAccountId) || source.creditAccountId!=request.creditAccountId ||
                     source.currency!=request.currency || BigDecimal(source.amount).compareTo(amount)!=0) settlementChanged()

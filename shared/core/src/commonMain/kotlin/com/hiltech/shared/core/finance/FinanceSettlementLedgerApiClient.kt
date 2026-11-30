@@ -40,6 +40,8 @@ private fun validTreatment(type:String,ref:String?)=
     val debitAccountId:String?=null,val debitAccountName:String?=null,val creditAccountId:String?=null,val creditAccountName:String?=null,
     val employeeFundingRecordId:String?=null,val expenseClaimId:String?=null,val requiredDebitKind:String?=null,
     val debitChoices:List<FinanceSettlementAccountChoiceDto> = emptyList(),val hasMoreDebitChoices:Boolean=false,
+    val stocktakeDirection:String?=null,val reviewedPeriodId:String?=null,val stocktakeAdjustmentId:String?=null,
+    val stocktakeValuationReference:String?=null,val stocktakeTreatmentReference:String?=null,
 )
 @Serializable data class FinanceSettlementQueueDto(val organizationId:String,val period:FinanceDeskPeriodDto?=null,
     val offset:Int,val hasMore:Boolean,val records:List<FinanceSettlementSourceDto>)
@@ -63,9 +65,23 @@ internal fun settlementCanonicalAmount(value:String):String? {
     return whole+if(fraction.isEmpty())"" else ".$fraction"
 }
 
+internal fun financeStocktakePostingSourceValid(source:FinanceSettlementSourceDto,period:FinanceDeskPeriodDto?):Boolean {
+    if(source.sourceType!="STOCKTAKE_ADJUSTMENT")return source.stocktakeDirection==null&&source.reviewedPeriodId==null&&
+        source.stocktakeAdjustmentId==null&&source.stocktakeValuationReference==null&&source.stocktakeTreatmentReference==null
+    return source.sourceKind=="ST"&&source.sourceJournalId==null&&source.requiredDebitKind==null&&
+        source.employeeFundingRecordId==null&&source.expenseClaimId==null&&source.originalSettlementId==null&&
+        source.stocktakeDirection in setOf("SHORTAGE","SURPLUS")&&period?.state=="OPEN"&&source.reviewedPeriodId==period.id&&
+        source.stocktakeAdjustmentId?.let(::financeLookupIdIsUuid)==true&&
+        source.stocktakeValuationReference?.let(::stocktakeShortageReferenceValid)==true&&
+        source.stocktakeTreatmentReference?.let(::stocktakeShortageReferenceValid)==true&&
+        financeLookupIdIsUuid(source.sourceApprovalId)&&source.debitAccountId?.let(::financeLookupIdIsUuid)==true&&
+        source.creditAccountId?.let(::financeLookupIdIsUuid)==true&&source.debitAccountId!=source.creditAccountId&&
+        !source.debitAccountName.isNullOrBlank()&&!source.creditAccountName.isNullOrBlank()
+}
+
 internal fun financeSettlementIntent(source:FinanceSettlementSourceDto,period:FinanceDeskPeriodDto?,operationId:String,
     selectedDebitId:String?=null,accountingTreatmentRef:String?=null):FinanceSettlementPostIntent? {
-    if(source.requiredDebitKind!=requiredDebitKind(source.sourceType,source.sourceKind))return null
+    if(!financeStocktakePostingSourceValid(source,period)||source.requiredDebitKind!=requiredDebitKind(source.sourceType,source.sourceKind))return null
     val choice=source.requiredDebitKind?.let {required->source.debitChoices.singleOrNull {
         it.id==selectedDebitId && validDebitKind(required,it.accountKind) && it.name.isNotBlank()
     } ?:return null}
@@ -103,7 +119,7 @@ class FinanceSettlementLedgerApiClient(private val api:HiltechApiClient,
                     financeValidCalendarDate(q.period.dateStart) && financeValidCalendarDate(q.period.dateEnd) &&
                     q.period.dateStart<=q.period.dateEnd)) &&
                 q.records.map { it.sourceType to it.sourceId.lowercase() }.distinct().size==q.records.size &&
-                q.records.all { s -> validSettlementPair(s.sourceType,s.sourceKind) &&
+                q.records.all { s -> validSettlementPair(s.sourceType,s.sourceKind) && financeStocktakePostingSourceValid(s,q.period) &&
                     listOf(s.sourceId,s.sourceApprovalId).all(::financeLookupIdIsUuid) &&
                     listOfNotNull(s.sourceJournalId,s.originalSettlementId,s.debitAccountId,s.creditAccountId,s.employeeFundingRecordId,s.expenseClaimId).all(::financeLookupIdIsUuid) &&
                     (s.sourceKind in setOf("AP","AR"))==(s.sourceJournalId!=null) &&
