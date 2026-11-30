@@ -639,6 +639,8 @@ class MainActivity : ComponentActivity() {
                                 stockFlowOperator = operationAvailable(ProductOperation.FINANCE_AP_POSTING),
                                 newOperationId = { UUID.randomUUID().toString() },
                                 onReauthenticate = ::startReauthentication,
+                                valuationEvidence = serviceEvidence,
+                                pickValuationDocument = { serviceDocuments.pickDocument() },
                             ))
                         }
                         if (financeOperationsAvailable()) {

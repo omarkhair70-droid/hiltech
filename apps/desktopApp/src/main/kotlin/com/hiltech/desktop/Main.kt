@@ -3207,6 +3207,8 @@ fun main() {
                                 stockFlowOperator = operationAvailable(ProductOperation.FINANCE_AP_POSTING),
                                 newOperationId = { java.util.UUID.randomUUID().toString() },
                                 onReauthenticate = { signIn(true) },
+                                valuationEvidence = serviceEvidence,
+                                pickValuationDocument = { serviceDocuments.pickDocument() },
                             ))
                         }
                         if (financeOperationsAvailable()) {

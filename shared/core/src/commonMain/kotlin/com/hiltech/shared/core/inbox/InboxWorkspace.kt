@@ -47,7 +47,7 @@ import com.hiltech.shared.core.finance.FinanceFinancingReviewApiClient
 import com.hiltech.shared.core.finance.FinanceFinancingReviewSection
 import com.hiltech.shared.core.finance.FinanceAccountingDeskApiClient
 import com.hiltech.shared.core.finance.StockConsumptionReviewSection
-import com.hiltech.shared.core.finance.StocktakeShortageReviewSection
+import com.hiltech.shared.core.finance.StocktakeJournalReviewSection
 import com.hiltech.shared.core.finance.FinancingReviewCompletedDto
 import com.hiltech.shared.core.design.hiltechDateText
 import kotlinx.coroutines.CancellationException
@@ -268,7 +268,7 @@ fun InboxWorkspace(
                         )
                     } else if(approval.subjectType=="FINANCE_STOCKTAKE_POSTING"){
                         if(stockConsumptionReviews==null)Text(hiltechText("مراجعة قيد الجرد غير متاحة في هذه الجلسة.","Stocktake journal review is unavailable in this session."))
-                        else StocktakeShortageReviewSection(stockConsumptionReviews,approvals,approval,installationId,newOperationId,onReauthenticate){state->
+                        else StocktakeJournalReviewSection(stockConsumptionReviews,approvals,approval,installationId,newOperationId,exportFinancingDocument,onReauthenticate){state->
                             detail=entry.copy(item=item.copy(actionable=false,state="RESOLVED"),approval=approval.copy(state=state))
                             items=if(filter==InboxFilter.Attention)items.filterNot{it.inboxItemId==item.inboxItemId}
                                 else items.map{if(it.inboxItemId==item.inboxItemId)it.copy(actionable=false,state="RESOLVED")else it}

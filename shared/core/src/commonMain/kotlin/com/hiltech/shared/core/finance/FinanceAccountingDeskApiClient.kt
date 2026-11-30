@@ -352,6 +352,77 @@ internal fun stocktakeShortageReviewMatches(r:StocktakeShortageReviewDetailDto,a
     stocktakeShortageProposalValid(r.proposal)&&r.proposal.id==a.subjectId&&r.proposal.subjectVersion==a.subjectVersion&&
     r.proposal.policyKey==a.policyKey&&r.proposal.policyVersion==a.policyVersion
 
+@Serializable data class StocktakeSurplusBasisDto(val organizationId:String,val adjustmentId:String,val movementId:String,val physicalApprovalId:String,
+    val stockItemId:String,val storageLocationId:String,val appliedBy:String,val itemCode:String,val itemName:String,
+    val expectedQuantity:String,val countedQuantity:String,val deltaQuantity:String,val unit:String,val occurredOn:String)
+@Serializable data class StocktakeSurplusPrepareDto(val operationId:String,val basis:StocktakeSurplusBasisDto,val periodId:String,val amount:String,
+    val currency:String,val inventoryAccountId:String,val incomeAccountId:String,val valuationReference:String,
+    val treatmentReference:String,val evidenceId:String,val evidenceSha256:String)
+@Serializable data class StocktakeSurplusProposalDto(val id:String,val basis:StocktakeSurplusBasisDto,val periodId:String,val amount:String,
+    val currency:String,val inventoryAccountId:String,val inventoryAccountName:String,val incomeAccountId:String,val incomeAccountName:String,
+    val valuationReference:String,val treatmentReference:String,val evidenceId:String,val evidenceSha256:String,
+    val preparedBy:String,val subjectVersion:Long,val policyKey:String,val policyVersion:Int)
+@Serializable data class StocktakeSurplusWorkDto(val basis:StocktakeSurplusBasisDto,val currency:String,val period:FinanceDeskPeriodDto?=null,
+    val inventoryChoices:List<FinanceSettlementAccountChoiceDto>,val incomeChoices:List<FinanceSettlementAccountChoiceDto>,
+    val hasMoreInventoryChoices:Boolean,val hasMoreIncomeChoices:Boolean,val proposal:StocktakeSurplusProposalDto?=null,
+    val state:String,val approvalRequestId:String?=null,val journalId:String?=null)
+@Serializable data class StocktakeSurplusReviewDetailDto(val approvalRequestId:String,val proposal:StocktakeSurplusProposalDto,val contentType:String,val sizeBytes:Long)
+@Serializable data class StocktakeSurplusReviewDocumentDto(val approvalRequestId:String,val subjectVersion:Long,val evidenceId:String,val sha256:String,
+    val contentType:String,val sizeBytes:Long,val base64:String)
+
+internal fun stocktakeSurplusBasisValid(b:StocktakeSurplusBasisDto):Boolean=
+    listOf(b.organizationId,b.adjustmentId,b.movementId,b.physicalApprovalId,b.stockItemId,b.storageLocationId,b.appliedBy).all(::financeLookupIdIsUuid)&&
+    b.itemCode.isNotBlank()&&b.itemName.isNotBlank()&&b.unit.isNotBlank()&&financeValidCalendarDate(b.occurredOn)&&
+    !b.deltaQuantity.startsWith("-")&&settlementCanonicalAmount(b.deltaQuantity)!=null&&
+    stocktakeCoverageSourceValid(FinanceStockCostCoverageRowDto(b.movementId,b.stockItemId,b.itemCode,b.itemName,"ADJUSTMENT",b.deltaQuantity,b.unit,b.occurredOn,
+        "SURPLUS_VALUATION_REQUIRED",toLocationCode=b.storageLocationId,adjustmentId=b.adjustmentId,adjustmentApprovalId=b.physicalApprovalId,
+        adjustmentDelta=b.deltaQuantity,adjustmentExpectedQuantity=b.expectedQuantity,adjustmentCountedQuantity=b.countedQuantity))
+internal fun stocktakeSurplusRowMatches(b:StocktakeSurplusBasisDto,org:String,r:FinanceStockCostCoverageRowDto):Boolean=
+    stocktakeSurplusBasisValid(b)&&stocktakeCoverageSourceValid(r)&&r.costState=="SURPLUS_VALUATION_REQUIRED"&&
+    b.organizationId==org&&b.adjustmentId==r.adjustmentId&&b.physicalApprovalId==r.adjustmentApprovalId&&b.movementId==r.movementId&&
+    b.stockItemId==r.stockItemId&&b.itemCode==r.itemCode&&b.itemName==r.itemName&&b.unit==r.unit&&b.occurredOn==r.occurredOn&&
+    settlementCanonicalAmount(b.deltaQuantity)==r.adjustmentDelta?.let(::settlementCanonicalAmount)&&
+    stocktakeShortageQuantity(b.expectedQuantity)==stocktakeShortageQuantity(r.adjustmentExpectedQuantity)&&
+    stocktakeShortageQuantity(b.countedQuantity)==stocktakeShortageQuantity(r.adjustmentCountedQuantity)
+internal fun stocktakeSurplusPrepareValid(p:StocktakeSurplusPrepareDto):Boolean=
+    stocktakeSurplusBasisValid(p.basis)&&listOf(p.operationId,p.periodId,p.inventoryAccountId,p.incomeAccountId,p.evidenceId).all(::financeLookupIdIsUuid)&&
+    p.inventoryAccountId!=p.incomeAccountId&&settlementCanonicalAmount(p.amount)!=null&&p.currency.matches(Regex("[A-Z]{3}"))&&
+    stocktakeShortageReferenceValid(p.valuationReference)&&stocktakeShortageReferenceValid(p.treatmentReference)&&p.evidenceSha256.matches(Regex("[a-f0-9]{64}"))
+internal fun stocktakeSurplusProposalValid(p:StocktakeSurplusProposalDto):Boolean=
+    stocktakeSurplusPrepareValid(StocktakeSurplusPrepareDto(p.id,p.basis,p.periodId,p.amount,p.currency,p.inventoryAccountId,p.incomeAccountId,
+        p.valuationReference,p.treatmentReference,p.evidenceId,p.evidenceSha256))&&
+    financeLookupIdIsUuid(p.preparedBy)&&p.preparedBy!=p.basis.appliedBy&&p.inventoryAccountName.isNotBlank()&&p.incomeAccountName.isNotBlank()&&
+    p.subjectVersion>0&&p.policyVersion>0&&p.policyKey.matches(Regex("[A-Z][A-Z0-9_]{2,79}"))
+internal fun stocktakeSurplusWorkMatches(w:StocktakeSurplusWorkDto,org:String,adjustment:String):Boolean{
+    if(!stocktakeSurplusBasisValid(w.basis)||w.basis.organizationId!=org||w.basis.adjustmentId!=adjustment||!w.currency.matches(Regex("[A-Z]{3}"))||
+        w.state !in setOf("AVAILABLE","BLOCKED","PREPARED","PENDING","APPROVED","REJECTED","CHANGE_REQUESTED","SUPERSEDED","STALE","POSTED"))return false
+    if(w.proposal!=null&&(!stocktakeSurplusProposalValid(w.proposal)||w.proposal.basis!=w.basis||w.proposal.currency!=w.currency))return false
+    if(w.period!=null&&(!financeLookupIdIsUuid(w.period.id)||w.period.state!="OPEN"||
+        !financeValidCalendarDate(w.period.dateStart)||!financeValidCalendarDate(w.period.dateEnd)||w.basis.occurredOn !in w.period.dateStart..w.period.dateEnd))return false
+    fun choices(rows:List<FinanceSettlementAccountChoiceDto>,kind:String)=rows.size<=100&&rows.map{it.id}.distinct().size==rows.size&&
+        rows.all{financeLookupIdIsUuid(it.id)&&it.accountKind==kind&&it.code.isNotBlank()&&it.name.isNotBlank()}
+    if(!choices(w.inventoryChoices,"INVENTORY_ASSET")||!choices(w.incomeChoices,"OTHER_INCOME"))return false
+    if(w.state!="AVAILABLE"&&(w.inventoryChoices.isNotEmpty()||w.incomeChoices.isNotEmpty()||w.hasMoreInventoryChoices||w.hasMoreIncomeChoices))return false
+    if(w.state=="AVAILABLE"&&(w.period==null||w.proposal!=null))return false
+    if(w.state in setOf("PREPARED","PENDING","APPROVED","REJECTED","CHANGE_REQUESTED","SUPERSEDED")&&w.proposal==null)return false
+    if((w.state=="POSTED")!=(w.journalId!=null)||w.journalId?.let{!financeLookupIdIsUuid(it)}==true)return false
+    if(w.state in setOf("PENDING","APPROVED","REJECTED","CHANGE_REQUESTED","SUPERSEDED")&&w.approvalRequestId?.let(::financeLookupIdIsUuid)!=true)return false
+    return w.approvalRequestId==null||financeLookupIdIsUuid(w.approvalRequestId)
+}
+internal fun stocktakeSurplusPreparedMatches(p:StocktakeSurplusProposalDto,i:StocktakeSurplusPrepareDto):Boolean=
+    stocktakeSurplusProposalValid(p)&&p.basis==i.basis&&p.periodId==i.periodId&&settlementCanonicalAmount(p.amount)==settlementCanonicalAmount(i.amount)&&
+    p.currency==i.currency&&p.inventoryAccountId==i.inventoryAccountId&&p.incomeAccountId==i.incomeAccountId&&
+    p.valuationReference==i.valuationReference&&p.treatmentReference==i.treatmentReference&&p.evidenceId==i.evidenceId&&p.evidenceSha256==i.evidenceSha256
+internal fun stocktakeSurplusReviewMatches(d:StocktakeSurplusReviewDetailDto,a:com.hiltech.shared.core.approval.ApprovalRequestDto):Boolean=
+    a.subjectType=="FINANCE_STOCKTAKE_POSTING"&&a.state=="PENDING"&&d.approvalRequestId==a.approvalRequestId&&
+    financeLookupIdIsUuid(d.approvalRequestId)&&stocktakeSurplusProposalValid(d.proposal)&&d.proposal.id==a.subjectId&&
+    d.proposal.subjectVersion==a.subjectVersion&&d.proposal.policyKey==a.policyKey&&d.proposal.policyVersion==a.policyVersion&&
+    d.contentType in setOf("application/pdf","image/png","image/jpeg")&&d.sizeBytes in 1L..10485760L
+internal fun stocktakeSurplusDocumentMatches(d:StocktakeSurplusReviewDetailDto,f:StocktakeSurplusReviewDocumentDto):Boolean=
+    f.approvalRequestId==d.approvalRequestId&&f.subjectVersion==d.proposal.subjectVersion&&f.evidenceId==d.proposal.evidenceId&&
+    f.sha256==d.proposal.evidenceSha256&&f.contentType==d.contentType&&f.sizeBytes==d.sizeBytes&&
+    f.base64.length.toLong()==((f.sizeBytes+2)/3)*4
+
 class FinanceAccountingDeskApiClient(private val api:HiltechApiClient,
     private val json:Json=Json { ignoreUnknownKeys=true; explicitNulls=false }) {
     private fun path(org:String):String {
@@ -411,6 +482,40 @@ class FinanceAccountingDeskApiClient(private val api:HiltechApiClient,
         require(financeLookupIdIsUuid(a.approvalRequestId))
         return api.request(HttpMethod.Get,"/v1/finance/stocktake-shortage-reviews/"+a.approvalRequestId,HiltechRequestOptions(installation),
             decode={json.decodeFromString(StocktakeShortageReviewDetailDto.serializer(),it)}).also{check(stocktakeShortageReviewMatches(it,a))}
+    }
+    private fun surplusPath(org:String,adjustment:String):String{
+        require(financeLookupIdIsUuid(org)&&financeLookupIdIsUuid(adjustment))
+        return "/v1/finance/organizations/"+org+"/stocktake-surpluses/"+adjustment
+    }
+    suspend fun stocktakeSurplusWork(org:String,adjustment:String,currency:String,installation:String):StocktakeSurplusWorkDto {
+        require(currency.matches(Regex("[A-Z]{3}")))
+        return api.request(HttpMethod.Get,surplusPath(org,adjustment)+"?currency="+currency,HiltechRequestOptions(installation),
+            decode={json.decodeFromString(StocktakeSurplusWorkDto.serializer(),it)}).also{
+                check(stocktakeSurplusWorkMatches(it,org,adjustment)&&(it.proposal!=null||it.currency==currency))}
+    }
+    suspend fun prepareStocktakeSurplus(org:String,input:StocktakeSurplusPrepareDto,installation:String):StocktakeSurplusWorkDto{
+        require(input.basis.organizationId==org&&stocktakeSurplusPrepareValid(input))
+        return api.request(HttpMethod.Post,surplusPath(org,input.basis.adjustmentId),HiltechRequestOptions(installation,input.operationId),
+            json.encodeToString(StocktakeSurplusPrepareDto.serializer(),input),decode={json.decodeFromString(StocktakeSurplusWorkDto.serializer(),it)})
+            .also{w->check(stocktakeSurplusWorkMatches(w,org,input.basis.adjustmentId)&&w.basis==input.basis&&
+                w.proposal?.let{stocktakeSurplusPreparedMatches(it,input)}==true)}
+    }
+    suspend fun requestStocktakeSurplusReview(org:String,p:StocktakeSurplusProposalDto,operation:String,installation:String):StocktakeSurplusWorkDto{
+        require(stocktakeSurplusProposalValid(p)&&p.basis.organizationId==org&&financeLookupIdIsUuid(operation))
+        return api.request(HttpMethod.Post,"/v1/finance/organizations/"+org+"/stocktake-surplus-proposals/"+p.id+"/request-review",
+            HiltechRequestOptions(installation,operation),json.encodeToString(StocktakeShortageReviewCommandDto.serializer(),StocktakeShortageReviewCommandDto(operation)),
+            decode={json.decodeFromString(StocktakeSurplusWorkDto.serializer(),it)}).also{w->check(stocktakeSurplusWorkMatches(w,org,p.basis.adjustmentId)&&
+                w.proposal==p&&w.state in setOf("PENDING","APPROVED","REJECTED","CHANGE_REQUESTED","SUPERSEDED"))}
+    }
+    suspend fun stocktakeSurplusReview(a:com.hiltech.shared.core.approval.ApprovalRequestDto,installation:String):StocktakeSurplusReviewDetailDto{
+        require(financeLookupIdIsUuid(a.approvalRequestId))
+        return api.request(HttpMethod.Get,"/v1/finance/stocktake-surplus-reviews/"+a.approvalRequestId,HiltechRequestOptions(installation),
+            decode={json.decodeFromString(StocktakeSurplusReviewDetailDto.serializer(),it)}).also{check(stocktakeSurplusReviewMatches(it,a))}
+    }
+    suspend fun stocktakeSurplusDocument(d:StocktakeSurplusReviewDetailDto,installation:String):StocktakeSurplusReviewDocumentDto{
+        require(financeLookupIdIsUuid(d.approvalRequestId))
+        return api.request(HttpMethod.Get,"/v1/finance/stocktake-surplus-reviews/"+d.approvalRequestId+"/document",HiltechRequestOptions(installation),
+            decode={json.decodeFromString(StocktakeSurplusReviewDocumentDto.serializer(),it)}).also{check(stocktakeSurplusDocumentMatches(d,it))}
     }
     private fun flowPath(org:String,movement:String):String{
         require(financeLookupIdIsUuid(org)&&financeLookupIdIsUuid(movement))

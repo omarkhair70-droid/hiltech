@@ -40,13 +40,15 @@ private suspend fun <T> deskAvailable(read:suspend ()->T):T? =
 
 fun financeAccountingDeskWorkspace(client:FinanceAccountingDeskApiClient,identityId:String,
     organizationId:String,installationId:String,ledgerEnabled:Boolean,stockFlowOperator:Boolean=false,
-    newOperationId:(()->String)?=null,onReauthenticate:()->Unit={}):NativeOperationalWorkspace =
+    newOperationId:(()->String)?=null,onReauthenticate:()->Unit={},
+    valuationEvidence:com.hiltech.shared.core.evidence.EvidenceApiClient?=null,
+    pickValuationDocument:(suspend()->com.hiltech.shared.core.procurement.ServiceSelectedFile?)?=null):NativeOperationalWorkspace =
     NativeOperationalWorkspace(id="finance-accounting-desk",label="الحسابات والدفتر",
         canReadSource={
             deskAvailable { client.exposure(organizationId,"AP",0,installationId) }!=null
         },
         content={ _ -> key(client,identityId,organizationId,installationId) {
-            FinanceAccountingDesk(client,organizationId,installationId,ledgerEnabled,stockFlowOperator,newOperationId,onReauthenticate)
+            FinanceAccountingDesk(client,organizationId,installationId,ledgerEnabled,stockFlowOperator,newOperationId,onReauthenticate,valuationEvidence,pickValuationDocument)
         }})
 
 @Composable
@@ -64,7 +66,9 @@ private fun deskKind(kind:String):String=when(kind) {
 
 @Composable
 private fun FinanceAccountingDesk(client:FinanceAccountingDeskApiClient,org:String,installation:String,ledgerEnabled:Boolean,
-    stockFlowOperator:Boolean,newOperationId:(()->String)?,onReauthenticate:()->Unit) {
+    stockFlowOperator:Boolean,newOperationId:(()->String)?,onReauthenticate:()->Unit,
+    valuationEvidence:com.hiltech.shared.core.evidence.EvidenceApiClient?,
+    pickValuationDocument:(suspend()->com.hiltech.shared.core.procurement.ServiceSelectedFile?)?) {
     var tab by remember { mutableStateOf("AP") }
     var periods by remember { mutableStateOf<FinanceDeskPeriodsDto?>(null) }
     var periodId by remember { mutableStateOf("") }
@@ -192,7 +196,7 @@ private fun FinanceAccountingDesk(client:FinanceAccountingDeskApiClient,org:Stri
         } else if(tab=="STOCK_COST"){
             if(periods==null)Text(hiltechText("لم يتأكد الوصول إلى تقارير الدفتر.","Ledger reporting access could not be confirmed."))
             stockCost?.takeIf{it.offset==offset&&!loading}?.let{data->
-                DeskStockCostCoverage(data,client,org,installation,if(stockFlowOperator)newOperationId else null,onReauthenticate){stockCost=null;revision++}
+                DeskStockCostCoverage(data,client,org,installation,if(stockFlowOperator)newOperationId else null,onReauthenticate,valuationEvidence,pickValuationDocument){stockCost=null;revision++}
                 DeskPage(offset,data.hasMore){offset=it;stockCost=null;loading=true}
             }
         } else exposure?.takeIf { it.kind==tab && it.offset==offset && !loading }?.let { data ->
@@ -400,7 +404,9 @@ private fun stockCostStateLabel(state:String):String=when(state){
 
 @Composable
 private fun DeskStockCostCoverage(data:FinanceStockCostCoveragePageDto,client:FinanceAccountingDeskApiClient,org:String,installation:String,
-    newOperationId:(()->String)?,onReauthenticate:()->Unit,onRecorded:()->Unit){
+    newOperationId:(()->String)?,onReauthenticate:()->Unit,
+    valuationEvidence:com.hiltech.shared.core.evidence.EvidenceApiClient?,
+    pickValuationDocument:(suspend()->com.hiltech.shared.core.procurement.ServiceSelectedFile?)?,onRecorded:()->Unit){
     HiltechPanel(Modifier.fillMaxWidth()){
         Text(hiltechText("تغطية تكلفة حركات المخزون","Stock movement cost coverage"),style=MaterialTheme.typography.titleLarge)
         Text(hiltechText("القيم المثبتة هنا هي قيم افتتاح أو تكلفة شراء مرتبطة بقيود مرحلة، وليست قيمة المخزون المتبقي. الحركات التي لا توجد لها تكلفة مؤكدة تظل غير محسومة.",
@@ -440,6 +446,11 @@ private fun DeskStockCostCoverage(data:FinanceStockCostCoveragePageDto,client:Fi
             HiltechKeyValue(hiltechText("حالة التكلفة","Cost state"),stockCostStateLabel(r.costState))
             if(r.costState=="SURPLUS_VALUATION_REQUIRED")Text(hiltechText("تم إثبات الزيادة في الكمية فقط. يلزم مصدر قيمة ومعالجة محاسبية معتمدة؛ لا يتم افتراض سعر.",
                 "The physical surplus is recorded. A documented value and approved accounting treatment are required; no price is assumed."))
+            if(r.costState=="SURPLUS_VALUATION_REQUIRED"&&r.adjustmentId!=null&&newOperationId!=null&&valuationEvidence!=null&&pickValuationDocument!=null){
+                key(org,r.movementId,r.adjustmentId,r.adjustmentApprovalId,r.adjustmentDelta,r.adjustmentCountedQuantity,r.adjustmentExpectedQuantity){
+                    StocktakeSurplusPreparation(client,org,installation,r,valuationEvidence,pickValuationDocument,newOperationId,onReauthenticate)
+                }
+            }
             if(r.costState=="SHORTAGE_COST_ALLOCATED"){
                 Text(hiltechText("تم تخصيص قيمة النقص، ولم يُرحّل قيد تسوية الجرد بعد.",
                     "Shortage carrying value is allocated; the adjustment journal is not yet posted."))
