@@ -171,6 +171,25 @@ data class FinanceFinancingReceiptEvidenceReservationInsert(
     val createdAt: Instant,
 )
 
+data class FinanceStocktakeValuationEvidenceReservationInsert(
+    val evidenceId: UUID,
+    val uploadSessionId: UUID,
+    val operationId: UUID,
+    val objectKey: String,
+    val organizationId: UUID,
+    val adjustmentId: UUID,
+    val contentType: String,
+    val originalFileName: String?,
+    val sizeBytes: Long,
+    val sha256: String,
+    val capturedAt: Instant,
+    val clientOccurredAt: Instant?,
+    val capturedByUserId: UUID,
+    val securityScanClass: String,
+    val uploadExpiresAt: Instant,
+    val createdAt: Instant,
+)
+
 /** Common private signed-document payload; each owning adapter validates its own exact target. */
 data class PrivateDocumentEvidenceReservationInsert(
     val evidenceId: UUID,
@@ -308,6 +327,10 @@ interface EvidencePersistencePort {
         value: FinanceExpenseReceiptEvidenceReservationInsert,
     ) {
         throw UnsupportedOperationException("Finance receipt Evidence target not configured.")
+    }
+
+    fun insertFinanceStocktakeValuationReservation(value:FinanceStocktakeValuationEvidenceReservationInsert) {
+        throw UnsupportedOperationException("Stocktake valuation Evidence target not configured.")
     }
 
     fun insertFinanceFinancingReceiptReservation(value:FinanceFinancingReceiptEvidenceReservationInsert) {

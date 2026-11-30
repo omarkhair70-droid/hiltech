@@ -10,6 +10,7 @@ import com.hiltech.server.documents.SupplierInvoiceDocumentEvidenceReservationIn
 import com.hiltech.server.documents.PoReceivingDeliveryNoteEvidenceReservationInsert
 import com.hiltech.server.documents.FinanceBankStatementEvidenceReservationInsert
 import com.hiltech.server.documents.FinanceExpenseReceiptEvidenceReservationInsert
+import com.hiltech.server.documents.FinanceStocktakeValuationEvidenceReservationInsert
 import com.hiltech.server.documents.FinanceFinancingReceiptEvidenceReservationInsert
 import com.hiltech.server.documents.CommercialEvidenceReservationInsert
 import com.hiltech.server.documents.PrivateDocumentEvidenceReservationInsert
@@ -584,6 +585,30 @@ class JdbcEvidencePersistence(
         createdAt = value.createdAt,
     )
 
+    override fun insertFinanceStocktakeValuationReservation(
+        value: FinanceStocktakeValuationEvidenceReservationInsert,
+    ) = insertRestrictedEvidenceReservation(
+        evidenceId = value.evidenceId,
+        uploadSessionId = value.uploadSessionId,
+        operationId = value.operationId,
+        objectKey = value.objectKey,
+        organizationId = value.organizationId,
+        targetType = "FINANCE_STOCKTAKE_VALUATION",
+        targetId = value.adjustmentId,
+        requirementKey = "FINANCE_STOCKTAKE_VALUATION_BINARY",
+        evidenceTypeCode = "FINANCE_STOCKTAKE_VALUATION",
+        contentType = value.contentType,
+        originalFileName = value.originalFileName,
+        sizeBytes = value.sizeBytes,
+        sha256 = value.sha256,
+        capturedAt = value.capturedAt,
+        clientOccurredAt = value.clientOccurredAt,
+        capturedByUserId = value.capturedByUserId,
+        securityScanClass = value.securityScanClass,
+        uploadExpiresAt = value.uploadExpiresAt,
+        createdAt = value.createdAt,
+    )
+
     /** Fixed internal classification for sensitive HR and supplier documents. */
     private fun insertRestrictedEvidenceReservation(
         evidenceId: UUID,
@@ -610,7 +635,7 @@ class JdbcEvidencePersistence(
             "EMPLOYEE_DOCUMENT", "SUPPLIER_QUOTE_DOCUMENT", "SUPPLIER_INVOICE_DOCUMENT",
             "PO_RECEIVING_DELIVERY_NOTE", "SERVICE_QUOTE_DOCUMENT",
             "SERVICE_PURCHASE_DOCUMENT", "FINANCE_EXPENSE_RECEIPT",
-            "FINANCE_BANK_STATEMENT_INTAKE", "FINANCE_FINANCING_RECEIPT",
+            "FINANCE_BANK_STATEMENT_INTAKE", "FINANCE_FINANCING_RECEIPT", "FINANCE_STOCKTAKE_VALUATION",
         ))
         jdbc.update(
             """
