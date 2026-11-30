@@ -8,4 +8,6 @@ The shared Windows and Android accounting desk shows these diagnostics for a sel
 
 Period-end inventory now replays verified carrying-layer quantities and amounts through the selected period's exclusive UTC cutoff and compares carrying amounts with posted inventory account balances by account and currency. It uses current verified source evidence and includes only accounting entries assigned to the selected or prior periods. Missing or changed sources, unposted cost movements and pool or layer differences require review. An open cutoff, calendar gaps or an empty recorded basis remain unverified. The separate current inventory report still shows a current observation.
 
-Other subledger evidence, the approval-bound close checklist and actual device acceptance remain open. These diagnostics do not certify the company close or enable posting.
+The existing close review now has an assigned-reviewer inbox action on both native hosts. It retrieves period dates and the journal count and fingerprint bound to the pending approval version. It records decisions through the existing Approval Engine. Executing the immutable close remains the independently authorized Finance operator's action.
+
+Other subledger evidence, a checklist bound to the approval beyond the posted journal snapshot, and actual device acceptance remain open. These diagnostics do not certify the company close or enable posting.

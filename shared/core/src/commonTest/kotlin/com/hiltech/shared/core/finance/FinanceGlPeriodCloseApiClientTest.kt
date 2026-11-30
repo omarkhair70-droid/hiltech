@@ -1,5 +1,6 @@
 package com.hiltech.shared.core.finance
 
+import com.hiltech.shared.core.approval.ApprovalRequestDto
 import com.hiltech.shared.core.network.HiltechApiClient
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
@@ -21,6 +22,11 @@ class FinanceGlPeriodCloseApiClientTest {
     private val approval="44444444-4444-4444-4444-444444444444"
     private val event="55555555-5555-5555-5555-555555555555"
     private val installation="66666666-6666-6666-6666-666666666666"
+    private val assigned = ApprovalRequestDto(
+        approval, FINANCE_PERIOD_CLOSE_REVIEW_SUBJECT, period, 12345,
+        "SYNTHETIC_CLOSE_POLICY", 1, "PENDING", "FINANCE_GL_PERIOD_CLOSE_REVIEW",
+        createdAt = "2027-01-07T12:00:00Z", authorityKey = "SYNTHETIC_REVIEWER",
+    )
 
     private fun client(http:HttpClient)=FinanceGlPeriodCloseApiClient(
         HiltechApiClient(
@@ -29,6 +35,36 @@ class FinanceGlPeriodCloseApiClientTest {
             correlationIdProvider={"finance-gl-close"},
         )
     )
+    @Test
+    fun reviewLoadsOnlyTheExactPendingSnapshot() = runBlocking {
+        val versions = listOf(12345L, 12346L).iterator()
+        val http = HttpClient(MockEngine { req ->
+            assertEquals("GET", req.method.value)
+            assertEquals("/v1/finance/period-close-reviews/$approval", req.url.encodedPath)
+            assertEquals(installation, req.headers["X-Device-Installation-Id"])
+            respond(
+                """
+                {"approvalRequestId":"$approval","dateStart":"2026-12-01","dateEnd":"2026-12-31",
+                 "snapshot":{"organizationId":"$org","periodId":"$period","journalCount":12,
+                 "ledgerSnapshotSha256":"${"a".repeat(64)}","sourceVersion":${versions.next()},
+                 "policyKey":"SYNTHETIC_CLOSE_POLICY","policyVersion":1}}
+                """.trimIndent(), HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"),
+            )
+        })
+        try {
+            val client = client(http)
+            val detail = client.review(assigned, installation)
+            assertEquals(12L, detail.snapshot.journalCount)
+            assertEquals("2026-12-31", detail.dateEnd)
+            assertFailsWith<IllegalStateException> { client.review(assigned, installation) }
+            assertFailsWith<IllegalArgumentException> { client.review(assigned.copy(state = "APPROVED"), installation) }
+            assertFalse(detail.copy(approvalRequestId = event).matches(assigned))
+            assertFalse(detail.copy(snapshot = detail.snapshot.copy(policyVersion = 2)).matches(assigned))
+        } finally {
+            http.close()
+        }
+    }
+
     @Test fun requestReviewOnlyCreatesPendingPeriodApproval()=runBlocking {
         var calls=0
         val http=HttpClient(MockEngine { req->

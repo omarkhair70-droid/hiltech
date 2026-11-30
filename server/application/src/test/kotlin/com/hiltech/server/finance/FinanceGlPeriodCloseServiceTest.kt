@@ -4,6 +4,9 @@ import com.hiltech.server.approval.ApprovalAuthorityBindingSnapshot
 import com.hiltech.server.approval.ApprovalEngineService
 import com.hiltech.server.approval.ApprovalPersistencePort
 import com.hiltech.server.approval.ApprovalPrincipalType
+import com.hiltech.server.approval.ApprovalReadRecord
+import com.hiltech.server.approval.ApprovalReadService
+import com.hiltech.server.approval.ApprovalRequestState
 import com.hiltech.server.audit.AuditEventWriter
 import com.hiltech.server.platform.IdempotentCommandExecutor
 import com.hiltech.server.platform.ProductApiException
@@ -92,6 +95,44 @@ class FinanceGlPeriodCloseServiceTest {
         }
         Mockito.verify(subject).current(org,period)
         Mockito.verifyNoInteractions(jdbc,engine,commands,audit)
+    }
+}
+
+class FinanceGlPeriodCloseReviewServiceTest {
+    private val jdbc = Mockito.mock(JdbcTemplate::class.java)
+    private val approvals = Mockito.mock(ApprovalPersistencePort::class.java)
+    private val read = Mockito.mock(ApprovalReadService::class.java)
+    private val subject = Mockito.mock(FinanceGlPeriodCloseApprovalSubject::class.java)
+    private val service = FinanceGlPeriodCloseReviewService(jdbc, approvals, read, subject)
+    private val actor = UUID.randomUUID()
+    private val pending = ApprovalReadRecord(
+        UUID.randomUUID(), UUID.randomUUID(), FINANCE_GL_PERIOD_CLOSE_SUBJECT, UUID.randomUUID(), 123L,
+        "SYNTHETIC_CLOSE_POLICY", 1, UUID.randomUUID(), ApprovalRequestState.PENDING,
+        "FINANCE_GL_PERIOD_CLOSE_REVIEW", null, Instant.parse("2027-01-07T12:00:00Z"),
+        "SYNTHETIC_REVIEWER", ApprovalPrincipalType.USER, actor,
+    )
+
+    @Test
+    fun requestingActorCannotSeeOwnReviewDetail() {
+        Mockito.`when`(subject.enabled()).thenReturn(true)
+        Mockito.`when`(approvals.loadPendingAssignedRequest(pending.requestId)).thenReturn(pending)
+        assertThrows(ProductApiException::class.java) { service.review(pending.requesterUserId, pending.requestId) }
+        Mockito.verifyNoInteractions(jdbc, read)
+    }
+
+    @Test
+    fun staleLedgerVersionNeverDeliversReviewDetail() {
+        Mockito.`when`(subject.enabled()).thenReturn(true)
+        Mockito.`when`(approvals.loadPendingAssignedRequest(pending.requestId)).thenReturn(pending)
+        Mockito.`when`(subject.current(pending.organizationId, pending.subjectId)).thenReturn(
+            FinancePeriodCloseSnapshot(
+                pending.organizationId, pending.subjectId, 12, "a".repeat(64), 124L,
+                pending.policyKey, pending.policyVersion,
+            ),
+        )
+        assertThrows(ProductApiException::class.java) { service.review(actor, pending.requestId) }
+        Mockito.verify(read).one(actor, pending.requestId)
+        Mockito.verifyNoInteractions(jdbc)
     }
 }
 

@@ -2755,6 +2755,9 @@ fun main() {
             val accountingDesk = remember(workspaceApi) {
                 com.hiltech.shared.core.finance.FinanceAccountingDeskApiClient(workspaceApi)
             }
+            val periodCloseReviews = remember(workspaceApi) {
+                com.hiltech.shared.core.finance.FinanceGlPeriodCloseApiClient(workspaceApi)
+            }
             val sessionWorkforce = remember(workspaceApi) {
                 com.hiltech.shared.core.people.WorkforceAssignmentApiClient(workspaceApi)
             }
@@ -2920,6 +2923,7 @@ fun main() {
                             purchaseReviews = purchaseReviews,
                             financingReviews = financingReviews,
                             stockConsumptionReviews = accountingDesk,
+                            periodCloseReviews = periodCloseReviews,
                             exportFinancingDocument = { name, type, bytes, digest -> serviceDocuments.exportDocument(name,type,bytes,digest) },
                             onReauthenticate = { signIn(true) },
                             installationId = runtime.physicalWarehouseInstallationId,

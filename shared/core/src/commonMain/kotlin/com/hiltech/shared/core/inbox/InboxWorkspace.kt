@@ -46,6 +46,9 @@ import com.hiltech.shared.core.procurement.purchaseReviewState
 import com.hiltech.shared.core.finance.FinanceFinancingReviewApiClient
 import com.hiltech.shared.core.finance.FinanceFinancingReviewSection
 import com.hiltech.shared.core.finance.FinanceAccountingDeskApiClient
+import com.hiltech.shared.core.finance.FINANCE_PERIOD_CLOSE_REVIEW_SUBJECT
+import com.hiltech.shared.core.finance.FinanceGlPeriodCloseApiClient
+import com.hiltech.shared.core.finance.FinanceGlPeriodCloseReviewSection
 import com.hiltech.shared.core.finance.StockConsumptionReviewSection
 import com.hiltech.shared.core.finance.StocktakeJournalReviewSection
 import com.hiltech.shared.core.finance.FinancingReviewCompletedDto
@@ -76,6 +79,7 @@ fun InboxWorkspace(
     financingReviews: FinanceFinancingReviewApiClient? = null,
     exportFinancingDocument: (suspend (String,String,ByteArray,String)->Boolean)? = null,
     stockConsumptionReviews:FinanceAccountingDeskApiClient?=null,
+    periodCloseReviews: FinanceGlPeriodCloseApiClient? = null,
 ) = key(sessionScope, installationId) {
     val jobs = rememberCoroutineScope()
     val colors = LocalHiltechOperationalColors.current
@@ -284,6 +288,18 @@ fun InboxWorkspace(
                             detail=entry.copy(item=item.copy(actionable=false,state="RESOLVED"),approval=approval.copy(state=state))
                             items=if(filter==InboxFilter.Attention)items.filterNot{it.inboxItemId==item.inboxItemId}
                                 else items.map{if(it.inboxItemId==item.inboxItemId)it.copy(actionable=false,state="RESOLVED")else it}
+                        }
+                    } else if (approval.subjectType == FINANCE_PERIOD_CLOSE_REVIEW_SUBJECT && item.actionable) {
+                        if (periodCloseReviews == null) {
+                            Text(hiltechText("مراجعة إقفال الفترة غير متاحة في هذه الجلسة.", "Period close review is unavailable in this session."))
+                        } else {
+                            FinanceGlPeriodCloseReviewSection(periodCloseReviews, approvals, approval, installationId,
+                                newOperationId, onReauthenticate) { state ->
+                                detail = entry.copy(item = item.copy(actionable = false, state = "RESOLVED"),
+                                    approval = approval.copy(state = state))
+                                items = if (filter == InboxFilter.Attention) items.filterNot { it.inboxItemId == item.inboxItemId }
+                                    else items.map { if (it.inboxItemId == item.inboxItemId) it.copy(actionable = false, state = "RESOLVED") else it }
+                            }
                         }
                     } else {
                         Text(humanizeInboxCode(approval.subjectType), style = MaterialTheme.typography.titleMedium)
