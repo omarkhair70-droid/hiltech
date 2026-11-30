@@ -86,6 +86,7 @@ class FinanceMixedBankCashPostgresContractTest {
        fun approval(
          type:String,subject:UUID,version:Long,policy:String,requester:UUID,
          approvedAt:OffsetDateTime=t.plusHours(2),
+         beforeApprove:((UUID)->Unit)?=null,
        ):UUID {
          val authority=policy+"_REVIEWER"
          if(policyKeys.add(policy)){
@@ -109,28 +110,44 @@ class FinanceMixedBankCashPostgresContractTest {
            id,organization_id,subject_type,subject_id,subject_version,
            policy_key,policy_version,requester_user_id,state,
            reason_code,created_at,completed_at)
-           VALUES(?,?,?,?,?,?,1,?,'APPROVED','COMPANY_FINANCE_REVIEW',?,?)""",
-           id,org,type,subject,version,policy,requester,t,approvedAt)
+           VALUES(?,?,?,?,?,?,1,?,?,'COMPANY_FINANCE_REVIEW',?,?)""",
+           id,org,type,subject,version,policy,requester,if(beforeApprove==null)"APPROVED" else "PENDING",t,approvedAt.takeIf{beforeApprove==null})
          insert("""INSERT INTO approval_step(
            id,approval_request_id,sequence_number,mode,authority_key,state)
-           VALUES(?,?,1,'SINGLE',?,'COMPLETED')""",
-           step,id,authority)
+           VALUES(?,?,1,'SINGLE',?,?)""",
+           step,id,authority,if(beforeApprove==null)"COMPLETED" else "PENDING")
          insert("""INSERT INTO approval_assignment(
            id,approval_request_id,approval_step_id,principal_type,
            principal_user_id,state,assigned_at,acted_at)
-           VALUES(?,?,?,'USER',?,'ACTED',?,?)""",
-           assignment,id,step,reviewer,t,approvedAt)
+           VALUES(?,?,?,'USER',?,?,?,?)""",
+           assignment,id,step,reviewer,if(beforeApprove==null)"ACTED" else "ASSIGNED",t,approvedAt.takeIf{beforeApprove==null})
+         beforeApprove?.invoke(id)
          insert("""INSERT INTO approval_decision(
            id,approval_request_id,approval_assignment_id,actor_user_id,
            decision,decided_at,subject_version,operation_id)
            VALUES(?,?,?,?,'APPROVE',?,?,?)""",
            UUID.randomUUID(),id,assignment,reviewer,approvedAt,
            version,UUID.randomUUID())
+         if(beforeApprove!=null){
+           insert("UPDATE approval_assignment SET state='ACTED',acted_at=? WHERE id=?",approvedAt,assignment)
+           insert("UPDATE approval_step SET state='COMPLETED' WHERE id=?",step)
+           insert("UPDATE approval_request SET state='APPROVED',completed_at=?,version=version+1 WHERE id=?",approvedAt,id)
+         }
          return id
        }
        fun evidence(targetType:String,target:UUID,sha:String):UUID {
          val id=UUID.randomUUID()
-         insert("""INSERT INTO evidence(
+         val valuation=targetType=="FINANCE_STOCKTAKE_VALUATION"
+         if(valuation)insert("""INSERT INTO evidence(
+           id,organization_id,target_type,target_id,evidence_type_code,
+           content_type,size_bytes,sha256,captured_at,captured_by_user_id,
+           storage_state,object_key_ref,finalized_at,classification_code,
+           client_visibility_mode,created_at,evidence_requirement_key,security_scan_class)
+           VALUES(?,?,?,?,?,'application/pdf',128,?,?,?,
+             'READY',?,?,'HIGHLY_RESTRICTED','INTERNAL_ONLY',?,'FINANCE_STOCKTAKE_VALUATION_BINARY','SIGNED_DOCUMENT')""",
+           id,org,targetType,target,targetType,sha,t,bankPreparer,
+           "finance/contract/fixtures/$id.pdf",t.plusHours(1),t)
+         else insert("""INSERT INTO evidence(
            id,organization_id,target_type,target_id,evidence_type_code,
            content_type,size_bytes,sha256,captured_at,captured_by_user_id,
            storage_state,object_key_ref,finalized_at,classification_code,
@@ -1038,6 +1055,12 @@ class FinanceMixedBankCashPostgresContractTest {
        assertEquals("OPENING_COST_REQUIRED",beforeStockCost.costState)
        assertNull(beforeStockCost.carryingAmount)
        assertNull(beforeStockCost.journalId)
+       val valuationStore=FinanceStockCurrentValuationStore(jdbc)
+       fun currentValuation()=valuationStore.read(org,0,t.plusHours(23).toInstant())
+       fun currentItem()=currentValuation().records.single{it.stockItemId==stockItem}
+       assertEquals("UNRESOLVED_MOVEMENTS",currentItem().valuationState)
+       assertNull(currentItem().amounts)
+       assertEquals("INCOMPLETE",currentValuation().state)
        val openingId=postOpening(openingWithObligations())
        val postedStock=jdbc.queryForMap("""SELECT movement_id,quantity,carrying_amount FROM finance_gl_opening_stock_value
            WHERE organization_id=? AND opening_journal_id=?""",org,openingId)
@@ -1048,6 +1071,15 @@ class FinanceMixedBankCashPostgresContractTest {
        assertEquals(0,stockValue.compareTo(verifiedStockCost.carryingAmount!!.toBigDecimal()))
        assertEquals("EGP",verifiedStockCost.currency)
        assertFalse(desk.stockCostCoverage(org,0).isClosingValuation)
+       val openingValuation=currentItem()
+       assertEquals("VALUED",openingValuation.valuationState)
+       assertEquals(0,quantity.compareTo(openingValuation.warehouseQuantity.toBigDecimal()))
+       assertEquals(0,stockValue.compareTo(openingValuation.amounts!!.single().amount.toBigDecimal()))
+       assertFalse(currentValuation().isHistoricalClosingValuation)
+       val openingAccount=currentValuation().accounts.single{it.inventoryAccountId==stockAsset&&it.currency=="EGP"}
+       assertEquals(0,stockValue.compareTo(openingAccount.knownCarryingAmount.toBigDecimal()))
+       assertEquals(0,stockValue.compareTo(openingAccount.ledgerAmount.toBigDecimal()))
+       assertEquals(0,BigDecimal.ZERO.compareTo(openingAccount.differenceToKnown.toBigDecimal()))
        val splitCost=jdbc.queryForList("""SELECT finance_stock_acquisition_share(100,0,1,3) AS first,
            finance_stock_acquisition_share(100,1,2,3) AS second,finance_stock_acquisition_share(100,2,3,3) AS third""").single()
        assertEquals(0,BigDecimal("100").compareTo((splitCost["first"] as BigDecimal)+(splitCost["second"] as BigDecimal)+(splitCost["third"] as BigDecimal)))
@@ -1080,6 +1112,8 @@ class FinanceMixedBankCashPostgresContractTest {
            val second=transfer(location,otherDest,"2",17)
            val back=transfer(dest,location,"1",18)
            assertNull(candidate(second));assertNull(candidate(back))
+           assertEquals("UNRESOLVED_MOVEMENTS",currentItem().valuationState)
+           assertNull(currentItem().amounts)
            assertEquals(stockMovement,checkNotNull(candidate(first))["source_movement_id"])
            fun record(movement:UUID,actor:UUID=journalRecorder,overrideAmount:BigDecimal?=null):UUID{
                val id=UUID.randomUUID()
@@ -1113,7 +1147,12 @@ class FinanceMixedBankCashPostgresContractTest {
            val layers=jdbc.queryForList("SELECT remaining_quantity,remaining_amount FROM finance_stock_cost_input_layer WHERE organization_id=? AND stock_item_id=?",org,stockItem)
            assertEquals(0,quantity.compareTo(layers.fold(BigDecimal.ZERO){sum,r->sum+(r["remaining_quantity"] as BigDecimal)}))
            assertEquals(0,stockValue.compareTo(layers.fold(BigDecimal.ZERO){sum,r->sum+(r["remaining_amount"] as BigDecimal)}))
+           val transferred=currentItem()
+           assertEquals("VALUED",transferred.valuationState)
+           assertEquals(0,quantity.compareTo(transferred.warehouseQuantity.toBigDecimal()))
+           assertEquals(0,stockValue.compareTo(transferred.amounts!!.single().amount.toBigDecimal()))
            assertNull(candidate(transfer(location,dest,"1",20)))
+           assertNull(currentItem().amounts)
            rejectedOpening{insert("UPDATE finance_stock_cost_flow SET authorization_reference='MUTATED-REFERENCE' WHERE id=?",firstFlow)}
        } finally {connection.rollback(stockCostSavepoint);connection.releaseSavepoint(stockCostSavepoint)}
        // Canonical count, discrepancy, approval and applied adjustment, over
@@ -1220,6 +1259,8 @@ class FinanceMixedBankCashPostgresContractTest {
            val lossJournal=UUID.randomUUID()
            posting.insert(org,journalRecorder,lossRequest,lossSource,lossJournal,t.plusHours(19),"synthetic-shortage-post")
            rejectedOpening{posting.insert(org,journalRecorder,lossRequest.copy(operationId=UUID.randomUUID()),lossSource,UUID.randomUUID(),t.plusHours(19),"duplicate-stocktake-post")}
+           // The unvalued surplus keeps the item incomplete even after the shortage is posted.
+           assertNull(currentItem().amounts)
            val loss=desk.stockCostCoverage(org,0).records.single{it.movementId==shortage}
            assertEquals("SHORTAGE_COST_POSTED",loss.costState);assertEquals(lossJournal,loss.adjustmentJournalId)
            val surplusProposal=UUID.randomUUID()
@@ -1232,7 +1273,19 @@ class FinanceMixedBankCashPostgresContractTest {
            prepare(surplus,surplusProposal,BigDecimal("11"),null,otherIncome,"SYNTHETIC-DOCUMENTED-SURPLUS",proof,proofSha,19)
            assertNull(posting.source(org,"STOCKTAKE_ADJUSTMENT",surplusProposal))
            assertEquals(0L,jdbc.queryForObject("SELECT count(*) FROM finance_stock_cost_root WHERE organization_id=? AND movement_id=?",Long::class.java,org,surplus))
-           approval("FINANCE_STOCKTAKE_POSTING",surplusProposal,1L,policy,bankPreparer,t.plusHours(20))
+           // An approved proposal without delivery must not be postable, even through direct SQL.
+           val absentDelivery=connection.setSavepoint()
+           try {
+               approval("FINANCE_STOCKTAKE_POSTING",surplusProposal,1L,policy,bankPreparer,t.plusHours(20))
+               val unserved=checkNotNull(posting.source(org,"STOCKTAKE_ADJUSTMENT",surplusProposal))
+               val unservedPost=FinanceSettlementPost(UUID.randomUUID(),"STOCKTAKE_ADJUSTMENT",surplusProposal,"ST",period,stockAsset,otherIncome,unserved.amount,"EGP")
+               rejectedOpening{posting.insert(org,journalRecorder,unservedPost,unserved,UUID.randomUUID(),t.plusHours(21),"unserved-surplus")}
+           } finally {connection.rollback(absentDelivery);connection.releaseSavepoint(absentDelivery)}
+           approval("FINANCE_STOCKTAKE_POSTING",surplusProposal,1L,policy,bankPreparer,t.plusHours(20)){approvalId->
+               insert("""INSERT INTO finance_stocktake_review_delivery(approval_request_id,reviewer_user_id,organization_id,
+                   proposal_id,subject_version,evidence_id,evidence_sha256,delivered_at) VALUES(?,?,?,?,1,?,?,?)""",
+                   approvalId,reviewer,org,surplusProposal,proof,proofSha,t.plusHours(19).plusMinutes(30))
+           }
            val gainSource=checkNotNull(posting.source(org,"STOCKTAKE_ADJUSTMENT",surplusProposal))
            val gainRequest=FinanceSettlementPost(UUID.randomUUID(),"STOCKTAKE_ADJUSTMENT",surplusProposal,"ST",period,stockAsset,otherIncome,gainSource.amount,"EGP")
            val gainJournal=UUID.randomUUID()
@@ -1241,6 +1294,15 @@ class FinanceMixedBankCashPostgresContractTest {
            assertEquals("SURPLUS_COST_POSTED",gained.costState);assertEquals(gainJournal,gained.adjustmentJournalId)
            assertEquals("11",gained.carryingAmount);assertEquals(gainJournal,gained.journalId)
            assertEquals(0,BigDecimal("11").compareTo(jdbc.queryForObject("SELECT remaining_amount FROM finance_stock_cost_input_layer WHERE organization_id=? AND movement_id=?",BigDecimal::class.java,org,surplus)))
+           val valued=currentItem()
+           assertEquals("VALUED",valued.valuationState)
+           assertEquals(0L,valued.unpostedCount)
+           assertEquals(0L,valued.mismatchCount)
+           val expectedRemaining=stockValue-cost.amount.toBigDecimal()+BigDecimal("11")
+           assertEquals(0,expectedRemaining.compareTo(valued.amounts!!.single().amount.toBigDecimal()))
+           val reconciled=currentValuation().accounts.single{it.inventoryAccountId==stockAsset&&it.currency=="EGP"}
+           assertEquals(0,expectedRemaining.compareTo(reconciled.knownCarryingAmount.toBigDecimal()))
+           assertEquals(0,BigDecimal.ZERO.compareTo(reconciled.differenceToKnown.toBigDecimal()))
            val balances=desk.balances(org,period,true,true,false)
            assertEquals(0,BigDecimal("11").compareTo(balances.rows.single{it.accountId==otherIncome}.periodCredit.toBigDecimal()))
            assertEquals(3L,jdbc.queryForObject("SELECT count(*) FROM stock_movement WHERE organization_id=? AND stock_item_id=?",Long::class.java,org,stockItem))

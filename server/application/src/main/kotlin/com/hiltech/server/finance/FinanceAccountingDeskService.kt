@@ -493,6 +493,7 @@ class FinanceAccountingDeskService @org.springframework.beans.factory.annotation
     private val payrollAuthority: FinancePayrollAuthorityPort? = null,
 ) {
     private val store = FinanceAccountingDeskReadStore(jdbc)
+    private val valuation = FinanceStockCurrentValuationStore(jdbc)
 
     private fun authorize(actor: UUID, org: UUID, ledger: Boolean) {
         val now=clock.instant()
@@ -512,6 +513,13 @@ class FinanceAccountingDeskService @org.springframework.beans.factory.annotation
         if(offset !in 0..1_000_000)financeDeskUnavailable()
         authorize(actor,org,true)
         return store.stockCostCoverage(org,offset)
+    }
+
+    @Transactional(readOnly=true, isolation=Isolation.REPEATABLE_READ)
+    fun currentStockValuation(actor:UUID,org:UUID,offset:Int):FinanceStockCurrentValuation {
+        if(offset !in 0..1_000_000)financeDeskUnavailable()
+        authorize(actor,org,true)
+        return valuation.read(org,offset,clock.instant())
     }
 
     @Transactional(readOnly=true, isolation=Isolation.REPEATABLE_READ)
@@ -549,6 +557,11 @@ class FinanceAccountingDeskController(private val desk: FinanceAccountingDeskSer
     fun stockCostCoverage(http:HttpServletRequest,@PathVariable orgId:UUID,@RequestParam(defaultValue="0") offset:Int)=
         org.springframework.http.ResponseEntity.ok().cacheControl(org.springframework.http.CacheControl.noStore())
             .body(desk.stockCostCoverage(actor(http),orgId,offset))
+
+    @GetMapping("/v1/finance/organizations/{orgId}/accounting-desk/stock-current-valuation")
+    fun currentStockValuation(http:HttpServletRequest,@PathVariable orgId:UUID,@RequestParam(defaultValue="0") offset:Int)=
+        org.springframework.http.ResponseEntity.ok().cacheControl(org.springframework.http.CacheControl.noStore())
+            .body(desk.currentStockValuation(actor(http),orgId,offset))
 
     @GetMapping("/v1/finance/organizations/{orgId}/accounting-desk/periods")
     fun periods(http: HttpServletRequest,@PathVariable orgId: UUID) = desk.periods(actor(http),orgId)
