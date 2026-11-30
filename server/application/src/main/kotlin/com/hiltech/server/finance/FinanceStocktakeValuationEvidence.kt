@@ -41,6 +41,7 @@ class FinanceStocktakeValuationEvidence(
               AND e.evidence_requirement_key='FINANCE_STOCKTAKE_VALUATION_BINARY'
               AND e.captured_by_user_id=? AND e.sha256=? AND e.sha256=u.expected_sha256 AND e.size_bytes=u.expected_size_bytes
               AND e.storage_state='READY' AND u.state='READY' AND e.finalized_at IS NOT NULL AND u.finalized_at IS NOT NULL
+              AND e.size_bytes BETWEEN 1 AND 10485760
               AND e.object_key_ref IS NOT NULL AND e.classification_code='HIGHLY_RESTRICTED' AND e.client_visibility_mode='INTERNAL_ONLY'
               AND ((e.security_scan_class='SIGNED_DOCUMENT' AND e.content_type='application/pdf') OR
                    (e.security_scan_class='NATIVE_MEDIA' AND e.content_type IN('image/png','image/jpeg'))))

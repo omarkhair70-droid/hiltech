@@ -38,8 +38,8 @@ private fun stocktakeShortageChanged():Nothing=throw ProductApiException("FINANC
 internal fun stocktakeShortageReferenceValid(ref:String)=ref.length in 8..240&&ref==ref.trim()&&ref.none{it.code<32||it.code==127}
 
 // V0159 operator entrypoint for proven shortages only. Surplus requires a
-// separate restricted evidence workflow; this subject cannot authorize it.
-// Posting remains unavailable until the independent ledger route is connected.
+// separate restricted evidence workflow. The single registered version source
+// delegates positive proposals to their own exact-proof resolver.
 data class StocktakeShortageBasis(val organizationId:UUID,val adjustmentId:UUID,val movementId:UUID,val flowId:UUID,
     val physicalApprovalId:UUID,val stockItemId:UUID,val storageLocationId:UUID,val appliedBy:UUID,
     val rootJournalId:UUID,val itemCode:String,val itemName:String,val expectedQuantity:String,val countedQuantity:String,
@@ -70,7 +70,8 @@ internal fun stocktakeShortageVersion(b:StocktakeShortageBasis,id:UUID,period:UU
 @Component
 class FinanceStocktakeShortageSubject @org.springframework.beans.factory.annotation.Autowired constructor(
     private val jdbc:JdbcTemplate,private val approvals:ApprovalPersistencePort,private val environment:Environment,
-    private val clock:Clock,private val operationalAuthority:OperationalAuthorityPort?=null):ApprovalSubjectVersionSource {
+    private val clock:Clock,private val operationalAuthority:OperationalAuthorityPort?=null,
+    private val surplusProvider:org.springframework.beans.factory.ObjectProvider<FinanceStocktakeSurplusSubject>?=null):ApprovalSubjectVersionSource {
     private fun enabled()=environment.getProperty(ROUTE+".enabled",Boolean::class.java,false)&&
         environment.getProperty("hiltech.finance.ap-posting.enabled",Boolean::class.java,false)
     fun allowed(actor:UUID,org:UUID,operator:Boolean):Boolean{
@@ -151,7 +152,8 @@ class FinanceStocktakeShortageSubject @org.springframework.beans.factory.annotat
     }
     override fun supports(subjectType:String)=subjectType==STOCKTAKE_POSTING_SUBJECT
     override fun isCurrent(subject:ApprovalSubjectRef)=supports(subject.subjectType)&&
-        current(subject.organizationId,subject.subjectId)?.subjectVersion==subject.subjectVersion
+        (current(subject.organizationId,subject.subjectId)?.subjectVersion
+            ?:surplusProvider?.ifAvailable?.current(subject.organizationId,subject.subjectId)?.subjectVersion)==subject.subjectVersion
 }
 
 @Service

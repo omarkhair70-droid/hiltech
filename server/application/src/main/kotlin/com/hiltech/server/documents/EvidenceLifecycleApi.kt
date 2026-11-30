@@ -1477,7 +1477,7 @@ class EvidenceLifecycleService @org.springframework.beans.factory.annotation.Aut
                 "EVIDENCE_CONTENT_TYPE_NOT_ALLOWED", "Valuation must be PDF, PNG or JPEG.",
                 HttpStatus.UNPROCESSABLE_ENTITY,
             )
-        if (command.sizeBytes !in 1..EvidenceUploadSpec.MAX_EVIDENCE_OBJECT_BYTES)
+        if (command.sizeBytes !in 1L..10485760L)
             throw ProductApiException(
                 "EVIDENCE_SIZE_NOT_ALLOWED", "Valuation exceeds Evidence storage limit.",
                 HttpStatus.UNPROCESSABLE_ENTITY,
