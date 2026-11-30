@@ -12,6 +12,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
@@ -26,6 +27,80 @@ class FinanceAccountingDeskApiClientTest {
             listOf(FinanceDeskJournalLineDto(1,"AR","Receivables","DEBIT","150"),
                 FinanceDeskJournalLineDto(2,"SALES","Revenue","CREDIT","150")))),
         listOf("AP","AR","AP_REVERSAL"),false,listOf(FinanceDeskCurrencyTotalDto("EGP","150","150",true)))
+
+    private val selectedPeriod = FinanceDeskPeriodDto(period, "2026-10-01", "2026-10-31", "OPEN")
+    private val restricted = FinancePeriodReadinessDto(
+        org, period, selectedPeriod.dateStart, selectedPeriod.dateEnd, "OPEN", "2026-11-03T12:00:00Z",
+        fullPostedScope = false,
+        checks = listOf(FinancePeriodReadinessCheckDto("FULL_POSTED_SCOPE", "NOT_VERIFIED")),
+        canCertifyCompleteClose = false,
+    )
+    private val full = restricted.copy(
+        fullPostedScope = true,
+        journalCount = 3,
+        snapshotSha256 = "a".repeat(64),
+        checks = listOf(
+            FinancePeriodReadinessCheckDto("PERIOD_ENDED", "PASS"),
+            FinancePeriodReadinessCheckDto("POSTED_JOURNAL_INTEGRITY", "BLOCKED", 1),
+            FinancePeriodReadinessCheckDto("RECORDED_ACTIVITY", "PASS", 3),
+            FinancePeriodReadinessCheckDto("PRIOR_JOURNAL_INTEGRITY", "PASS", 0),
+            FinancePeriodReadinessCheckDto("PERIOD_CONTINUITY", "PASS"),
+            FinancePeriodReadinessCheckDto("PRIOR_PERIOD_CLOSURES", "PASS", 0),
+            FinancePeriodReadinessCheckDto("POSTED_TRIAL_BALANCE", "PASS", 0),
+            FinancePeriodReadinessCheckDto("RECORDED_OPENING_BASIS", "REVIEW", 1),
+            FinancePeriodReadinessCheckDto("RECORDED_POSITION_EQUATION", "PASS", 0),
+            FinancePeriodReadinessCheckDto("RECORDED_CASH_CLASSIFICATION", "PASS", 0),
+            FinancePeriodReadinessCheckDto("PERIOD_END_INVENTORY", "NOT_VERIFIED"),
+            FinancePeriodReadinessCheckDto("SUBLEDGER_COMPLETENESS", "NOT_VERIFIED"),
+            FinancePeriodReadinessCheckDto("COMPANY_CLOSE_CERTIFICATION", "NOT_VERIFIED"),
+        ),
+    )
+
+    @Test
+    fun periodReadinessReadsSelectedPeriodAndRejectsWrongScope() = runBlocking<Unit> {
+        val responses = listOf(full, restricted, full.copy(periodId = journal)).iterator()
+        val http = HttpClient(MockEngine { call ->
+            assertEquals(HttpMethod.Get, call.method)
+            assertEquals("/v1/finance/organizations/$org/accounting-desk/period-readiness", call.url.encodedPath)
+            assertEquals(period, call.url.parameters["periodId"])
+            assertEquals("synthetic-install", call.headers["X-Device-Installation-Id"])
+            respond(
+                Json.encodeToString(FinancePeriodReadinessDto.serializer(), responses.next()),
+                HttpStatusCode.OK,
+                headersOf(HttpHeaders.ContentType, "application/json"),
+            )
+        })
+        try {
+            val client = FinanceAccountingDeskApiClient(
+                HiltechApiClient(http, "https://finance.test", { "synthetic-token" }, { "synthetic-correlation" }),
+            )
+            assertEquals(full, client.periodReadiness(org, selectedPeriod, "synthetic-install"))
+            assertEquals(restricted, client.periodReadiness(org, selectedPeriod, "synthetic-install"))
+            assertFailsWith<IllegalStateException> { client.periodReadiness(org, selectedPeriod, "synthetic-install") }
+        } finally {
+            http.close()
+        }
+    }
+
+    @Test
+    fun periodReadinessRejectsIncompleteChecksAndRestrictedLeaks() {
+        assertTrue(financePeriodReadinessMatches(full, org, selectedPeriod))
+        assertTrue(financePeriodReadinessMatches(restricted, org, selectedPeriod))
+        val rejected = listOf(
+            full.copy(organizationId = journal),
+            full.copy(dateEnd = "2026-10-30"),
+            full.copy(observedAt = "2026-11-03T25:00:00Z"),
+            full.copy(canCertifyCompleteClose = true),
+            full.copy(journalCount = 4),
+            full.copy(snapshotSha256 = null),
+            full.copy(checks = full.checks.dropLast(1)),
+            full.copy(checks = full.checks + full.checks.last()),
+            restricted.copy(journalCount = 3),
+            restricted.copy(snapshotSha256 = full.snapshotSha256),
+            restricted.copy(checks = full.checks),
+        )
+        rejected.forEach { assertFalse(financePeriodReadinessMatches(it, org, selectedPeriod)) }
+    }
 
     @Test fun ledgerReadsAuthenticatedSourceAndPreservesPeriodAndCurrency()=runBlocking {
         val http=HttpClient(MockEngine { call ->

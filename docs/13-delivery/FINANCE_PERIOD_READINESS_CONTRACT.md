@@ -4,4 +4,6 @@ The existing period-close fingerprint already includes AP, AR, AP reversals, set
 
 The accounting desk's read-only period diagnostic checks the selected period, prior journal integrity, calendar gaps, earlier closures, recorded trial balance, opening coverage, position and treasury classification. A reader lacking existing payroll authority receives only a restricted status, not full ledger counts or balances. Empty recorded activity and absent opening evidence are review conditions, not proof of completeness. Period-end inventory and subledger completeness remain NOT_VERIFIED: current inventory valuation is not a historical snapshot. The diagnostic never asserts that the company is ready to close, and no flags, approvals, policies, or production deployment are changed.
 
-Native presentation, period-bound inventory and other subledger evidence, approval-bound close checklist and actual device acceptance remain separate gates.
+The shared Windows and Android accounting desk shows these diagnostics for a selected accounting period. The client validates the organization, period identity and dates and hides the full checklist when the server returns a restricted scope. Diagnostics are read-only and expose the source observation time.
+
+Period-bound inventory and other subledger evidence, the approval-bound close checklist and actual device acceptance remain open.

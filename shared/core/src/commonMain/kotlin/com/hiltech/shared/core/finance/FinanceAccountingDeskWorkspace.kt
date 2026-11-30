@@ -47,7 +47,7 @@ fun financeAccountingDeskWorkspace(client:FinanceAccountingDeskApiClient,identit
         canReadSource={
             deskAvailable { client.exposure(organizationId,"AP",0,installationId) }!=null
         },
-        content={ _ -> key(client,identityId,organizationId,installationId) {
+        content={ _ -> key(client,identityId,organizationId,installationId,ledgerEnabled) {
             FinanceAccountingDesk(client,organizationId,installationId,ledgerEnabled,stockFlowOperator,newOperationId,onReauthenticate,valuationEvidence,pickValuationDocument)
         }})
 
@@ -57,6 +57,7 @@ private fun deskKind(kind:String):String=when(kind) {
     "AR" -> hiltechText("العملاء","Customers")
     "AP_REVERSAL" -> hiltechText("عكس قيد مورد","Supplier reversal")
     "BALANCES" -> hiltechText("أرصدة الحسابات","Account balances")
+    "PERIOD_READINESS" -> hiltechText("فحوصات إقفال الفترة","Period close checks")
     "STOCK_COST" -> hiltechText("تكلفة المخزون","Stock cost")
     "STOCK_VALUATION" -> hiltechText("تقييم ومطابقة المخزون","Inventory valuation")
     "OPENING_BALANCE" -> hiltechText("قيد افتتاح","Opening journal")
@@ -76,6 +77,7 @@ private fun FinanceAccountingDesk(client:FinanceAccountingDeskApiClient,org:Stri
     var exposure by remember { mutableStateOf<FinanceDeskExposureDto?>(null) }
     var ledger by remember { mutableStateOf<FinanceDeskLedgerDto?>(null) }
     var balances by remember { mutableStateOf<FinanceDeskBalancesDto?>(null) }
+    var readiness by remember { mutableStateOf<FinancePeriodReadinessDto?>(null) }
     var stockCost by remember { mutableStateOf<FinanceStockCostCoveragePageDto?>(null) }
     var stockValuation by remember { mutableStateOf<FinanceStockCurrentValuationDto?>(null) }
     var offset by remember { mutableIntStateOf(0) }
@@ -83,6 +85,7 @@ private fun FinanceAccountingDesk(client:FinanceAccountingDeskApiClient,org:Stri
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf(false) }
     var selectedJournal by remember { mutableStateOf<Pair<String,String>?>(null) }
+    val selectedPeriod = periods?.records?.singleOrNull { it.id == periodId }
 
     LaunchedEffect(client,org,installation,ledgerEnabled,revision) {
         periods=null
@@ -99,13 +102,15 @@ private fun FinanceAccountingDesk(client:FinanceAccountingDeskApiClient,org:Stri
         }
     }
     LaunchedEffect(client,org,installation,tab,periodId,offset,revision,periods?.records) {
-        loading=true; error=false; exposure=null; ledger=null; balances=null; stockCost=null; stockValuation=null; selectedJournal=null
+        loading=true; error=false; exposure=null; ledger=null; balances=null; readiness=null; stockCost=null; stockValuation=null; selectedJournal=null
         try {
             if (tab=="LEDGER") {
                 if (periods?.records?.any { it.id==periodId }==true)
                     ledger=client.ledger(org,periodId,offset,installation)
             } else if(tab=="BALANCES") {
                 if(periods?.records?.any{it.id==periodId}==true) balances=client.balances(org,periodId,installation)
+            } else if (tab == "PERIOD_READINESS") {
+                selectedPeriod?.let { readiness = client.periodReadiness(org, it, installation) }
             } else if(tab=="STOCK_COST") {
                 if(periods!=null)stockCost=client.stockCostCoverage(org,offset,installation)
             } else if(tab=="STOCK_VALUATION") {
@@ -122,7 +127,7 @@ private fun FinanceAccountingDesk(client:FinanceAccountingDeskApiClient,org:Stri
             hiltechText("من القيود المسجلة إلى المستحقات الفعلية، دون خلط العملات أو افتراض حركة نقدية.",
                 "From posted journals to recorded obligations, without mixing currencies or inferring cash movement."))
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-            val tabs=listOf("AP","AR")+(if(periods!=null) listOf("BALANCES","LEDGER","STOCK_COST","STOCK_VALUATION") else emptyList())
+            val tabs=listOf("AP","AR")+(if(periods!=null) listOf("BALANCES","LEDGER","PERIOD_READINESS","STOCK_COST","STOCK_VALUATION") else emptyList())
             tabs.forEach { item ->
                 FilterChip(selected=tab==item,onClick={
                     if(tab!=item) { tab=item; offset=0; exposure=null; ledger=null; balances=null; stockCost=null; stockValuation=null; loading=true }
@@ -132,7 +137,7 @@ private fun FinanceAccountingDesk(client:FinanceAccountingDeskApiClient,org:Stri
         TextButton(onClick={offset=0;exposure=null;ledger=null;balances=null;stockCost=null;stockValuation=null;loading=true;revision++},enabled=!loading) {
             Text(hiltechText("تحديث من المصدر","Refresh from source"))
         }
-        if(tab=="LEDGER"||tab=="BALANCES") {
+        if(tab=="LEDGER"||tab=="BALANCES"||tab=="PERIOD_READINESS") {
             periods?.let { list ->
                 HiltechRecordPicker(hiltechText("الفترة المحاسبية","Accounting period"),periodId,
                     list.records.map { HiltechRecordChoice(it.id,it.dateStart+" — "+it.dateEnd,
@@ -143,6 +148,9 @@ private fun FinanceAccountingDesk(client:FinanceAccountingDeskApiClient,org:Stri
             }
             if(periods==null) Text(hiltechText("لم يتأكد الوصول إلى الدفتر الحالي.","Current ledger access was not confirmed."))
             else if(periodId.isBlank()) Text(hiltechText("لا توجد فترة محاسبية مسجلة.","No recorded accounting period."))
+            readiness?.takeIf {
+                tab == "PERIOD_READINESS" && selectedPeriod != null && it.periodId.equals(selectedPeriod.id, true) && !loading
+            }?.let { FinancePeriodReadinessPanel(it) }
             balances?.takeIf{tab=="BALANCES"&&it.periodId==periodId&&!loading}?.let{DeskBalances(it)}
             ledger?.takeIf { tab=="LEDGER"&&it.periodId==periodId && it.offset==offset && !loading }?.let { data ->
                 HiltechPanel(Modifier.fillMaxWidth()) {

@@ -1,0 +1,69 @@
+package com.hiltech.shared.core.finance
+
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import com.hiltech.shared.core.design.HiltechKeyValue
+import com.hiltech.shared.core.design.HiltechPanel
+import com.hiltech.shared.core.design.hiltechText
+
+@Composable
+internal fun FinancePeriodReadinessPanel(report: FinancePeriodReadinessDto) {
+    HiltechPanel(Modifier.fillMaxWidth()) {
+        Text(hiltechText("فحوصات إقفال الفترة", "Period close checks"), style = MaterialTheme.typography.titleLarge)
+        HiltechKeyValue(
+            hiltechText("حالة الفترة", "Period state"),
+            if (report.periodState == "CLOSED") hiltechText("مقفلة", "Closed") else hiltechText("مفتوحة", "Open"),
+        )
+        HiltechKeyValue(
+            hiltechText("وقت قراءة المصدر (UTC)", "Source observed (UTC)"),
+            report.observedAt.replace('T', ' '),
+        )
+        if (report.fullPostedScope) {
+            Text(hiltechText(
+                "نتائج الفحوصات تخص السجلات المتاحة وقت القراءة. يظل اعتماد إقفال الشركة قيد التحقق.",
+                "Checks reflect the records available at the time shown. Company close certification still requires verification.",
+            ), style = MaterialTheme.typography.bodySmall)
+        } else {
+            Text(hiltechText(
+                "عرض الفحوصات الكاملة يتطلب صلاحية الاطلاع على قيود الرواتب.",
+                "Full checks require access to payroll journals.",
+            ), style = MaterialTheme.typography.bodySmall)
+        }
+    }
+    if (!report.fullPostedScope) return
+
+    report.checks.forEach { check ->
+        HiltechPanel(Modifier.fillMaxWidth()) {
+            val status = when (check.state) {
+                "PASS" -> hiltechText("اجتاز الفحص", "Passed")
+                "BLOCKED" -> hiltechText("مانع", "Blocked")
+                "REVIEW" -> hiltechText("تحتاج مراجعة", "Review needed")
+                else -> hiltechText("لم يتم التحقق", "Unverified")
+            }
+            HiltechKeyValue(
+                readinessCheckLabel(check.code),
+                check.count?.let { "$status · $it" } ?: status,
+            )
+        }
+    }
+}
+
+@Composable
+private fun readinessCheckLabel(code: String): String = when (code) {
+    "PERIOD_ENDED" -> hiltechText("انتهاء الفترة", "Period ended")
+    "POSTED_JOURNAL_INTEGRITY" -> hiltechText("سلامة قيود الفترة · عدد القيود المخالفة", "Journal integrity · invalid journals")
+    "RECORDED_ACTIVITY" -> hiltechText("الحركة المسجلة · عدد القيود", "Recorded activity · journals")
+    "PRIOR_JOURNAL_INTEGRITY" -> hiltechText("سلامة القيود السابقة · عدد الفترات المخالفة", "Prior journal integrity · affected periods")
+    "PERIOD_CONTINUITY" -> hiltechText("تسلسل الفترات المحاسبية", "Accounting period continuity")
+    "PRIOR_PERIOD_CLOSURES" -> hiltechText("الفترات السابقة · عدد الفترات المفتوحة", "Prior periods · open periods")
+    "POSTED_TRIAL_BALANCE" -> hiltechText("ميزان المراجعة المسجل · عدد العملات غير المتوازنة", "Recorded trial balance · unbalanced currencies")
+    "RECORDED_OPENING_BASIS" -> hiltechText("أساس الافتتاح · عدد العملات دون قيد افتتاح", "Opening basis · currencies without an opening journal")
+    "RECORDED_POSITION_EQUATION" -> hiltechText("معادلة المركز المالي · عدد العملات للمراجعة", "Financial position equation · currencies to review")
+    "RECORDED_CASH_CLASSIFICATION" -> hiltechText("تصنيف حركة النقد · عدد العملات للمراجعة", "Cash movement classification · currencies to review")
+    "PERIOD_END_INVENTORY" -> hiltechText("تقييم المخزون في نهاية الفترة", "Period-end inventory valuation")
+    "SUBLEDGER_COMPLETENESS" -> hiltechText("اكتمال الدفاتر الفرعية", "Subledger completeness")
+    else -> hiltechText("اعتماد إقفال الشركة", "Company close certification")
+}

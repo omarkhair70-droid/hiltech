@@ -1,0 +1,71 @@
+package com.hiltech.shared.core.finance
+
+import kotlinx.serialization.Serializable
+import kotlin.time.Instant
+
+@Serializable
+data class FinancePeriodReadinessCheckDto(
+    val code: String,
+    val state: String,
+    val count: Long? = null,
+)
+
+@Serializable
+data class FinancePeriodReadinessDto(
+    val organizationId: String,
+    val periodId: String,
+    val dateStart: String,
+    val dateEnd: String,
+    val periodState: String,
+    val observedAt: String,
+    val fullPostedScope: Boolean,
+    val journalCount: Long? = null,
+    val snapshotSha256: String? = null,
+    val checks: List<FinancePeriodReadinessCheckDto>,
+    val canCertifyCompleteClose: Boolean,
+)
+
+private val countedChecks = setOf(
+    "POSTED_JOURNAL_INTEGRITY", "RECORDED_ACTIVITY", "PRIOR_JOURNAL_INTEGRITY",
+    "PRIOR_PERIOD_CLOSURES", "POSTED_TRIAL_BALANCE", "RECORDED_OPENING_BASIS",
+    "RECORDED_POSITION_EQUATION", "RECORDED_CASH_CLASSIFICATION",
+)
+private val basicChecks = setOf("PERIOD_ENDED", "PERIOD_CONTINUITY")
+private val unverifiedChecks = setOf(
+    "PERIOD_END_INVENTORY", "SUBLEDGER_COMPLETENESS", "COMPANY_CLOSE_CERTIFICATION",
+)
+private val readinessStates = setOf("PASS", "BLOCKED", "REVIEW")
+private val snapshotDigest = Regex("[0-9a-f]{64}")
+
+internal fun financePeriodReadinessMatches(
+    report: FinancePeriodReadinessDto,
+    organizationId: String,
+    period: FinanceDeskPeriodDto,
+): Boolean {
+    if (!report.organizationId.equals(organizationId, ignoreCase = true) ||
+        !report.periodId.equals(period.id, ignoreCase = true) ||
+        report.dateStart != period.dateStart || report.dateEnd != period.dateEnd ||
+        report.periodState !in setOf("OPEN", "CLOSED") ||
+        !report.observedAt.endsWith("Z") || Instant.parseOrNull(report.observedAt) == null ||
+        report.canCertifyCompleteClose
+    ) return false
+
+    if (!report.fullPostedScope) {
+        return report.journalCount == null && report.snapshotSha256 == null &&
+            report.checks == listOf(FinancePeriodReadinessCheckDto("FULL_POSTED_SCOPE", "NOT_VERIFIED"))
+    }
+
+    val journalCount = report.journalCount ?: return false
+    if (journalCount < 0 || report.snapshotSha256?.matches(snapshotDigest) != true) return false
+    val checks = report.checks.associateBy { it.code }
+    if (checks.size != report.checks.size || checks.keys != countedChecks + basicChecks + unverifiedChecks) return false
+    val activity = checks.getValue("RECORDED_ACTIVITY")
+    if (activity.count != journalCount || activity.state != (if (journalCount == 0L) "REVIEW" else "PASS")) return false
+    return report.checks.all { check ->
+        when (check.code) {
+            in countedChecks -> check.count != null && check.count >= 0 && check.state in readinessStates
+            in basicChecks -> check.count == null && check.state in setOf("PASS", "BLOCKED")
+            else -> check.count == null && check.state == "NOT_VERIFIED"
+        }
+    }
+}

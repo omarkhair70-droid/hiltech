@@ -576,6 +576,22 @@ class FinanceAccountingDeskApiClient(private val api:HiltechApiClient,
             }
     }
 
+    suspend fun periodReadiness(
+        org: String,
+        period: FinanceDeskPeriodDto,
+        installation: String,
+    ): FinancePeriodReadinessDto {
+        require(financeLookupIdIsUuid(period.id))
+        return api.request(
+            HttpMethod.Get,
+            path(org) + "/period-readiness?periodId=${period.id}",
+            options = HiltechRequestOptions(installationId = installation),
+            decode = { json.decodeFromString(FinancePeriodReadinessDto.serializer(), it) },
+        ).also {
+            check(financePeriodReadinessMatches(it, org, period)) { "FINANCE_PERIOD_READINESS_SCOPE_MISMATCH" }
+        }
+    }
+
     suspend fun exposure(org:String,kind:String,offset:Int,installation:String):FinanceDeskExposureDto {
         require(kind in setOf("AP","AR") && offset in 0..1_000_000)
         val result=api.request(HttpMethod.Get,path(org)+"/exposure/$kind?offset=$offset",
