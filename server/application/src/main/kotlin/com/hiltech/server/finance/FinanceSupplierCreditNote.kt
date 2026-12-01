@@ -33,6 +33,7 @@ data class SupplierCreditNoteDto(
     val id: UUID, val responseId: UUID, val payableJournalId: UUID, val quantity: String, val currency: String,
     val netAmount: String, val taxAmount: String, val grossAmount: String, val reference: String, val lineReference: String,
     val state: String = "ACCOUNTING_REVIEW_REQUIRED",
+    val canRequestReview: Boolean = false, val reviewId: UUID? = null,
 )
 data class SupplierCreditNotePage(val organizationId: UUID, val sources: List<SupplierCreditNoteSourceDto>, val notes: List<SupplierCreditNoteDto>)
 data class RecordSupplierCreditNote(
@@ -44,6 +45,7 @@ data class RecordSupplierCreditNote(
 class FinanceSupplierCreditNoteService(
     private val jdbc: JdbcTemplate, private val authority: SupplierPaymentApprovalSource,
     private val commands: IdempotentCommandExecutor, private val audit: AuditEventWriter, private val clock: Clock,
+    private val review: SupplierCreditNoteReviewService,
 ) {
     private fun requireAuthority(actor: UUID,org: UUID) {
         if (!authority.authorized(actor,org,"preparer")) creditHidden()
@@ -58,12 +60,14 @@ class FinanceSupplierCreditNoteService(
                 r.getString("po_code"),r.getString("invoice_number"),r.getString("currency").trim(),r.getString("unit_code"),
                 r.getBigDecimal("promised_quantity").toPlainString(),r.getBigDecimal("remaining_quantity").toPlainString())
         },org)
-        val notes=jdbc.query("""SELECT * FROM finance_supplier_credit_note_intake WHERE organization_id=?
-            ORDER BY recorded_at DESC,id LIMIT 100""".trimIndent(),{ r,_ ->
-            SupplierCreditNoteDto(r.getObject("id",UUID::class.java),r.getObject("response_id",UUID::class.java),
+        val notes=jdbc.query("""SELECT n.*,v.id AS review_id FROM finance_supplier_credit_note_intake n
+            LEFT JOIN finance_supplier_credit_note_review v ON v.organization_id=n.organization_id AND v.credit_note_id=n.id
+            WHERE n.organization_id=? ORDER BY n.recorded_at DESC,n.id LIMIT 100""".trimIndent(),{ r,_ ->
+            review.annotate(actor,org,SupplierCreditNoteDto(r.getObject("id",UUID::class.java),r.getObject("response_id",UUID::class.java),
                 r.getObject("payable_journal_id",UUID::class.java),r.getBigDecimal("quantity").toPlainString(),r.getString("currency").trim(),
                 r.getBigDecimal("net_amount").toPlainString(),r.getBigDecimal("tax_amount").toPlainString(),
-                r.getBigDecimal("gross_amount").toPlainString(),r.getString("credit_note_reference"),r.getString("credit_note_line_reference"))
+                r.getBigDecimal("gross_amount").toPlainString(),r.getString("credit_note_reference"),r.getString("credit_note_line_reference")),
+                r.getObject("review_id",UUID::class.java),r.getObject("recorded_by",UUID::class.java))
         },org)
         return SupplierCreditNotePage(org,sources,notes)
     }

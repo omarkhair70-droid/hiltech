@@ -9,6 +9,7 @@ import com.hiltech.shared.core.service.PreventiveScheduleDto
 import com.hiltech.shared.core.warehouse.AssetRetirementDto
 import com.hiltech.shared.core.warehouse.SupplierReturnClaimDto
 import com.hiltech.shared.core.finance.SupplierPaymentDto
+import com.hiltech.shared.core.finance.SupplierCreditReviewDto
 import io.ktor.http.HttpMethod
 import kotlinx.serialization.json.Json
 
@@ -20,6 +21,13 @@ class ApprovalApiClient(
             explicitNulls = false
         },
 ) {
+    internal suspend fun supplierCreditReview(approvalId:String,installation:String):SupplierCreditReviewDto {
+        require(APPROVAL_ID_PATTERN.matches(approvalId))
+        return api.request(HttpMethod.Get,"/v1/supplier-credit-note-reviews/$approvalId",
+            options=HiltechRequestOptions(installationId=installation),
+            decode={json.decodeFromString(SupplierCreditReviewDto.serializer(),it)})
+    }
+
     internal suspend fun supplierPaymentReview(approvalId: String, installation: String): SupplierPaymentDto {
         require(APPROVAL_ID_PATTERN.matches(approvalId))
         return api.request(HttpMethod.Get, "/v1/supplier-payment-reviews/$approvalId",
