@@ -67,6 +67,12 @@ private val periodInventorySql = """
         JOIN roots r ON r.organization_id = f.organization_id AND r.movement_id = f.root_movement_id
         JOIN scope s ON s.organization_id = f.organization_id
         WHERE f.recorded_at <= s.observed_at
+    ), supplier_credits AS MATERIALIZED (
+        SELECT x.* FROM finance_supplier_credit_posted x
+        JOIN period_journals j ON j.organization_id=x.organization_id AND j.journal_id=x.id
+            AND j.journal_family='SUPPLIER_CREDIT'
+        JOIN movements m ON m.organization_id=x.organization_id AND m.id=x.dispatch_movement_id
+        JOIN roots r ON r.organization_id=x.organization_id AND r.movement_id=x.source_movement_id
     ), coverage_exceptions AS (
         SELECT m.id FROM movements m
         JOIN scope s ON s.organization_id = m.organization_id
@@ -78,6 +84,10 @@ private val periodInventorySql = """
             WHEN 'PURCHASE_VALUED' THEN r.movement_id IS NOT NULL
             WHEN 'SURPLUS_COST_POSTED' THEN r.movement_id IS NOT NULL
             WHEN 'COST_FLOW_ALLOCATED' THEN f.id IS NOT NULL
+            WHEN 'SUPPLIER_RETURN_CREDIT_POSTED' THEN m.quantity=(
+                SELECT sum(x.quantity) FROM supplier_credits x WHERE x.organization_id=m.organization_id
+                  AND x.dispatch_movement_id=m.id
+            )
             WHEN 'CONSUMPTION_COST_ALLOCATED' THEN f.id IS NOT NULL AND EXISTS (
                 SELECT 1 FROM finance_stock_project_consumption p JOIN period_journals j
                     ON j.organization_id = p.organization_id AND j.journal_id = p.journal_id
@@ -99,7 +109,11 @@ private val periodInventorySql = """
         WHERE m.movement_type IN ('TRANSFER', 'ISSUE', 'RETURN')
     ), spent AS (
         SELECT organization_id, source_movement_id, sum(quantity) AS quantity, sum(amount) AS amount
-        FROM flows GROUP BY organization_id, source_movement_id
+        FROM (
+            SELECT organization_id,source_movement_id,quantity,amount FROM flows
+            UNION ALL
+            SELECT organization_id,source_movement_id,quantity,carrying_amount FROM supplier_credits
+        ) used GROUP BY organization_id,source_movement_id
     ), layers AS (
         SELECT i.*, i.quantity - coalesce(u.quantity, 0) AS remaining_quantity,
             i.amount - coalesce(u.amount, 0) AS remaining_amount

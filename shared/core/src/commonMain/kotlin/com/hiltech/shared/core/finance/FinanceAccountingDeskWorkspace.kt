@@ -55,6 +55,7 @@ fun financeAccountingDeskWorkspace(client:FinanceAccountingDeskApiClient,identit
 private fun deskKind(kind:String):String=when(kind) {
     "AP" -> hiltechText("الموردون","Suppliers")
     "AR" -> hiltechText("العملاء","Customers")
+    "SUPPLIER_CREDIT" -> hiltechText("ترحيل إشعار دائن للمورد","Posted supplier credit")
     "AP_REVERSAL" -> hiltechText("عكس قيد مورد","Supplier reversal")
     "BALANCES" -> hiltechText("أرصدة الحسابات","Account balances")
     "PERIOD_READINESS" -> hiltechText("فحوصات إقفال الفترة","Period close checks")
@@ -413,6 +414,7 @@ private fun stockCostStateLabel(state:String):String=when(state){
     "ADJUSTMENT_COST_REQUIRED"->hiltechText("تقييم تسوية الجرد مطلوب","Adjustment value required")
     "SHORTAGE_COST_REQUIRED"->hiltechText("نقص جرد — يلزم تحديد التكلفة","Stocktake shortage — cost required")
     "SHORTAGE_COST_ALLOCATED"->hiltechText("تكلفة النقص مثبتة — غير مرحلة","Shortage cost allocated — not posted")
+    "SUPPLIER_RETURN_CREDIT_POSTED"->hiltechText("تكلفة المرتجع مرحلة بقيد الإشعار","Return cost posted with credit note")
     "SHORTAGE_COST_POSTED"->hiltechText("قيد نقص الجرد مرحّل","Stocktake shortage posted")
     "SURPLUS_COST_POSTED"->hiltechText("قيمة زيادة الجرد مرحلة","Stocktake surplus posted")
     "SURPLUS_VALUATION_REQUIRED"->hiltechText("زيادة جرد — يلزم تقييم مالي موثق","Stocktake surplus — documented valuation required")

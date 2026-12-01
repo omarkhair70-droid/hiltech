@@ -68,7 +68,7 @@ import kotlinx.serialization.json.Json
     val hasMore:Boolean,val totals:List<FinanceDeskExposureTotalDto>,val records:List<FinanceDeskExposureRowDto>,
     val isBankBalance:Boolean)
 
-private val deskSources=setOf("AP","AR","AP_REVERSAL")
+private val deskSources=setOf("AP","AR","AP_REVERSAL","SUPPLIER_CREDIT")
 private val expandedDeskSources=deskSources+financeSettlementTypes
 private val employeeDeskSources=expandedDeskSources+financeEmployeeSettlementTypes
 internal val payrollDeskSources=setOf("PAYROLL_ACCRUAL","PAYROLL_PAYMENT","PAYROLL_RETURN","PAYROLL_VOID")
@@ -143,7 +143,7 @@ internal fun financeDeskBalancesMatches(data:FinanceDeskBalancesDto,org:String,p
 @Serializable data class FinanceStockCostCoverageCountDto(val costState:String,val movementCount:Long)
 @Serializable data class FinanceStockCostCoveragePageDto(val organizationId:String,val offset:Int,val hasMore:Boolean,
     val counts:List<FinanceStockCostCoverageCountDto>,val records:List<FinanceStockCostCoverageRowDto>,val isClosingValuation:Boolean=false)
-internal val knownStockCostStates=setOf("OPENING_VALUED","PURCHASE_VALUED","COST_FLOW_ALLOCATED","CONSUMPTION_COST_ALLOCATED","CONSUMPTION_COST_POSTED","SHORTAGE_COST_ALLOCATED","SHORTAGE_COST_POSTED","SURPLUS_COST_POSTED")
+internal val knownStockCostStates=setOf("OPENING_VALUED","PURCHASE_VALUED","COST_FLOW_ALLOCATED","CONSUMPTION_COST_ALLOCATED","CONSUMPTION_COST_POSTED","SHORTAGE_COST_ALLOCATED","SHORTAGE_COST_POSTED","SURPLUS_COST_POSTED","SUPPLIER_RETURN_CREDIT_POSTED")
 internal val stockCostStates=knownStockCostStates+setOf("OPENING_COST_REQUIRED","PURCHASE_COST_REQUIRED","OTHER_RECEIPT_COST_REQUIRED",
     "CARRYING_ALLOCATION_REQUIRED","CONSUMPTION_COST_REQUIRED","ADJUSTMENT_COST_REQUIRED","UNSUPPORTED_MOVEMENT","COST_FLOW_SOURCE_CHANGED","SHORTAGE_COST_REQUIRED","SURPLUS_VALUATION_REQUIRED","ADJUSTMENT_SOURCE_UNVERIFIED")
 internal fun stocktakeCoverageSourceValid(r:FinanceStockCostCoverageRowDto):Boolean{
@@ -206,6 +206,7 @@ internal fun financeStockCoverageMatches(page:FinanceStockCostCoveragePageDto,or
             !r.sourceReference.isNullOrBlank()&&
             (when(r.costState){
                 "OPENING_VALUED"->r.movementType=="INITIALIZE_OPENING"&&r.flowId==null&&r.sourceMovementId==null
+                "SUPPLIER_RETURN_CREDIT_POSTED"->r.movementType=="SUPPLIER_RETURN"&&r.flowId==null&&r.sourceMovementId?.let(::financeLookupIdIsUuid)==true
                 "PURCHASE_VALUED"->r.movementType=="RECEIVE"&&r.purchaseOrderId!=null&&r.flowId==null&&r.sourceMovementId==null
                 "SURPLUS_COST_POSTED"->r.movementType=="ADJUSTMENT"&&r.flowId==null&&r.sourceMovementId==null&&r.adjustmentDelta?.startsWith("-")==false&&r.journalId==r.adjustmentJournalId
                 "COST_FLOW_ALLOCATED","CONSUMPTION_COST_ALLOCATED","CONSUMPTION_COST_POSTED","SHORTAGE_COST_ALLOCATED","SHORTAGE_COST_POSTED"->r.flowId?.let(::financeLookupIdIsUuid)==true&&

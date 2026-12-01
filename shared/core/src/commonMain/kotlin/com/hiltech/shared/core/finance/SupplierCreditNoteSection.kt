@@ -37,6 +37,7 @@ import kotlinx.serialization.Serializable
     val netAmount:String,val taxAmount:String,val grossAmount:String,val reference:String,val lineReference:String,
     val state:String,val canRequestReview:Boolean=false,val reviewId:String?=null,
     val canAttachProof:Boolean=false,val evidenceId:String?=null,
+    val postingState:String?=null,val posting:SupplierCreditPostingDto?=null,
 )
 internal const val SUPPLIER_CREDIT_REVIEW="FINANCE_SUPPLIER_CREDIT_NOTE_REVIEW"
 @Serializable internal data class RequestSupplierCreditReviewDto(val operationId:String,val evidenceId:String)
@@ -46,6 +47,13 @@ internal const val SUPPLIER_CREDIT_REVIEW="FINANCE_SUPPLIER_CREDIT_NOTE_REVIEW"
 )
 @Serializable internal data class SupplierCreditNotePageDto(
     val organizationId:String,val sources:List<SupplierCreditNoteSourceDto>,val notes:List<SupplierCreditNoteDto>,
+    val postingPeriods:List<SupplierCreditPeriodDto> = emptyList(),
+)
+@Serializable internal data class SupplierCreditPeriodDto(val id:String,val from:String,val through:String)
+@Serializable internal data class PostSupplierCreditDto(val operationId:String,val periodId:String)
+@Serializable internal data class SupplierCreditPostingDto(
+    val id:String,val noteId:String,val periodId:String,val payableJournalId:String,val currency:String,
+    val inventoryCredit:String,val taxCredit:String,val payableDebit:String,
 )
 @Serializable internal data class RecordSupplierCreditNoteDto(
     val operationId:String,val responseId:String,val payableJournalId:String,val quantity:String,
@@ -68,6 +76,7 @@ internal const val SUPPLIER_CREDIT_REVIEW="FINANCE_SUPPLIER_CREDIT_NOTE_REVIEW"
     var error by remember { mutableStateOf(false) }
     var pending by remember { mutableStateOf<RecordSupplierCreditNoteDto?>(null) }
     var pendingReview by remember { mutableStateOf<Pair<String,RequestSupplierCreditReviewDto>?>(null) }
+    var pendingPost by remember { mutableStateOf<Pair<String,PostSupplierCreditDto>?>(null) }
     var selected by remember { mutableStateOf("") }
     var quantity by remember { mutableStateOf("") }
     var net by remember { mutableStateOf("") }
@@ -102,18 +111,44 @@ internal const val SUPPLIER_CREDIT_REVIEW="FINANCE_SUPPLIER_CREDIT_NOTE_REVIEW"
             finally {busy=false}
         }
     }
+    fun post(input:Pair<String,PostSupplierCreditDto>) {
+        pendingPost=input;busy=true;error=false
+        scope.launch {
+            try {
+                val receipt=api.postSupplierCredit(org,input.first,input.second,device)
+                check(receipt.noteId==input.first && receipt.periodId==input.second.periodId && financeLookupIdIsUuid(receipt.id))
+                pendingPost=null;revision++
+            } catch(c:CancellationException){throw c}
+            catch(_:Exception){error=true}
+            finally {busy=false}
+        }
+    }
     HiltechPanel(Modifier.fillMaxWidth()) {
         Text(hiltechText("تسجيل المستند لا يخصم من الذمة ولا يرحل قيدًا محاسبيًا.","Document intake does not reduce the payable or post a journal."))
         if(error) {
             Text(hiltechText("تعذر قراءة أو حفظ الإشعار.","Credit note unavailable."))
-            OutlinedButton(enabled=!busy,onClick={pendingReview?.let(::requestReview)?:pending?.let(::submit)?:run{error=false;revision++}}){Text(hiltechText("إعادة المحاولة","Retry"))}
-            if(pending!=null || pendingReview!=null) OutlinedButton(enabled=!busy,onClick={pending=null;pendingReview=null;error=false;revision++}){Text(hiltechText("تحديث المصدر","Reload source"))}
+            OutlinedButton(enabled=!busy,onClick={pendingPost?.let(::post)?:pendingReview?.let(::requestReview)?:pending?.let(::submit)?:run{error=false;revision++}}){Text(hiltechText("إعادة المحاولة","Retry"))}
+            if(pending!=null || pendingReview!=null || pendingPost!=null) OutlinedButton(enabled=!busy,onClick={pending=null;pendingReview=null;pendingPost=null;error=false;revision++}){Text(hiltechText("تحديث المصدر","Reload source"))}
         }
         page?.let { p ->
-            val enabled=!busy && pending==null && pendingReview==null
+            val enabled=!busy && pending==null && pendingReview==null && pendingPost==null
             p.notes.forEach { note ->
                 key(note.id) {
                     CreditNoteTerms(note)
+                    if(note.postingState=="READY") {
+                        var period by remember { mutableStateOf("") }
+                        HiltechRecordPicker(hiltechText("الفترة المحاسبية المفتوحة","Open accounting period"),period,
+                            p.postingPeriods.map { HiltechRecordChoice(it.id,"${it.from} – ${it.through}") },
+                            {period=it},allowKnownReference=false,enabled=enabled)
+                        OutlinedButton(enabled=enabled && p.postingPeriods.any{it.id==period},onClick={
+                            post(note.id to PostSupplierCreditDto(newOperation(),period))
+                        }) {Text(hiltechText("ترحيل الإشعار الدائن","Post supplier credit"))}
+                    } else note.postingState?.let { Text(creditPostingState(it)) }
+                    note.posting?.let { receipt ->
+                        HiltechKeyValue(hiltechText("تخفيض ذمة المورد","Payable debit"),"${receipt.payableDebit} ${receipt.currency}")
+                        HiltechKeyValue(hiltechText("تخفيض المخزون","Inventory credit"),"${receipt.inventoryCredit} ${receipt.currency}")
+                        HiltechKeyValue(hiltechText("عكس الضريبة القابلة للاسترداد","Recoverable tax credit"),"${receipt.taxCredit} ${receipt.currency}")
+                    }
                     if(note.canAttachProof) FinanceArPdfUpload(evidenceApi,pickDocument,FinanceArPdfTarget.FINANCE_SUPPLIER_CREDIT_NOTE_PDF,
                         note.id,device,enabled,newOperation) { revision++ }
                     val proof=note.evidenceId
@@ -156,6 +191,7 @@ internal const val SUPPLIER_CREDIT_REVIEW="FINANCE_SUPPLIER_CREDIT_NOTE_REVIEW"
     HiltechKeyValue(hiltechText("الضريبة","Tax"),"${note.taxAmount} ${note.currency}")
     HiltechKeyValue(hiltechText("الإجمالي","Gross"),"${note.grossAmount} ${note.currency}")
     Text(when(note.state){
+        "POSTED"->hiltechText("مرحّل إلى الذمة والدفتر","Posted to payable and ledger")
         "LEGACY_APPROVAL_PROOF_REQUIRED"->hiltechText("الاعتماد السابق يتطلب مراجعة المستند","Previous approval requires document review")
         "APPROVED_UNPOSTED"->hiltechText("معتمد — لم يرحل","Approved — unposted")
         "PENDING"->hiltechText("بانتظار الاعتماد","Pending review")
@@ -257,4 +293,12 @@ internal fun SupplierCreditReview(
         }
         if (pending != null) OutlinedButton(enabled = !busy, onClick = reauthenticate) { Text(hiltechText("تجديد التحقق", "Reauthenticate")) }
     }
+}
+
+@Composable private fun creditPostingState(value:String)=when(value) {
+    "SEPARATE_OPERATOR_REQUIRED" -> hiltechText("يلزم مُرحّل مستقل عن المُعد والمراجع.","A separate accounting operator must post this note.")
+    "CARRYING_AMOUNT_REVIEW_REQUIRED" -> hiltechText("صافي الإشعار يختلف عن تكلفة المخزون المقيدة.","The credit net differs from recorded inventory cost.")
+    "TAX_BASIS_EXCEEDED" -> hiltechText("الضريبة تتجاوز المسجل بالفاتورة الأصلية.","Tax exceeds the original recorded recoverable tax.")
+    "AVAILABLE_PAYABLE_EXCEEDED" -> hiltechText("يتجاوز الإشعار الذمة المتاحة بعد المدفوعات.","The credit exceeds the payable remaining after payments.")
+    else -> hiltechText("يلزم إثبات تكلفة المرتجع ومعالجته المحاسبية قبل الترحيل.","The return needs a verified carrying and accounting basis before posting.")
 }

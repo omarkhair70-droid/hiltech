@@ -72,6 +72,10 @@ private val obligationBalancesSql = """
         FROM finance_settlement_gl_journal j JOIN periods p ON p.organization_id = j.organization_id AND p.id = j.period_id
         WHERE j.posted_at <= p.observed_at AND j.source_kind IN ('AP','AR')
             AND j.source_type IN ('BANK_ALLOCATION','BANK_VOID','CASH_VOUCHER')
+        UNION ALL
+        SELECT 'AP',j.currency,-(j.carrying_amount+j.tax_amount)
+        FROM finance_supplier_credit_posted j JOIN periods p ON p.organization_id=j.organization_id AND p.id=j.period_id
+        WHERE j.posted_at<=p.observed_at
     )
     SELECT kind, currency, sum(amount) FROM moves GROUP BY kind, currency
 """.trimIndent()

@@ -249,6 +249,10 @@ internal class FinanceAccountingDeskReadStore(private val jdbc: JdbcTemplate) {
             FROM period_scope s JOIN finance_ap_journal_reversal j
                 ON j.organization_id=s.org AND j.target_period_id=s.period
             JOIN finance_ap_journal_reversal_line l ON l.reversal_id=j.id AND l.organization_id=s.org
+            UNION ALL
+            SELECT 'SUPPLIER_CREDIT',j.id,j.posted_at,j.currency,l.line_number,l.gl_account_id,l.side,l.amount,s.current_period
+            FROM period_scope s JOIN finance_supplier_credit_posted j ON j.organization_id=s.org AND j.period_id=s.period
+            JOIN finance_supplier_credit_posted_line l ON l.organization_id=s.org AND l.journal_id=j.id
             ${if(includeSettlements) """
             UNION ALL
             SELECT j.source_type,j.id,j.posted_at,j.currency,l.line_number,l.gl_account_id,l.side,l.amount,s.current_period

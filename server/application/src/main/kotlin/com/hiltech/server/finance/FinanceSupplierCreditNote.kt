@@ -35,8 +35,12 @@ data class SupplierCreditNoteDto(
     val state: String = "ACCOUNTING_REVIEW_REQUIRED",
     val canRequestReview: Boolean = false, val reviewId: UUID? = null,
     val canAttachProof: Boolean = false, val evidenceId: UUID? = null,
+    val postingState: String? = null, val posting: SupplierCreditPostingReceipt? = null,
 )
-data class SupplierCreditNotePage(val organizationId: UUID, val sources: List<SupplierCreditNoteSourceDto>, val notes: List<SupplierCreditNoteDto>)
+data class SupplierCreditNotePage(
+    val organizationId: UUID, val sources: List<SupplierCreditNoteSourceDto>, val notes: List<SupplierCreditNoteDto>,
+    val postingPeriods: List<SupplierCreditPeriod> = emptyList(),
+)
 data class RecordSupplierCreditNote(
     val operationId: UUID, val responseId: UUID, val payableJournalId: UUID, val quantity: String,
     val netAmount: String, val taxAmount: String, val reference: String, val lineReference: String,
@@ -47,6 +51,7 @@ class FinanceSupplierCreditNoteService(
     private val jdbc: JdbcTemplate, private val authority: SupplierPaymentApprovalSource,
     private val commands: IdempotentCommandExecutor, private val audit: AuditEventWriter, private val clock: Clock,
     private val review: SupplierCreditNoteReviewService,
+    private val posting: FinanceSupplierCreditPosting,
 ) {
     private fun requireAuthority(actor: UUID,org: UUID) {
         if (!authority.authorized(actor,org,"preparer")) creditHidden()
@@ -54,8 +59,10 @@ class FinanceSupplierCreditNoteService(
 
     @Transactional(readOnly=true)
     fun page(actor: UUID,org: UUID): SupplierCreditNotePage {
-        requireAuthority(actor,org)
-        val sources=jdbc.query("""SELECT * FROM finance_supplier_credit_note_source WHERE organization_id=?
+        val canPrepare=authority.authorized(actor,org,"preparer")
+        val canPost=posting.canOperate(actor,org)
+        if(!canPrepare && !canPost) creditHidden()
+        val sources=if(!canPrepare) emptyList() else jdbc.query("""SELECT * FROM finance_supplier_credit_note_source WHERE organization_id=?
             AND remaining_quantity>0 ORDER BY response_id LIMIT 100""".trimIndent(),{ r,_ ->
             SupplierCreditNoteSourceDto(r.getObject("response_id",UUID::class.java),r.getObject("payable_journal_id",UUID::class.java),
                 r.getString("po_code"),r.getString("invoice_number"),r.getString("currency").trim(),r.getString("unit_code"),
@@ -64,13 +71,19 @@ class FinanceSupplierCreditNoteService(
         val notes=jdbc.query("""SELECT n.*,v.id AS review_id FROM finance_supplier_credit_note_intake n
             LEFT JOIN finance_supplier_credit_note_review v ON v.organization_id=n.organization_id AND v.credit_note_id=n.id
             WHERE n.organization_id=? ORDER BY n.recorded_at DESC,n.id LIMIT 100""".trimIndent(),{ r,_ ->
-            review.annotate(actor,org,SupplierCreditNoteDto(r.getObject("id",UUID::class.java),r.getObject("response_id",UUID::class.java),
+            val entry=review.annotate(actor,org,SupplierCreditNoteDto(r.getObject("id",UUID::class.java),r.getObject("response_id",UUID::class.java),
                 r.getObject("payable_journal_id",UUID::class.java),r.getBigDecimal("quantity").toPlainString(),r.getString("currency").trim(),
                 r.getBigDecimal("net_amount").toPlainString(),r.getBigDecimal("tax_amount").toPlainString(),
                 r.getBigDecimal("gross_amount").toPlainString(),r.getString("credit_note_reference"),r.getString("credit_note_line_reference")),
                 r.getObject("review_id",UUID::class.java),r.getObject("recorded_by",UUID::class.java))
+            val posted=posting.receipt(org,entry.id)
+            when {
+                posted!=null -> entry.copy(state="POSTED",posting=posted)
+                canPost && entry.state=="APPROVED_UNPOSTED" -> entry.copy(postingState=posting.eligibility(actor,org,entry.id))
+                else -> entry
+            }
         },org)
-        return SupplierCreditNotePage(org,sources,notes)
+        return SupplierCreditNotePage(org,sources,notes,if(canPost) posting.periods(org) else emptyList())
     }
 
     @Transactional
