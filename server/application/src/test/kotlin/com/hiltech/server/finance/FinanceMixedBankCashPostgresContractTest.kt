@@ -535,7 +535,7 @@ class FinanceMixedBankCashPostgresContractTest {
        // the allocated obligation; allocation does not invent a cash GL journal.
        val desk=FinanceAccountingDeskReadStore(jdbc)
        val report=desk.ledger(org,period,0)
-       assertEquals(listOf("AP","AR","AP_REVERSAL"),report.includedSources)
+       assertEquals(listOf("AP","AR","AP_REVERSAL","SUPPLIER_CREDIT","SUPPLIER_PAYMENT_RETURN"),report.includedSources)
        assertEquals(false,report.isCompanyWideTrialBalance)
        assertEquals(journal,report.journals.single().id)
        assertEquals(2,report.journals.single().lines.size)

@@ -23,6 +23,13 @@ class ApprovalApiClient(
             explicitNulls = false
         },
 ) {
+    internal suspend fun finalPayScopeReview(id: String, installation: String): com.hiltech.shared.core.payroll.PayrollFinalPayScopeReviewDto {
+        require(APPROVAL_ID_PATTERN.matches(id))
+        return api.request(HttpMethod.Get, "/v1/payroll/final-pay-scope-reviews/$id",
+            options = HiltechRequestOptions(installationId = installation),
+            decode = { json.decodeFromString(com.hiltech.shared.core.payroll.PayrollFinalPayScopeReviewDto.serializer(), it) })
+    }
+
     internal suspend fun supplierBankReturnReview(id:String,installation:String):SupplierBankReturnDto {
         require(APPROVAL_ID_PATTERN.matches(id))
         return api.request(HttpMethod.Get,"/v1/supplier-bank-return-reviews/$id",

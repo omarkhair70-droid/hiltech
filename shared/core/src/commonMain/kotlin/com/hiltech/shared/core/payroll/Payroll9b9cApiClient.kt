@@ -151,13 +151,33 @@ class Payroll9b9cApiClient(
     suspend fun finalPayReadiness(
         offboardingCaseId: String,
         installationId: String,
-    ): PayrollFinalPayReadinessDto =
-        api.request(
+    ): PayrollFinalPayReadinessDto {
+        require(finalPayUuid(offboardingCaseId))
+        return api.request(
             method = HttpMethod.Get,
             path = "/v1/payroll/offboarding/" + offboardingCaseId + "/final-pay-readiness",
             options = HiltechRequestOptions(installationId = installationId),
             decode = { json.decodeFromString(PayrollFinalPayReadinessDto.serializer(), it) },
         )
+    }
+
+    suspend fun finalPayScopes(periodId: String, installationId: String): PayrollFinalPayScopesDto {
+        require(finalPayUuid(periodId))
+        return api.request(HttpMethod.Get, "/v1/payroll/periods/$periodId/final-pay-scopes",
+            options = HiltechRequestOptions(installationId = installationId),
+            decode = { json.decodeFromString(PayrollFinalPayScopesDto.serializer(), it) })
+    }
+
+    suspend fun requestFinalPayScope(
+        periodId: String, request: PayrollFinalPayScopeRequestDto, installationId: String,
+    ): PayrollFinalPayScopesDto {
+        require(finalPayUuid(periodId) && finalPayUuid(request.operationId) && finalPayUuid(request.caseId) &&
+            finalPayUuid(request.documentId) && request.caseVersion > 0)
+        return api.request(HttpMethod.Post, "/v1/payroll/periods/$periodId/final-pay-scopes",
+            options = HiltechRequestOptions(installationId = installationId, idempotencyKey = request.operationId),
+            requestBody = json.encodeToString(PayrollFinalPayScopeRequestDto.serializer(), request),
+            decode = { json.decodeFromString(PayrollFinalPayScopesDto.serializer(), it) })
+    }
 
     suspend fun ownPayslips(
         organizationId: String,

@@ -466,6 +466,7 @@ private fun CompanyReviewSetupWorkspace(
 
 @Composable
 private fun workflowLabel(workflow: String): String = when (workflow) {
+    "PAYROLL_FINAL_PAY_SCOPE" -> hiltechText("اعتماد نطاق مستحقات نهاية الخدمة", "Final pay scope approval")
     "PAYROLL_SOURCE" -> hiltechText("مراجعة مدخلات الرواتب", "Payroll input review")
     "PAYROLL_RUN" -> hiltechText("اعتماد كشف الرواتب", "Payroll run approval")
     "FINANCE_PAYROLL_RESULT" -> hiltechText("مراجعة نتائج صرف الرواتب", "Payroll disbursement review")

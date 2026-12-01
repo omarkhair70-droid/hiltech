@@ -12,6 +12,8 @@ enum class CompanyReviewWorkflow(
 ) {
     PAYROLL_SOURCE("PAYROLL_SOURCE_REVIEW", "PAYROLL_SOURCE_REVIEWER", "PAYROLL_SOURCE_RECORD",
         "payroll_authority_binding", "capability", "valid_from", "valid_until"),
+    PAYROLL_FINAL_PAY_SCOPE("PAYROLL_FINAL_PAY_SCOPE_REVIEW", "PAYROLL_FINAL_PAY_SCOPE_REVIEWER", "PAYROLL_FINAL_PAY_SCOPE",
+        "payroll_authority_binding", "capability", "valid_from", "valid_until"),
     FINANCE_PAYROLL_RESULT("FINANCE_PAYROLL_RESULT_REVIEW", "FINANCE_PAYROLL_RESULT_REVIEWER", "FINANCE_PAYROLL_RESULT",
         "finance_payroll_authority_binding", "authority_key", "effective_from", "effective_to"),
     PAYROLL_RUN("PAYROLL_RUN_REVIEW", "PAYROLL_RUN_REVIEWER", "PAYROLL_RUN_VERSION",
