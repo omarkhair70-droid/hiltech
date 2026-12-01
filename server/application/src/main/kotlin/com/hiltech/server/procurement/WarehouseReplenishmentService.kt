@@ -48,6 +48,11 @@ data class WarehouseReplenishmentReceipt(
     val requirement: WarehouseReplenishmentView, val replayed: Boolean,
 )
 
+data class WarehouseReplenishmentStockSource(
+    val organizationId: UUID, val storageLocationId: UUID, val storageLocationVersion: Long,
+    val stockItemId: UUID, val stockItemVersion: Long, val unitCode: String, val visibleFreeQuantity: String?,
+)
+
 /**
  * Typed S01 Warehouse replenishment. Same immutable procurement requirement
  * root, transitions and RFQ/PO pipeline, but no fabricated WorkOrder/project.
@@ -70,6 +75,15 @@ class WarehouseReplenishmentService @Autowired constructor(
     @Value("\${hiltech.procurement.warehouse-replenishment.enabled:false}")
     private val warehouseEnabled: Boolean = false,
 ) {
+    fun stockSource(actor: UUID, locationId: UUID, itemId: UUID): WarehouseReplenishmentStockSource {
+        available()
+        val location = allowedLocation(actor, locationId, null)
+        val item = checkedItem(location, itemId)
+        val current = assess(actor, location, item, BigDecimal.ONE, clock.instant())
+        return WarehouseReplenishmentStockSource(location.organizationId, locationId, location.version,
+            item.id, item.version, item.baseUnitCode, current.free?.toPlainString())
+    }
+
     fun create(ctx: ProcurementDraftContext, storageLocationId: UUID,
                req: CreateWarehouseReplenishmentRequest): WarehouseReplenishmentReceipt {
         available()

@@ -37,11 +37,33 @@ data class ReviseWarehouseReplenishmentDto(
     val quantity: String, val unitCode: String, val justification: String,
 )
 
+@Serializable
+data class WarehouseReplenishmentStockSourceDto(
+    val organizationId: String, val storageLocationId: String, val storageLocationVersion: Long,
+    val stockItemId: String, val stockItemVersion: Long, val unitCode: String, val visibleFreeQuantity: String? = null,
+)
+
+internal fun warehouseReplenishmentQuantityValid(value: String, serialized: Boolean = false): Boolean =
+    value.matches(Regex("[0-9]{1,12}(\\.[0-9]{1,6})?")) && value.any { it in '1'..'9' } &&
+        (!serialized || value.substringAfter('.', "").all { it == '0' })
+
 /** Real Warehouse source, same authenticated command transport as procurement. */
 class WarehouseReplenishmentApiClient(
     private val api: HiltechApiClient,
     private val json: Json = Json { ignoreUnknownKeys = true; explicitNulls = false },
 ) {
+    suspend fun stockSource(
+        organizationId: String, locationId: String, itemId: String, installationId: String,
+    ): WarehouseReplenishmentStockSourceDto = get(
+        "/v1/warehouse/storage-locations/" + uuid(locationId) +
+            "/purchase-requirements/stock-source?stockItemId=" + uuid(itemId),
+        installationId, WarehouseReplenishmentStockSourceDto.serializer(),
+    ).also {
+        check(it.organizationId == organizationId && it.storageLocationId == locationId && it.stockItemId == itemId &&
+            it.storageLocationVersion > 0 && it.stockItemVersion > 0 && it.unitCode.isNotBlank() &&
+            (it.visibleFreeQuantity == null || it.visibleFreeQuantity.matches(Regex("[0-9]+(\\.[0-9]+)?"))))
+    }
+
     suspend fun create(locationId: String, request: CreateWarehouseReplenishmentDto,
                        installationId: String): WarehouseReplenishmentReceiptDto =
         post("/v1/warehouse/storage-locations/" + uuid(locationId) + "/purchase-requirements",

@@ -9,6 +9,7 @@ import org.springframework.web.bind.annotation.GetMapping
 import org.springframework.web.bind.annotation.PathVariable
 import org.springframework.web.bind.annotation.PostMapping
 import org.springframework.web.bind.annotation.RequestBody
+import org.springframework.web.bind.annotation.RequestParam
 import org.springframework.web.bind.annotation.RestController
 import java.util.UUID
 
@@ -26,6 +27,10 @@ class WarehouseReplenishmentController(
     @GetMapping("/v1/warehouse/storage-locations/{locationId}/purchase-requirements")
     fun list(servlet: HttpServletRequest, @PathVariable locationId: UUID) =
         replenishment.list(servlet.actor(), locationId)
+
+    @GetMapping("/v1/warehouse/storage-locations/{locationId}/purchase-requirements/stock-source")
+    fun stockSource(servlet: HttpServletRequest, @PathVariable locationId: UUID, @RequestParam stockItemId: UUID) =
+        replenishment.stockSource(servlet.actor(), locationId, stockItemId)
 
     @GetMapping("/v1/warehouse-replenishment/{id}")
     fun detail(servlet: HttpServletRequest, @PathVariable id: UUID) =

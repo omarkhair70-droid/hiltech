@@ -11,6 +11,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -21,6 +22,8 @@ import androidx.compose.ui.unit.dp
 import com.hiltech.shared.core.warehouse.StockItemDto
 import com.hiltech.shared.core.warehouse.StorageLocationDto
 import com.hiltech.shared.core.warehouse.WarehouseApiClient
+import com.hiltech.shared.core.design.hiltechText
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 /**
@@ -52,6 +55,18 @@ fun WarehouseReplenishmentSection(
     var reason by remember(organizationId) { mutableStateOf("") }
     var itemSearch by remember(organizationId) { mutableStateOf("") }
     var createOp by remember(organizationId) { mutableStateOf<String?>(null) }
+    var stockSource by remember(organizationId, installationId, selectedLocation, selectedItem) {
+        mutableStateOf<WarehouseReplenishmentStockSourceDto?>(null)
+    }
+    LaunchedEffect(api, organizationId, installationId, selectedLocation, selectedItem) {
+        val location = selectedLocation ?: return@LaunchedEffect
+        val item = selectedItem ?: return@LaunchedEffect
+        stockSource = try {
+            api.stockSource(organizationId, location.storageLocationId, item.id, installationId)
+                .takeIf { it.storageLocationVersion == location.version && it.stockItemVersion == item.version && it.unitCode == item.baseUnitCode }
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) { null }
+    }
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("Warehouse replenishment", style = MaterialTheme.typography.titleLarge)
@@ -132,7 +147,8 @@ fun WarehouseReplenishmentSection(
             }
             OutlinedTextField(value = qty, onValueChange = {
                 qty = it; createOp = null
-            }, label = { Text("Quantity (canonical unit)") })
+            }, label = { Text("Quantity (canonical unit)") },
+                isError = qty.isNotBlank() && !warehouseReplenishmentQuantityValid(qty, selectedItem?.serialized == true))
             selectedItem?.let { Text("Unit: " + it.baseUnitCode + " · source version " +
                 it.version, style = MaterialTheme.typography.bodySmall) }
             OutlinedTextField(value = reason, onValueChange = {
@@ -141,8 +157,12 @@ fun WarehouseReplenishmentSection(
             val location = selectedLocation
             val item = selectedItem
             if (location != null && item != null) {
+                val free = stockSource?.visibleFreeQuantity
+                Text(if (free != null) hiltechText("المتاح حسب المصدر الحالي · ", "Free stock according to the current source · ") +
+                    free + " " + item.baseUnitCode else hiltechText("الرصيد المتاح غير مؤكد.", "Available stock is unverified."),
+                    style = MaterialTheme.typography.bodySmall)
                 OutlinedButton(enabled = !busy &&
-                    qty.toDoubleOrNull()?.let { it > 0 } == true &&
+                    warehouseReplenishmentQuantityValid(qty, item.serialized) &&
                     reason.trim().length in 12..500, onClick = {
                     busy = true
                     error = null
@@ -249,12 +269,12 @@ private fun WarehouseReplenishmentRequestCard(
             if (draft.canRevise) {
                 OutlinedTextField(value = editQty, onValueChange = {
                     editQty = it; actionOp = null
-                }, label = { Text("Revised quantity") })
+                }, label = { Text("Revised quantity") }, isError = editQty.isNotBlank() && !warehouseReplenishmentQuantityValid(editQty))
                 OutlinedTextField(value = editReason, onValueChange = {
                     editReason = it; actionOp = null
                 }, label = { Text("Revised justification") })
                 OutlinedButton(enabled = !busy &&
-                    editQty.toDoubleOrNull()?.let { it > 0 } == true &&
+                    warehouseReplenishmentQuantityValid(editQty) &&
                     editReason.trim().length in 12..500, onClick = {
                     act("revise") { op ->
                         val location = warehouseApi.storageLocation(
