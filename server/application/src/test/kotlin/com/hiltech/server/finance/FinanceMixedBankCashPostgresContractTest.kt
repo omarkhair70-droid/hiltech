@@ -1,5 +1,6 @@
 package com.hiltech.server.finance
 
+import com.hiltech.server.approval.ApprovalPersistencePort
 import org.flywaydb.core.Flyway
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotEquals
@@ -9,12 +10,15 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
+import org.mockito.Mockito.mock
 import org.springframework.dao.DataIntegrityViolationException
+import org.springframework.mock.env.MockEnvironment
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.jdbc.datasource.SingleConnectionDataSource
 import java.math.BigDecimal
 import java.nio.file.Path
 import java.sql.DriverManager
+import java.time.Clock
 import java.time.LocalDate
 import java.time.OffsetDateTime
 import java.time.ZoneOffset
@@ -187,6 +191,17 @@ class FinanceMixedBankCashPostgresContractTest {
        val issuanceProposal=UUID.randomUUID()
        val invoiceEvidence=evidence(
          "FINANCE_AR_ISSUED_INVOICE",candidate,"e".repeat(64))
+       val staleInvoiceEvidence=evidence(
+         "FINANCE_AR_ISSUED_INVOICE",candidate,"f".repeat(64))
+       insert("INSERT INTO finance_ar_document_source_binding(evidence_id,source_sha256) VALUES(?,?),(?,?)",
+         invoiceEvidence,commercialSha,staleInvoiceEvidence,"9".repeat(64))
+       val approvalPersistence=mock(ApprovalPersistencePort::class.java)
+       val issuanceSubject=FinanceArInvoiceIssuanceApprovalSubject(jdbc,approvalPersistence,
+         mock(FinanceClientAwardSourceService::class.java),MockEnvironment(),Clock.systemUTC())
+       assertTrue(issuanceSubject.documentReady(org,candidate,invoiceEvidence))
+       assertFalse(issuanceSubject.documentReady(org,candidate,staleInvoiceEvidence))
+       assertFalse(issuanceSubject.documentReady(customer,candidate,invoiceEvidence))
+       assertFalse(issuanceSubject.documentReady(org,UUID.randomUUID(),invoiceEvidence))
        val invoicePolicy="FINANCE_AR_ISSUANCE_REVIEW"
        val issuedInvoice=UUID.randomUUID()
        insert("""INSERT INTO finance_ar_invoice_issuance_proposal(

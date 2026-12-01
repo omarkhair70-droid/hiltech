@@ -470,6 +470,8 @@ fun financeEvidenceReadNativeWorkspace(
                     newOperationId = newOperationId,
                     handoff = handoff,
                     onHandoffConsumed = { handoff = null },
+                    documentEvidenceApi = financingEvidence,
+                    pickDocument = pickFinancingDocument,
                 )
             }
 

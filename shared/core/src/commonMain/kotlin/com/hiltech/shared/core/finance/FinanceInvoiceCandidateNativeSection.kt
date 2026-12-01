@@ -18,6 +18,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.hiltech.shared.core.evidence.EvidenceApiClient
+import com.hiltech.shared.core.procurement.ServiceSelectedFile
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
@@ -88,7 +90,8 @@ suspend fun financeCreateInvoiceCandidate(apis:FinanceEvidenceReadApis,org:Strin
 
 @Composable
 fun FinanceInvoiceCandidateSection(identityId:String,org:String,install:String,apis:FinanceEvidenceReadApis,
-    newOperationId:()->String,onUseCandidate:(String)->Unit) {
+    newOperationId:()->String, evidenceApi: EvidenceApiClient? = null,
+    pickDocument: (suspend () -> ServiceSelectedFile?)? = null, onUseCandidate:(String)->Unit) {
     key(identityId,org,install) {
         val scope=rememberCoroutineScope()
         var expanded by remember {mutableStateOf(false)}
@@ -174,6 +177,13 @@ fun FinanceInvoiceCandidateSection(identityId:String,org:String,install:String,a
             Text("2. مستند الاستحقاق وقيمة الفاتورة",style=MaterialTheme.typography.titleSmall)
             OutlinedTextField(value=draft.opportunityId,onValueChange={change(draft.copy(opportunityId=it.trim()))},
                 label={Text("معرّف الفرصة التجارية المعتمدة")},enabled=editable,modifier=Modifier.fillMaxWidth())
+            val billingSource = draft.opportunityId
+            FinanceArPdfUpload(evidenceApi, pickDocument, FinanceArPdfTarget.FINANCE_CLIENT_BILLING_MILESTONE,
+                billingSource, install, editable && !evidenceLoading, newOperationId) { readyId ->
+                if (draft.opportunityId == billingSource && !busy && result == null) {
+                    change(draft.copy(evidenceId = readyId))
+                }
+            }
             OutlinedTextField(value=draft.evidenceId,onValueChange={change(draft.copy(evidenceId=it.trim()))},
                 label={Text("معرّف مستند استحقاق الفوترة")},enabled=editable,modifier=Modifier.fillMaxWidth())
             OutlinedButton(enabled=editable && !evidenceLoading &&

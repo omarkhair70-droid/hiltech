@@ -445,6 +445,8 @@ fun FinanceReviewPreparationSection(
     newOperationId: () -> String,
     handoff: FinanceReviewHandoff? = null,
     onHandoffConsumed: () -> Unit = {},
+    documentEvidenceApi: com.hiltech.shared.core.evidence.EvidenceApiClient? = null,
+    pickDocument: (suspend () -> com.hiltech.shared.core.procurement.ServiceSelectedFile?)? = null,
 ) {
     // A keyed state means an account/company/installation switch removes any
     // outstanding request, source evidence, error and in-memory draft.
@@ -596,7 +598,8 @@ fun FinanceReviewPreparationSection(
             style = MaterialTheme.typography.bodySmall,
         )
         if (!preparing && !requestingReview && !refreshing && prepared==null) {
-            FinanceInvoiceCandidateSection(identityId,organizationId,installationId,apis,newOperationId) { candidate ->
+            FinanceInvoiceCandidateSection(identityId, organizationId, installationId, apis, newOperationId,
+                documentEvidenceApi, pickDocument) { candidate ->
                 selectedCandidate=candidate
                 kind=FinanceReviewKind.INVOICE_ISSUANCE_PREPARE
             }
@@ -818,6 +821,19 @@ fun FinanceReviewPreparationSection(
             )
         }
         if (kind == FinanceReviewKind.INVOICE_ISSUANCE_PREPARE || kind == FinanceReviewKind.EMPLOYEE_SETTLEMENT || journal) {
+            if (kind == FinanceReviewKind.INVOICE_ISSUANCE_PREPARE) {
+                val candidateId = draft.sourceId
+                key(identityId, organizationId) {
+                    FinanceArPdfUpload(documentEvidenceApi, pickDocument, FinanceArPdfTarget.FINANCE_AR_ISSUED_INVOICE,
+                        candidateId, installationId, editable, newOperationId) { readyId ->
+                        if (kind == FinanceReviewKind.INVOICE_ISSUANCE_PREPARE && draft.sourceId == candidateId &&
+                            !preparing && !requestingReview && !refreshing && prepared == null) {
+                            draft = draft.copy(documentEvidenceId = readyId)
+                            resetForFormChange()
+                        }
+                    }
+                }
+            }
             OutlinedTextField(
                 value = draft.documentEvidenceId,
                 onValueChange = { draft = draft.copy(documentEvidenceId = it.trim()); resetForFormChange() },

@@ -109,6 +109,7 @@ class FinanceArInvoiceCandidateService @org.springframework.beans.factory.annota
             SELECT EXISTS(
               SELECT 1 FROM evidence e
               JOIN evidence_upload_session s ON s.evidence_id=e.id
+              LEFT JOIN finance_ar_document_source_binding b ON b.evidence_id=e.id
               WHERE e.id=? AND e.organization_id=?
                 AND e.target_type='FINANCE_CLIENT_BILLING_MILESTONE'
                 AND e.target_id=?
@@ -117,9 +118,10 @@ class FinanceArInvoiceCandidateService @org.springframework.beans.factory.annota
                 AND e.object_key_ref IS NOT NULL
                 AND e.sha256=s.expected_sha256
                 AND e.size_bytes=s.expected_size_bytes
+                AND (b.evidence_id IS NULL OR b.source_sha256=?)
             )
             """.trimIndent(),Boolean::class.java,
-            request.billingMilestoneEvidenceId,org,opportunity,
+            request.billingMilestoneEvidenceId,org,opportunity,released.sourceFingerprintSha256,
         )==true
         if(!verified) unavailable()
         val draftId=UUID.nameUUIDFromBytes(
@@ -205,6 +207,13 @@ class FinanceArInvoiceCandidateService @org.springframework.beans.factory.annota
             ) },id,org,
         ).singleOrNull() ?: unavailable()
     }
+    internal fun billingDocumentSource(actor: UUID, org: UUID, opportunity: UUID): String {
+        requireFinance(actor, org)
+        if (!environment.getProperty("hiltech.finance.receivables.canonical-billing-evidence-ready",
+                Boolean::class.java, false)) unavailable()
+        return award.detail(actor, org, opportunity).sourceFingerprintSha256
+    }
+
     private fun requireFinance(actor: UUID, org: UUID) {
         if (!environment.getProperty("hiltech.finance.receivables.invoice-candidate.enabled", Boolean::class.java, false)) unavailable()
         val property = "hiltech.finance.receivables.invoice-candidate.preparer-authority-key"

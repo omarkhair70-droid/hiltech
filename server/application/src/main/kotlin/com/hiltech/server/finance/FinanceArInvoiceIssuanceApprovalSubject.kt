@@ -53,6 +53,8 @@ class FinanceArInvoiceIssuanceApprovalSubject(
             SELECT EXISTS(
               SELECT 1 FROM evidence e
               JOIN evidence_upload_session u ON u.evidence_id=e.id
+              JOIN finance_ar_invoice_candidate c ON c.organization_id=e.organization_id AND c.id=e.target_id
+              LEFT JOIN finance_ar_document_source_binding b ON b.evidence_id=e.id
               WHERE e.id=? AND e.organization_id=?
                 AND e.target_type='FINANCE_AR_ISSUED_INVOICE'
                 AND e.target_id=? AND e.storage_state='READY'
@@ -62,6 +64,7 @@ class FinanceArInvoiceIssuanceApprovalSubject(
                 AND e.content_type='application/pdf'
                 AND e.classification_code='HIGHLY_RESTRICTED'
                 AND e.client_visibility_mode='INTERNAL_ONLY'
+                AND (b.evidence_id IS NULL OR b.source_sha256=c.commercial_source_sha256)
             )
             """.trimIndent(),Boolean::class.java,evidenceId,org,candidate,
         )==true

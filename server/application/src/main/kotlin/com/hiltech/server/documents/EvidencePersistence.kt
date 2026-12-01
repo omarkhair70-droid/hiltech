@@ -347,6 +347,12 @@ interface EvidencePersistencePort {
         throw UnsupportedOperationException("Service delivery Evidence requires its canonical persistence adapter.")
     }
 
+    fun insertFinanceArDocumentReservation(value: PrivateDocumentEvidenceReservationInsert, sourceSha256: String) {
+        throw UnsupportedOperationException("Finance AR Evidence requires its canonical persistence adapter.")
+    }
+
+    fun financeArDocumentSourceSha256(evidenceId: UUID): String? = null
+
     fun insertSupplierTechnicalReservation(value: PrivateDocumentEvidenceReservationInsert) {
         throw UnsupportedOperationException("Supplier technical Evidence requires its canonical persistence adapter.")
     }

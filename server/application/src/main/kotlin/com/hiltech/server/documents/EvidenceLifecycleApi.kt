@@ -143,6 +143,7 @@ class EvidenceLifecycleService @org.springframework.beans.factory.annotation.Aut
     private val supplierTechnicalDocumentTargetProvider: ObjectProvider<SupplierTechnicalDocumentEvidenceTargetPort>? = null,
     private val financingEvidenceTargetProvider: ObjectProvider<FinanceFinancingEvidenceTargetPort>? = null,
     private val stocktakeValuationTargetProvider: ObjectProvider<FinanceStocktakeValuationTargetPort>? = null,
+    private val financeArDocumentTargetProvider: ObjectProvider<FinanceArDocumentEvidenceTargetPort>? = null,
 ) {
     fun reserve(
         actorIdentityId: UUID,
@@ -197,6 +198,10 @@ class EvidenceLifecycleService @org.springframework.beans.factory.annotation.Aut
         }
         if (command.targetType == "FINANCE_BANK_STATEMENT_INTAKE") {
             return reserveFinanceBankStatement(actorIdentityId, correlationId, command)
+        }
+
+        FinanceArDocumentTarget.from(command.targetType)?.let { type ->
+            return reserveFinanceArDocument(actorIdentityId, correlationId, command, type)
         }
 
         if (command.targetType in setOf("COMMERCIAL_CONTRACT", "COMMERCIAL_CLIENT_PO")) {
@@ -1906,6 +1911,75 @@ class EvidenceLifecycleService @org.springframework.beans.factory.annotation.Aut
         )
     }
 
+    private fun reserveFinanceArDocument(
+        actor: UUID, correlation: String, command: ReserveCommand, type: FinanceArDocumentTarget,
+    ): ReserveEvidenceUploadResponse {
+        fun unavailable(): Nothing = throw ProductApiException(
+            "OBJECT_NOT_VISIBLE", "This Finance document source is unavailable.", HttpStatus.NOT_FOUND,
+        )
+        if (command.workOrderId != null || command.supersedesEvidenceId != null ||
+            command.bankIntakeOperationId != null || command.bankAccountId != null ||
+            command.requirementKey != type.name || command.assertedEvidenceTypeCode != type.name ||
+            command.contentType != "application/pdf" ||
+            command.sizeBytes !in 1..EvidenceUploadSpec.MAX_EVIDENCE_OBJECT_BYTES
+        ) throw ProductApiException(
+            "FINANCE_AR_EVIDENCE_CONTRACT_MISMATCH", "Select a PDF for this exact Finance source.",
+            HttpStatus.UNPROCESSABLE_ENTITY,
+        )
+        val port = financeArDocumentTargetProvider?.ifAvailable ?: unavailable()
+        val source = port.authorizedSource(actor, type, command.targetId) ?: unavailable()
+        val storage = requireStorage()
+        val now = clock.instant()
+        val evidenceId = UUID.randomUUID()
+        val upload = EvidenceUploadSpec(
+            evidenceId, source.organizationId, UUID.randomUUID(), command.contentType, command.sizeBytes, command.sha256,
+        )
+        val execution = idempotency.execute(IdempotentCommandSpec(
+            command.operationId, actor, "ReserveEvidenceUpload", type.name, command.targetId,
+            command.fingerprint(), correlation,
+        )) {
+            if (port.authorizedSource(actor, type, command.targetId) != source) unavailable()
+            persistence.insertFinanceArDocumentReservation(PrivateDocumentEvidenceReservationInsert(
+                evidenceId, UUID.randomUUID(), command.operationId, source.organizationId, type.name, command.targetId,
+                type.name, upload.objectKey, command.contentType, command.originalFileName, command.sizeBytes, command.sha256,
+                command.capturedAt, command.clientOccurredAt, actor, "SIGNED_DOCUMENT",
+                now.plusSeconds(storageProperties.uploadExpirySeconds), now,
+            ), source.sourceVersion)
+            audit.append(AuditEventRecord(
+                actorUserId = actor, action = "EVIDENCE_UPLOAD_RESERVED", targetType = "Evidence", targetId = evidenceId,
+                newStateRef = "evidence:RESERVED", occurredAt = now, correlationId = correlation,
+                reason = "FINANCE_AR_DOCUMENT_RESERVE",
+            ))
+            IdempotentCommandOutcome("EVIDENCE_RESERVED")
+        }
+        val reserved = persistence.findReservationByOperationId(command.operationId)
+            ?: throw ProductApiException(
+                "EVIDENCE_RESERVATION_UNAVAILABLE", "The document reservation could not be confirmed.",
+                HttpStatus.SERVICE_UNAVAILABLE, retryable = true,
+            )
+        if (reserved.targetType != type.name || reserved.targetId != command.targetId ||
+            reserved.organizationId != source.organizationId || reserved.capturedByUserId != actor ||
+            reserved.sha256 != command.sha256 || reserved.sizeBytes != command.sizeBytes ||
+            persistence.financeArDocumentSourceSha256(reserved.evidenceId) != source.sourceVersion ||
+            port.authorizedSource(actor, type, command.targetId) != source
+        ) unavailable()
+        if (!clock.instant().isBefore(reserved.uploadExpiresAt)) throw ProductApiException(
+            "EVIDENCE_UPLOAD_SESSION_EXPIRED", "This document upload session expired.", HttpStatus.CONFLICT,
+        )
+        val signed = runCatching { storage.createUploadTarget(reserved.toStorageSpec()) }.getOrElse {
+            throw ProductApiException(
+                "EVIDENCE_STORAGE_UNAVAILABLE", "Document storage is temporarily unavailable.",
+                HttpStatus.SERVICE_UNAVAILABLE, retryable = true,
+            )
+        }
+        return ReserveEvidenceUploadResponse(
+            reserved.toMetadata(), EvidenceUploadTargetResponse(
+                signed.uploadUrl, signed.requiredHeaders, minOf(signed.expiresAt, reserved.uploadExpiresAt).toString(),
+                reserved.sizeBytes,
+            ), correlation, execution.replayed,
+        )
+    }
+
     private fun reserveServiceDeliveryDocument(actor: UUID, correlation: String, command: ReserveCommand): ReserveEvidenceUploadResponse {
         fun unavailable(): Nothing = throw ProductApiException("OBJECT_NOT_VISIBLE", "This service document is unavailable.", HttpStatus.NOT_FOUND)
         fun invalid(): Nothing = throw ProductApiException("SERVICE_DELIVERY_EVIDENCE_CONTRACT_MISMATCH", "Choose a PDF or image for this exact project document.", HttpStatus.UNPROCESSABLE_ENTITY)
@@ -2519,7 +2593,8 @@ class EvidenceLifecycleService @org.springframework.beans.factory.annotation.Aut
             ) {
                 // Binary verification may involve a storage read. A service document
                 // creator must still hold current project authority when it is finalized.
-                if (record.targetType in setOf("SERVICE_DELIVERY_DOCUMENT", "SUPPLIER_TECHNICAL_DOCUMENT", "FINANCE_STOCKTAKE_VALUATION") &&
+                if ((record.targetType in setOf("SERVICE_DELIVERY_DOCUMENT", "SUPPLIER_TECHNICAL_DOCUMENT", "FINANCE_STOCKTAKE_VALUATION") ||
+                    FinanceArDocumentTarget.from(record.targetType) != null) &&
                     !canAccessTarget(actorIdentityId, record, EvidenceTargetOperation.FINALIZE)
                 ) {
                     throw ProductApiException(
@@ -2892,6 +2967,19 @@ class EvidenceLifecycleService @org.springframework.beans.factory.annotation.Aut
                         record.organizationId,
                         record.capturedByUserId,
                     )
+            }
+
+            FinanceArDocumentTarget.FINANCE_CLIENT_BILLING_MILESTONE.name,
+            FinanceArDocumentTarget.FINANCE_AR_ISSUED_INVOICE.name -> {
+                val type = FinanceArDocumentTarget.valueOf(record.targetType)
+                val port = financeArDocumentTargetProvider?.ifAvailable ?: return false
+                val source = port.authorizedSource(actorIdentityId, type, record.targetId) ?: return false
+                record.capturedByUserId == actorIdentityId &&
+                    record.classificationCode == "HIGHLY_RESTRICTED" && record.clientVisibilityMode == "INTERNAL_ONLY" &&
+                    record.evidenceTypeCode == type.name && record.evidenceRequirementKey == type.name &&
+                    record.securityScanClass == "SIGNED_DOCUMENT" && record.contentType == "application/pdf" &&
+                    source.organizationId == record.organizationId &&
+                    persistence.financeArDocumentSourceSha256(record.evidenceId) == source.sourceVersion
             }
 
             "FINANCE_STOCKTAKE_VALUATION" -> {

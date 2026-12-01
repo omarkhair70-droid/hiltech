@@ -695,6 +695,21 @@ class JdbcEvidencePersistence(
         insertPrivateDocumentReservation(value)
     }
 
+    override fun insertFinanceArDocumentReservation(
+        value: PrivateDocumentEvidenceReservationInsert, sourceSha256: String,
+    ) {
+        require(com.hiltech.server.documents.FinanceArDocumentTarget.from(value.targetType) != null)
+        require(value.evidenceTypeCode == value.targetType && value.contentType == "application/pdf")
+        insertPrivateDocumentReservation(value)
+        jdbc.update("INSERT INTO finance_ar_document_source_binding(evidence_id,source_sha256) VALUES(?,?)",
+            value.evidenceId, sourceSha256)
+    }
+
+    override fun financeArDocumentSourceSha256(evidenceId: UUID): String? = jdbc.query(
+        "SELECT source_sha256 FROM finance_ar_document_source_binding WHERE evidence_id=?",
+        { row, _ -> row.getString(1) }, evidenceId,
+    ).singleOrNull()
+
     private fun insertPrivateDocumentReservation(value: PrivateDocumentEvidenceReservationInsert) {
         require(
             (value.contentType == "application/pdf" && value.securityScanClass == "SIGNED_DOCUMENT") ||
