@@ -31,6 +31,29 @@ class PlanningApiClient(
             decode = { json.decodeFromString(ProjectMeasurementPageDto.serializer(), it) },
         )
 
+    internal suspend fun progressCertificates(projectId: String, installation: String): ProjectProgressPageDto =
+        api.request(
+            method=HttpMethod.Get,path="/v1/projects/${requireId(projectId)}/progress-certificates",
+            options=HiltechRequestOptions(installationId=installation),
+            decode={json.decodeFromString(ProjectProgressPageDto.serializer(),it)},
+        )
+
+    internal suspend fun prepareProgress(projectId:String,input:ProjectProgressPrepareDto,installation:String): ProjectProgressCertificateDto =
+        api.request(
+            method=HttpMethod.Post,path="/v1/projects/${requireId(projectId)}/progress-certificates",
+            options=HiltechRequestOptions(installationId=installation,idempotencyKey=requireId(input.operationId)),
+            requestBody=json.encodeToString(ProjectProgressPrepareDto.serializer(),input),
+            decode={json.decodeFromString(ProjectProgressCertificateDto.serializer(),it)},
+        )
+
+    internal suspend fun publishProgress(projectId:String,id:String,input:ProjectProgressOperationDto,installation:String): ProjectProgressCertificateDto =
+        api.request(
+            method=HttpMethod.Post,path="/v1/projects/${requireId(projectId)}/progress-certificates/${requireId(id)}/publish",
+            options=HiltechRequestOptions(installationId=installation,idempotencyKey=requireId(input.operationId)),
+            requestBody=json.encodeToString(ProjectProgressOperationDto.serializer(),input),
+            decode={json.decodeFromString(ProjectProgressCertificateDto.serializer(),it)},
+        )
+
     internal suspend fun recordMeasurement(projectId: String, request: ProjectMeasurementCommandDto, installationId: String):
         ProjectMeasurementReceiptDto = api.request(
         method = HttpMethod.Post,

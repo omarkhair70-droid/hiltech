@@ -49,6 +49,8 @@ import com.hiltech.shared.core.finance.FinanceAccountingDeskApiClient
 import com.hiltech.shared.core.finance.FINANCE_PERIOD_CLOSE_REVIEW_SUBJECT
 import com.hiltech.shared.core.finance.FinanceGlPeriodCloseApiClient
 import com.hiltech.shared.core.finance.FinanceGlPeriodCloseReviewSection
+import com.hiltech.shared.core.projects.ProjectProgressCertificateReview
+import com.hiltech.shared.core.projects.PROJECT_PROGRESS_REVIEW
 import com.hiltech.shared.core.finance.StockConsumptionReviewSection
 import com.hiltech.shared.core.finance.StocktakeJournalReviewSection
 import com.hiltech.shared.core.finance.FinancingReviewCompletedDto
@@ -288,6 +290,12 @@ fun InboxWorkspace(
                             detail=entry.copy(item=item.copy(actionable=false,state="RESOLVED"),approval=approval.copy(state=state))
                             items=if(filter==InboxFilter.Attention)items.filterNot{it.inboxItemId==item.inboxItemId}
                                 else items.map{if(it.inboxItemId==item.inboxItemId)it.copy(actionable=false,state="RESOLVED")else it}
+                        }
+                    } else if (approval.subjectType == PROJECT_PROGRESS_REVIEW && item.actionable) {
+                        ProjectProgressCertificateReview(approvals,approval,installationId,newOperationId,onReauthenticate) { state ->
+                            detail = entry.copy(item = item.copy(actionable = false, state = "RESOLVED"), approval = approval.copy(state = state))
+                            items = if (filter == InboxFilter.Attention) items.filterNot { it.inboxItemId == item.inboxItemId }
+                                else items.map { if (it.inboxItemId == item.inboxItemId) it.copy(actionable = false, state = "RESOLVED") else it }
                         }
                     } else if (approval.subjectType == FINANCE_PERIOD_CLOSE_REVIEW_SUBJECT && item.actionable) {
                         if (periodCloseReviews == null) {

@@ -218,6 +218,8 @@ private fun ProjectPlanningWorkspace(
                 androidx.compose.runtime.key(key, current.project.projectId) {
                     ProjectMeasurementSection(planning, organizationId, current.project.projectId, installationId,
                         newOperationId = { newOperation().operationId })
+                    ProjectProgressCertificateSection(planning, organizationId, current.project.projectId, installationId,
+                        newOperationId = { newOperation().operationId })
                 }
             }
         }

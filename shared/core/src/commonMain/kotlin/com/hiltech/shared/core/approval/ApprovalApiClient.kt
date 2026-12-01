@@ -2,6 +2,7 @@ package com.hiltech.shared.core.approval
 
 import com.hiltech.shared.core.network.HiltechApiClient
 import com.hiltech.shared.core.network.HiltechRequestOptions
+import com.hiltech.shared.core.projects.ProjectProgressCertificateDto
 import io.ktor.http.HttpMethod
 import kotlinx.serialization.json.Json
 
@@ -13,6 +14,14 @@ class ApprovalApiClient(
             explicitNulls = false
         },
 ) {
+    internal suspend fun progressReview(approvalId: String, installation: String): ProjectProgressCertificateDto {
+        require(APPROVAL_ID_PATTERN.matches(approvalId))
+        return api.request(
+            method=HttpMethod.Get,path="/v1/progress-certificate-reviews/$approvalId",
+            options=HiltechRequestOptions(installationId=installation),
+            decode={json.decodeFromString(ProjectProgressCertificateDto.serializer(),it)},
+        )
+    }
     suspend fun assigned(
         installationId: String,
         limit: Int = 50,

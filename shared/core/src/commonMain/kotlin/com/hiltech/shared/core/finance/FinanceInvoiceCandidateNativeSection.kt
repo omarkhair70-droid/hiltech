@@ -19,6 +19,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.hiltech.shared.core.evidence.EvidenceApiClient
+import com.hiltech.shared.core.design.hiltechText
 import com.hiltech.shared.core.procurement.ServiceSelectedFile
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -26,6 +27,7 @@ import kotlinx.coroutines.launch
 data class FinanceInvoiceCandidateDraft(
     val opportunityId:String="",val evidenceId:String="",val amount:String="",
     val legalReference:String="",val contractReference:String="",val issueDate:String="",val dueDate:String="",
+    val progressCertificateId:String?=null,
 )
 
 fun financeValidCalendarDate(value:String):Boolean {
@@ -77,10 +79,11 @@ suspend fun financeCreateInvoiceCandidate(apis:FinanceEvidenceReadApis,org:Strin
     d:FinanceInvoiceCandidateDraft,operation:String):FinanceArInvoiceCandidateReceiptDto {
     require(financeInvoiceCandidateValid(d) && financeLookupIdIsUuid(operation))
     val r=apis.arCandidate.create(org,d.opportunityId,operation,d.evidenceId,d.amount,
-        d.legalReference.trim(),d.contractReference.trim(),d.issueDate,d.dueDate,install)
+        d.legalReference.trim(),d.contractReference.trim(),d.issueDate,d.dueDate,install,d.progressCertificateId)
     check(r.organizationId.equals(org,true) && r.opportunityId.equals(d.opportunityId,true) &&
         financeLookupIdIsUuid(r.candidateId) && financeLookupIdIsUuid(r.customerOrganizationId) &&
         r.state=="DRAFT_UNISSUED" && financeReviewIsAmount(r.requestedAmount,false) &&
+        r.progressCertificateId==d.progressCertificateId &&
         invoiceDecimalKey(r.requestedAmount)==invoiceDecimalKey(d.amount) &&
         !r.invoiceIssued && !r.receivablePosted && !r.cashCollected && !r.bankReconciled) {
         "FINANCE_INVOICE_CANDIDATE_SOURCE_MISMATCH"
@@ -108,12 +111,19 @@ fun FinanceInvoiceCandidateSection(identityId:String,org:String,install:String,a
         var evidencePreview by remember {mutableStateOf<FinanceBillingEvidencePreview?>(null)}
         var evidenceLoading by remember {mutableStateOf(false)}
         var evidenceError by remember {mutableStateOf<String?>(null)}
+        var certificates by remember {mutableStateOf<List<FinanceProgressCertificateDto>?>(null)}
+        var certificateLoading by remember {mutableStateOf(false)}
+        val certificateError=hiltechText("تعذّر تحميل المستخلصات المعتمدة.", "Could not load certified claims.")
         fun change(next:FinanceInvoiceCandidateDraft) {
-            if(next.opportunityId!=draft.opportunityId)selectedAward=null
+            if(next.opportunityId!=draft.opportunityId) {
+                selectedAward=null
+                certificates=null
+            }
             if(next.opportunityId!=draft.opportunityId || next.evidenceId!=draft.evidenceId) {
                 evidencePreview=null;evidenceError=null
             }
-            draft=next;operation=null;error=null;result=null
+            draft=if(next.opportunityId==draft.opportunityId) next else next.copy(progressCertificateId=null)
+            operation=null;error=null;result=null
         }
         Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
             OutlinedButton(enabled=!busy,onClick={expanded=!expanded}) {
@@ -206,12 +216,33 @@ fun FinanceInvoiceCandidateSection(identityId:String,org:String,install:String,a
                 Text("مستند جاهز · "+preview.contentType+" · "+preview.sizeBytes+" بايت",
                     style=MaterialTheme.typography.bodySmall)
             }
+            OutlinedButton(enabled=editable && !certificateLoading && financeLookupIdIsUuid(draft.opportunityId),onClick={
+                val opportunity=draft.opportunityId
+                certificateLoading=true
+                scope.launch {
+                    try {
+                        val rows=apis.arCandidate.certificates(org,opportunity,install)
+                        if(draft.opportunityId==opportunity) certificates=rows
+                    } catch(cancelled:CancellationException){throw cancelled}
+                    catch(_:Exception){if(draft.opportunityId==opportunity) error=certificateError}
+                    finally {certificateLoading=false}
+                }
+            }) {Text(hiltechText("عرض المستخلصات المعتمدة", "Show certified claims"))}
+            certificates?.takeIf { it.isEmpty() }?.let {Text(hiltechText("لا توجد مستخلصات متاحة للفوترة.", "No certified claims available for billing."))}
+            certificates.orEmpty().forEach { row ->
+                OutlinedButton(enabled=editable && draft.progressCertificateId!=row.id,onClick={
+                    change(draft.copy(progressCertificateId=row.id,amount=row.amount,contractReference=row.reference))
+                }) {Text("${row.reference} · ${row.amount} ${row.currency}")}
+            }
+            if(draft.progressCertificateId!=null) OutlinedButton(enabled=editable,onClick={
+                change(draft.copy(progressCertificateId=null,amount="",contractReference=""))
+            }) {Text(hiltechText("إلغاء اختيار المستخلص", "Clear selected certificate"))}
             OutlinedTextField(value=draft.amount,onValueChange={change(draft.copy(amount=it.trim()))},
-                label={Text("قيمة الفاتورة المستحقة لهذه الدفعة")},enabled=editable,modifier=Modifier.fillMaxWidth())
+                label={Text("قيمة الفاتورة المستحقة لهذه الدفعة")},enabled=editable && draft.progressCertificateId==null,modifier=Modifier.fillMaxWidth())
             OutlinedTextField(value=draft.legalReference,onValueChange={change(draft.copy(legalReference=it))},
                 label={Text("مرجع المراجعة القانونية والضريبية")},enabled=editable,modifier=Modifier.fillMaxWidth())
             OutlinedTextField(value=draft.contractReference,onValueChange={change(draft.copy(contractReference=it))},
-                label={Text("مرجع الاستحقاق التعاقدي")},enabled=editable,modifier=Modifier.fillMaxWidth())
+                label={Text("مرجع الاستحقاق التعاقدي")},enabled=editable && draft.progressCertificateId==null,modifier=Modifier.fillMaxWidth())
             OutlinedTextField(value=draft.issueDate,onValueChange={change(draft.copy(issueDate=it.trim()))},
                 label={Text("تاريخ الإصدار YYYY-MM-DD")},enabled=editable,modifier=Modifier.fillMaxWidth())
             OutlinedTextField(value=draft.dueDate,onValueChange={change(draft.copy(dueDate=it.trim()))},
