@@ -72,7 +72,13 @@ import com.hiltech.shared.core.inbox.InboxWorkspace
 import com.hiltech.shared.core.network.HiltechApiException
 
 import com.hiltech.shared.core.people.ChangeWorkforceAssignmentRequestDto
+import com.hiltech.shared.core.people.CompleteEmployeeOffboardingRequestDto
 import com.hiltech.shared.core.people.EmployeeDetailDto
+import com.hiltech.shared.core.people.OffboardingApiClient
+import com.hiltech.shared.core.people.OffboardingCaseDto
+import com.hiltech.shared.core.people.ResolveOffboardingClearanceRequestDto
+import com.hiltech.shared.core.people.RevokeEmployeeOffboardingAccessRequestDto
+import com.hiltech.shared.core.people.StartEmployeeOffboardingRequestDto
 import com.hiltech.shared.core.people.EmployeeWarehouseResponsibilitiesWorkspace
 import com.hiltech.shared.core.projects.projectPlanningNativeWorkspace
 import com.hiltech.shared.core.PlanningFormOperation
@@ -707,7 +713,10 @@ class MainActivity : ComponentActivity() {
                 onSelectEmployee = ::selectEmployee,
                 onCreateEmployee = ::createEmployee,
                 onChangeWorkforceAssignment = ::changeWorkforceAssignment,
-                peopleOffboardingAvailable = false,
+                onStartOffboarding = ::startOffboarding,
+                onRevokeOffboardingAccess = ::revokeOffboardingAccess,
+                onResolveOffboardingClearance = ::resolveOffboardingClearance,
+                onCompleteOffboarding = ::completeOffboarding,
                 employeeInitialAssignmentWorkspace = { employee ->
                     employeeDrafts.SaveableStateProvider("initial-assignment:$employeeSessionScope:${employee.employeeId}") {
                         com.hiltech.shared.core.people.EmployeeInitialAssignmentWorkspace(
@@ -2331,6 +2340,7 @@ class MainActivity : ComponentActivity() {
                     selectedEmployee = people.selectedEmployee.takeIf { directory?.canManagePeople == true },
                     selectedWorkforceAssignment = people.selectedWorkforceAssignment.takeIf { directory?.canManagePeople == true },
                     selectedWorkforceHistory = people.selectedWorkforceHistory.takeIf { directory?.canManagePeople == true },
+                    selectedOffboarding = people.selectedOffboarding.takeIf { directory?.canManagePeople == true },
                     workforceStructure = structure,
                     ownProfile = ownProfileResult.getOrNull(),
                     ownWorkforceAssignment = ownAssignmentResult.getOrNull(),
@@ -2388,6 +2398,7 @@ class MainActivity : ComponentActivity() {
             lastCreatedEmployeeId = null,
             selectedWorkforceAssignment = null,
             selectedWorkforceHistory = null,
+            selectedOffboarding = people.selectedOffboarding.takeIf { keepSelection },
         ))
         scope.launch {
             val result = runCatching { command(identityId, organizationId) }
@@ -2405,6 +2416,20 @@ class MainActivity : ComponentActivity() {
                     .getOrNull()?.takeIf { history ->
                         history.items.all { row -> row.organizationId == organizationId && row.employeeId == it.employeeId }
                     }
+            }
+            val offboarding = employee?.let {
+                try {
+                    val client = OffboardingApiClient(hiltechApplication.productApiForSession {
+                        activePlanningSessionScope() == expectedSessionScope
+                    })
+                    client.read(it.employeeId, hiltechApplication.installationId).takeIf { case ->
+                        case.employeeId == it.employeeId && case.organizationId == organizationId
+                    }
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    null
+                }
             }
             val structure = if (employee != null && keepSelection) {
                 runCatching {
@@ -2433,6 +2458,7 @@ class MainActivity : ComponentActivity() {
                     lastCreatedEmployeeId = employee?.employeeId?.takeIf { createdRecord && directory?.canManagePeople == true },
                     selectedWorkforceAssignment = assignment.takeIf { directory?.canManagePeople == true },
                     selectedWorkforceHistory = history.takeIf { directory?.canManagePeople == true },
+                    selectedOffboarding = offboarding.takeIf { directory?.canManagePeople == true },
                     workforceStructure = (structure ?: current.workforceStructure).takeIf { directory?.canManagePeople == true },
                     errorMessage = if (responseMismatch) "Employee details could not be verified. Refresh the record."
                         else result.exceptionOrNull()?.let { it.message ?: "Employee details are unavailable." }
@@ -2477,6 +2503,69 @@ class MainActivity : ComponentActivity() {
             runCatching {
                 hiltechApplication.peopleApi.detail(employeeId, hiltechApplication.installationId)
             }.getOrDefault(employee)
+        }
+    }
+
+    private fun startOffboarding(
+        employeeId: String, version: Long, lastWorkingDate: String, reason: String, note: String?,
+    ) {
+        val employee = (shellState as? HiltechShellState.SignedIn)?.people?.selectedEmployee ?: return
+        if (employee.employeeId != employeeId || employee.version != version) return
+        commandOffboarding(null, null, listOf("start", version.toString(), lastWorkingDate, reason, note)) { client, operation, device ->
+            client.start(employeeId,
+                StartEmployeeOffboardingRequestDto(operation, version, lastWorkingDate, reason, note), device).offboarding
+        }
+    }
+
+    private fun revokeOffboardingAccess(caseId: String, version: Long) {
+        commandOffboarding(caseId, version, listOf("revoke", version.toString())) { client, operation, device ->
+            client.revokeAccess(caseId, RevokeEmployeeOffboardingAccessRequestDto(operation, version), device).offboarding
+        }
+    }
+
+    private fun resolveOffboardingClearance(
+        caseId: String, version: Long, type: String, resolution: String, reason: String?,
+    ) {
+        commandOffboarding(caseId, version, listOf("clearance", version.toString(), type, resolution, reason)) { client, operation, device ->
+            val request = ResolveOffboardingClearanceRequestDto(operation, version, resolution, reason)
+            val receipt = if (type == "HR") client.resolveHr(caseId, request, device)
+                else client.resolveExternal(caseId, type, request, device)
+            receipt.offboarding
+        }
+    }
+
+    private fun completeOffboarding(caseId: String, version: Long, employeeVersion: Long, employmentVersion: Long) {
+        commandOffboarding(caseId, version, listOf("complete", version.toString(), employeeVersion.toString(),
+            employmentVersion.toString())) { client, operation, device ->
+            client.complete(caseId, CompleteEmployeeOffboardingRequestDto(operation, version, employeeVersion, employmentVersion),
+                device).offboarding
+        }
+    }
+
+    private fun commandOffboarding(
+        caseId: String?, caseVersion: Long?, fields: List<String?>,
+        send: suspend (OffboardingApiClient, String, String) -> OffboardingCaseDto,
+    ) {
+        val signed = shellState as? HiltechShellState.SignedIn ?: return
+        val people = signed.people ?: return
+        val employee = people.selectedEmployee ?: return
+        if (caseId != null) {
+            val current = people.selectedOffboarding ?: return
+            if (current.caseId != caseId || current.caseVersion != caseVersion || current.employeeId != employee.employeeId) return
+        }
+        val expectedSession = activePlanningSessionScope() ?: return
+        val client = OffboardingApiClient(hiltechApplication.productApiForSession {
+            activePlanningSessionScope() == expectedSession
+        })
+        loadPeopleEmployee(refreshDirectory = true, keepSelection = true, expectedEmployeeId = employee.employeeId) { identityId, organizationId ->
+            val seed = (listOf("hiltech:android-offboarding", identityId, organizationId, employee.employeeId, caseId) + fields)
+                .joinToString("") { value -> value?.let { "${it.length}:$it" } ?: "-1:" }
+            val operation = UUID.nameUUIDFromBytes(seed.encodeToByteArray()).toString()
+            val device = hiltechApplication.installationId
+            val receipt = send(client, operation, device)
+            check(receipt.organizationId == organizationId && receipt.employeeId == employee.employeeId &&
+                (caseId == null || receipt.caseId == caseId)) { "Offboarding receipt scope mismatch" }
+            hiltechApplication.peopleApi.detail(employee.employeeId, device)
         }
     }
 
