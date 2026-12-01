@@ -1,0 +1,5 @@
+# HIL-039 physical replacement intake checkpoint
+
+V0178 binds a partial physical replacement receipt to a recorded replacement promise, original supplier, exact stock item and original active warehouse location. The response lock caps cumulative intake; delivery document line is unique per company/supplier. One transaction creates the canonical Receiving header/line, RECEIVE movement and completed receipt. A reserved RETURN source reference is tied to its originating event. There is no new PO receiving link or new supplier invoice. Good/fair non-serialized, non-lot stock only; other classifications and rejected/damaged replacement handling remain engineering work.
+
+Native Windows and Android show promised vs received quantity and the actual receipt reference. No carrying value or AP settlement is inferred. Full populated PostgreSQL positive/concurrency tests, binary evidence, correction paths, credit note, exact layer and accounting restoration remain open. A negative missing-source database contract is added but has not run on this HEAD. Do not mark HIL-039 complete or deploy.

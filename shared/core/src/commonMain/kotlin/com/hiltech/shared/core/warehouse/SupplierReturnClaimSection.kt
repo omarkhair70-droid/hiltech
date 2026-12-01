@@ -45,14 +45,24 @@ internal const val SUPPLIER_RETURN_REVIEW = "PROCUREMENT_SUPPLIER_RETURN"
     val canDispatch: Boolean = false, val dispatchReference: String? = null, val dispatchMovementId: String? = null,
     val canRecordResponse: Boolean = false, val responseSummary: SupplierReturnResponseSummaryDto? = null,
     val responses: List<SupplierReturnResponseDto> = emptyList(),
+    val replacementReceipts: List<SupplierReplacementReceiptDto> = emptyList(),
 )
 @Serializable internal data class RecordSupplierReturnResponseDto(
     val operationId: String, val kind: String, val quantity: String,
     val documentReference: String, val documentLineReference: String, val notes: String,
 )
+@Serializable internal data class RecordSupplierReplacementReceiptDto(
+    val operationId: String, val responseId: String, val quantity: String, val condition: String,
+    val deliveryDocumentReference: String, val deliveryLineReference: String,
+)
+@Serializable internal data class SupplierReplacementReceiptDto(
+    val id: String, val responseId: String, val receivingRecordId: String, val quantity: String,
+    val condition: String, val documentReference: String, val documentLineReference: String,
+)
 @Serializable internal data class SupplierReturnResponseDto(
     val id: String, val kind: String, val quantity: String, val documentReference: String,
     val documentLineReference: String, val notes: String, val recordedAt: String,
+    val replacementReceived: String? = null, val replacementRemaining: String? = null,
 )
 @Serializable internal data class SupplierReturnResponseSummaryDto(
     val replacementQuantity: String, val creditQuantity: String, val refusedQuantity: String, val unansweredQuantity: String,
@@ -128,6 +138,17 @@ private fun ReturnClaimRegister(client: WarehouseApiClient, record: String, devi
                     } else if (row.state == "APPROVED") {
                         Text(hiltechText("التنفيذ غير متاح الآن: راجع صلاحية الإخراج والكمية الحرة والاعتماد.", "Dispatch unavailable: check release authority, free stock and current approval."))
                     }
+                    row.responses.filter { it.kind == "REPLACEMENT_PROMISED" &&
+                        it.replacementRemaining?.any { digit -> digit in '1'..'9' } == true }.forEach { response ->
+                        key(response.id,response.replacementRemaining) {
+                            ReplacementReceiptForm(response,!busy && pending == null) { qty,condition,doc,line ->
+                                val input = RecordSupplierReplacementReceiptDto(
+                                    operation(listOf("supplier-replacement",record,row.id,response.id,qty,condition,doc,line)),
+                                    response.id,qty,condition,doc,line)
+                                submit { client.receiveSupplierReplacement(record,row.id,input,device).also { check(it.id == row.id) } }
+                            }
+                        }
+                    }
                     if (row.canRecordResponse) key(row.responses.size) {
                         ReturnResponseForm(!busy && pending == null) { kind, qty, doc, line, notes ->
                             val input = RecordSupplierReturnResponseDto(
@@ -182,6 +203,31 @@ private fun ReturnResponseForm(enabled: Boolean, submit: (String, String, String
         onClick = { submit(kind, qty.trim(), doc.trim(), line.trim(), notes.trim()) }) { Text(hiltechText("حفظ رد المورد", "Record supplier response")) }
 }
 
+@Composable
+private fun ReplacementReceiptForm(response: SupplierReturnResponseDto, enabled: Boolean, submit: (String,String,String,String) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    var qty by remember { mutableStateOf("") }
+    var condition by remember { mutableStateOf("GOOD") }
+    var doc by remember { mutableStateOf("") }
+    var line by remember { mutableStateOf("") }
+    OutlinedButton(onClick = { open = !open },enabled=enabled) {
+        Text(hiltechText("استلام بديل فعلي", "Receive actual replacement") + " · " + response.documentReference)
+    }
+    if (open) {
+        HiltechKeyValue(hiltechText("الكمية المتبقية للاستلام", "Replacement quantity remaining"),response.replacementRemaining.orEmpty())
+        ReturnClaimField(hiltechText("الكمية المستلمة", "Received quantity"),qty,{qty=it},21,enabled)
+        HiltechRecordPicker(hiltechText("حالة البضاعة", "Inspected condition"),condition,
+            listOf(HiltechRecordChoice("GOOD",hiltechText("جيدة","Good")),HiltechRecordChoice("FAIR",hiltechText("مقبولة","Fair"))),
+            {condition=it},allowKnownReference=false,enabled=enabled)
+        ReturnClaimField(hiltechText("مستند تسليم البديل", "Replacement delivery document"),doc,{doc=it},180,enabled)
+        ReturnClaimField(hiltechText("بند المستند", "Document line"),line,{line=it},100,enabled)
+        val valid=Regex("""[0-9]{1,14}(\.[0-9]{1,6})?""").matches(qty.trim()) && qty.any { it in '1'..'9' }
+        OutlinedButton(enabled=enabled && valid && doc.trim().length>=3 && line.isNotBlank(),
+            onClick={submit(qty.trim(),condition,doc.trim(),line.trim())}) {
+            Text(hiltechText("تسجيل الاستلام الفعلي", "Record physical receipt"))
+        }
+    }
+}
 @Composable private fun ReturnClaimField(label: String, value: String, change: (String) -> Unit, max: Int, enabled: Boolean) {
     OutlinedTextField(value, { change(it.take(max)) }, enabled = enabled, modifier = Modifier.fillMaxWidth(), label = { Text(label) })
 }
@@ -218,6 +264,13 @@ private fun ReturnResponseForm(enabled: Boolean, submit: (String, String, String
     row.responses.forEach {
         Text("${returnClaimLabel(it.kind)} · ${it.quantity} ${row.unitCode} · ${it.documentReference}/${it.documentLineReference}")
         Text(it.notes, style = MaterialTheme.typography.bodySmall)
+        it.replacementReceived?.let { qty ->
+            HiltechKeyValue(hiltechText("بديل مستلم فعليًا", "Replacement actually received"),"$qty ${row.unitCode}")
+        }
+    }
+    row.replacementReceipts.forEach {
+        HiltechKeyValue(hiltechText("استلام بديل", "Replacement receipt"),"${it.quantity} ${row.unitCode} · ${it.documentReference}/${it.documentLineReference}")
+        Text(it.receivingRecordId,style=MaterialTheme.typography.bodySmall)
     }
 }
 @Composable
