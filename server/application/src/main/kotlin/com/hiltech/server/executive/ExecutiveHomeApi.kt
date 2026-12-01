@@ -11,6 +11,7 @@ import com.hiltech.server.warehouse.WarehouseReadService
 import com.hiltech.server.work.ReviewProgressHealthService
 import jakarta.servlet.http.HttpServletRequest
 import org.slf4j.LoggerFactory
+import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.http.CacheControl
 import org.springframework.http.HttpStatus
@@ -142,7 +143,7 @@ class SourceExecutiveOrganizationAccess(
 }
 
 @Component
-class CurrentExecutiveSources(
+class CurrentExecutiveSources @Autowired constructor(
     private val inbox: InboxService,
     private val projectService: ProjectsService,
     private val projectHealth: ReviewProgressHealthService,
