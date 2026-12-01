@@ -34,6 +34,7 @@ data class SupplierCreditNoteDto(
     val netAmount: String, val taxAmount: String, val grossAmount: String, val reference: String, val lineReference: String,
     val state: String = "ACCOUNTING_REVIEW_REQUIRED",
     val canRequestReview: Boolean = false, val reviewId: UUID? = null,
+    val canAttachProof: Boolean = false, val evidenceId: UUID? = null,
 )
 data class SupplierCreditNotePage(val organizationId: UUID, val sources: List<SupplierCreditNoteSourceDto>, val notes: List<SupplierCreditNoteDto>)
 data class RecordSupplierCreditNote(

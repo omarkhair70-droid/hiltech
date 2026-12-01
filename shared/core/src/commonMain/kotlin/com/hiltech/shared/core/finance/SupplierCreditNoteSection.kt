@@ -19,6 +19,11 @@ import com.hiltech.shared.core.design.HiltechPanel
 import com.hiltech.shared.core.design.HiltechRecordChoice
 import com.hiltech.shared.core.design.HiltechRecordPicker
 import com.hiltech.shared.core.design.hiltechText
+import com.hiltech.shared.core.design.ProtectedDocumentPageViewer
+import com.hiltech.shared.core.evidence.EvidenceApiClient
+import com.hiltech.shared.core.procurement.ServiceSelectedFile
+import kotlin.io.encoding.Base64
+import kotlin.io.encoding.ExperimentalEncodingApi
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
@@ -31,11 +36,13 @@ import kotlinx.serialization.Serializable
     val id:String,val responseId:String,val payableJournalId:String,val quantity:String,val currency:String,
     val netAmount:String,val taxAmount:String,val grossAmount:String,val reference:String,val lineReference:String,
     val state:String,val canRequestReview:Boolean=false,val reviewId:String?=null,
+    val canAttachProof:Boolean=false,val evidenceId:String?=null,
 )
 internal const val SUPPLIER_CREDIT_REVIEW="FINANCE_SUPPLIER_CREDIT_NOTE_REVIEW"
-@Serializable internal data class RequestSupplierCreditReviewDto(val operationId:String)
+@Serializable internal data class RequestSupplierCreditReviewDto(val operationId:String,val evidenceId:String)
+@Serializable internal data class SupplierCreditProofPageDto(val reviewId:String,val evidenceId:String,val index:Int,val pageCount:Int,val pngBase64:String)
 @Serializable internal data class SupplierCreditReviewDto(
-    val id:String,val note:SupplierCreditNoteDto,val invoiceNumber:String,val poCode:String,val state:String,
+    val id:String,val note:SupplierCreditNoteDto,val invoiceNumber:String,val poCode:String,val state:String,val evidenceId:String?=null,
 )
 @Serializable internal data class SupplierCreditNotePageDto(
     val organizationId:String,val sources:List<SupplierCreditNoteSourceDto>,val notes:List<SupplierCreditNoteDto>,
@@ -45,20 +52,22 @@ internal const val SUPPLIER_CREDIT_REVIEW="FINANCE_SUPPLIER_CREDIT_NOTE_REVIEW"
     val netAmount:String,val taxAmount:String,val reference:String,val lineReference:String,
 )
 
-@Composable internal fun SupplierCreditNoteSection(api:FinancePaymentPreflightApiClient,org:String,device:String,newOperation:()->String) = key(org,device) {
+@Composable internal fun SupplierCreditNoteSection(api:FinancePaymentPreflightApiClient,org:String,device:String,newOperation:()->String,
+    evidenceApi:EvidenceApiClient?,pickDocument:(suspend ()->ServiceSelectedFile?)?) = key(org,device) {
     var expanded by remember { mutableStateOf(false) }
     OutlinedButton(onClick={expanded=!expanded}) { Text(hiltechText("إشعارات المورد الدائنة","Supplier credit notes")) }
-    if(expanded) CreditRegister(api,org,device,newOperation)
+    if(expanded) CreditRegister(api,org,device,newOperation,evidenceApi,pickDocument)
 }
 
-@Composable private fun CreditRegister(api:FinancePaymentPreflightApiClient,org:String,device:String,newOperation:()->String) {
+@Composable private fun CreditRegister(api:FinancePaymentPreflightApiClient,org:String,device:String,newOperation:()->String,
+    evidenceApi:EvidenceApiClient?,pickDocument:(suspend ()->ServiceSelectedFile?)?) {
     val scope=rememberCoroutineScope()
     var page by remember { mutableStateOf<SupplierCreditNotePageDto?>(null) }
     var revision by remember { mutableIntStateOf(0) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf(false) }
     var pending by remember { mutableStateOf<RecordSupplierCreditNoteDto?>(null) }
-    var pendingReview by remember { mutableStateOf<Pair<String,String>?>(null) }
+    var pendingReview by remember { mutableStateOf<Pair<String,RequestSupplierCreditReviewDto>?>(null) }
     var selected by remember { mutableStateOf("") }
     var quantity by remember { mutableStateOf("") }
     var net by remember { mutableStateOf("") }
@@ -81,7 +90,7 @@ internal const val SUPPLIER_CREDIT_REVIEW="FINANCE_SUPPLIER_CREDIT_NOTE_REVIEW"
             finally {busy=false}
         }
     }
-    fun requestReview(input:Pair<String,String>) {
+    fun requestReview(input:Pair<String,RequestSupplierCreditReviewDto>) {
         pendingReview=input;busy=true;error=false
         scope.launch {
             try {
@@ -101,12 +110,20 @@ internal const val SUPPLIER_CREDIT_REVIEW="FINANCE_SUPPLIER_CREDIT_NOTE_REVIEW"
             if(pending!=null || pendingReview!=null) OutlinedButton(enabled=!busy,onClick={pending=null;pendingReview=null;error=false;revision++}){Text(hiltechText("تحديث المصدر","Reload source"))}
         }
         page?.let { p ->
-            p.notes.forEach {
-                CreditNoteTerms(it)
-                if(it.canRequestReview) OutlinedButton(enabled=!busy && pending==null && pendingReview==null,
-                    onClick={requestReview(it.id to newOperation())}) {Text(hiltechText("إرسال للاعتماد المستقل","Request independent review"))}
-            }
             val enabled=!busy && pending==null && pendingReview==null
+            p.notes.forEach { note ->
+                key(note.id) {
+                    CreditNoteTerms(note)
+                    if(note.canAttachProof) FinanceArPdfUpload(evidenceApi,pickDocument,FinanceArPdfTarget.FINANCE_SUPPLIER_CREDIT_NOTE_PDF,
+                        note.id,device,enabled,newOperation) { revision++ }
+                    val proof=note.evidenceId
+                    if(proof!=null) Text(hiltechText("أُرفق مستند PDF موثّق","Verified private PDF attached"))
+                    if(note.canRequestReview && proof!=null) OutlinedButton(enabled=enabled,
+                        onClick={requestReview(note.id to RequestSupplierCreditReviewDto(newOperation(),proof))}) {
+                        Text(hiltechText("إرسال للاعتماد المستقل","Request independent review"))
+                    }
+                }
+            }
             HiltechRecordPicker(hiltechText("رد المورد والفاتورة الأصلية","Supplier response and original invoice"),selected,
                 p.sources.map{HiltechRecordChoice(it.responseId,it.invoiceNumber,"${it.poCode} · ${it.remainingQuantity} ${it.unitCode}")},
                 {selected=it},allowKnownReference=false,enabled=enabled)
@@ -139,6 +156,7 @@ internal const val SUPPLIER_CREDIT_REVIEW="FINANCE_SUPPLIER_CREDIT_NOTE_REVIEW"
     HiltechKeyValue(hiltechText("الضريبة","Tax"),"${note.taxAmount} ${note.currency}")
     HiltechKeyValue(hiltechText("الإجمالي","Gross"),"${note.grossAmount} ${note.currency}")
     Text(when(note.state){
+        "LEGACY_APPROVAL_PROOF_REQUIRED"->hiltechText("الاعتماد السابق يتطلب مراجعة المستند","Previous approval requires document review")
         "APPROVED_UNPOSTED"->hiltechText("معتمد — لم يرحل","Approved — unposted")
         "PENDING"->hiltechText("بانتظار الاعتماد","Pending review")
         "REJECTED"->hiltechText("مرفوض","Rejected")
@@ -146,6 +164,7 @@ internal const val SUPPLIER_CREDIT_REVIEW="FINANCE_SUPPLIER_CREDIT_NOTE_REVIEW"
         else->note.state
     })
 }
+@OptIn(ExperimentalEncodingApi::class)
 @Composable
 internal fun SupplierCreditReview(
     client: ApprovalApiClient, approval: ApprovalRequestDto, device: String, operation: () -> String,
@@ -158,6 +177,36 @@ internal fun SupplierCreditReview(
     var busy by remember { mutableStateOf(false) }
     var reason by remember { mutableStateOf("") }
     var pending by remember { mutableStateOf<ApprovalDecisionRequestDto?>(null) }
+    var viewer by remember { mutableStateOf(false) }
+    var loadingProof by remember { mutableStateOf(false) }
+    var proofError by remember { mutableStateOf(false) }
+    var proofIndex by remember { mutableIntStateOf(0) }
+    var pageCount by remember { mutableIntStateOf(0) }
+    var seen by remember { mutableStateOf(emptySet<Int>()) }
+    var png by remember { mutableStateOf<ByteArray?>(null) }
+    fun loadProof(index:Int) {
+        val review=row ?: return
+        val id=review.evidenceId ?: return
+        viewer=true
+        loadingProof=true
+        proofIndex=index
+        proofError=false
+        png=null
+        scope.launch {
+            try {
+                val source=client.supplierCreditProof(approval.approvalRequestId,index,device)
+                check(source.reviewId==review.id && source.evidenceId==id && source.index==index &&
+                    source.pageCount in (index+1)..500 && (pageCount==0 || pageCount==source.pageCount))
+                val rendered=Base64.Default.decode(source.pngBase64)
+                if(viewer && proofIndex==index) {
+                    png=rendered
+                    pageCount=source.pageCount
+                }
+            } catch(c:CancellationException){throw c}
+            catch(_:Exception){proofError=true}
+            finally {loadingProof=false}
+        }
+    }
     LaunchedEffect(revision) {
         try {
             row = client.supplierCreditReview(approval.approvalRequestId, device).also { check(it.id == approval.subjectId) }
@@ -183,11 +232,19 @@ internal fun SupplierCreditReview(
         HiltechKeyValue(hiltechText("الفاتورة الأصلية","Original invoice"),it.invoiceNumber)
         HiltechKeyValue(hiltechText("أمر الشراء","Purchase order"),it.poCode)
         CreditNoteTerms(it.note)
+        if(it.evidenceId!=null) OutlinedButton(enabled=!busy && pending==null && !loadingProof,onClick={loadProof(0)}) {
+            Text(hiltechText("فتح الإشعار الدائن الموثّق","Open verified credit note"))
+        }
+        if(viewer) ProtectedDocumentPageViewer(it.note.reference,proofIndex,pageCount,png,loadingProof,
+            if(proofError) hiltechText("تعذرت قراءة هذه الصفحة","Could not read this page") else null,
+            onPage={page->if(!loadingProof) loadProof(page)},onRetry={if(!loadingProof) loadProof(proofIndex)},
+            onClose={viewer=false;png=null},onDisplayed={seen=seen+proofIndex})
         Text(hiltechText("الاعتماد لا يرحل قيدًا أو يخصم من الذمة.","Approval does not post a journal or reduce the payable."))
         CreditField(hiltechText("سبب القرار", "Decision reason"), reason, { reason = it }, !busy && pending == null, 500)
         if (pending == null) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf("APPROVE", "REJECT").forEach { decision ->
-                OutlinedButton(enabled = !busy && reason.isNotBlank(), onClick = { send(ApprovalDecisionRequestDto(operation(), decision, reason.trim())) }) {
+                OutlinedButton(enabled = !busy && reason.isNotBlank() && (decision=="REJECT" || (pageCount>0 && seen.size==pageCount)),
+                    onClick = { send(ApprovalDecisionRequestDto(operation(), decision, reason.trim())) }) {
                     Text(if (decision == "APPROVE") hiltechText("اعتماد الإشعار الدائن", "Approve credit note") else hiltechText("رفض", "Reject"))
                 }
             }

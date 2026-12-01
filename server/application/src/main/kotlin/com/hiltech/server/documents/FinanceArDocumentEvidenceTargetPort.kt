@@ -4,7 +4,8 @@ import java.util.UUID
 
 enum class FinanceArDocumentTarget {
     FINANCE_CLIENT_BILLING_MILESTONE,
-    FINANCE_AR_ISSUED_INVOICE;
+    FINANCE_AR_ISSUED_INVOICE,
+    FINANCE_SUPPLIER_CREDIT_NOTE_PDF;
 
     companion object {
         fun from(value: String): FinanceArDocumentTarget? = entries.firstOrNull { it.name == value }

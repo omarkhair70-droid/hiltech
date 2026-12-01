@@ -26,6 +26,8 @@ fun FinancePaymentPreflightSection(
     organizationId: String,
     installationId: String,
     newOperationId: (() -> String)? = null,
+    evidenceApi: com.hiltech.shared.core.evidence.EvidenceApiClient? = null,
+    pickDocument: (suspend () -> com.hiltech.shared.core.procurement.ServiceSelectedFile?)? = null,
 ) {
     var revision by remember(organizationId, installationId) { mutableIntStateOf(0) }
     var loading by remember(organizationId, installationId) { mutableStateOf(true) }
@@ -60,7 +62,7 @@ fun FinancePaymentPreflightSection(
             color = MaterialTheme.colorScheme.error)
         if (newOperationId != null) SupplierPaymentSection(api, organizationId, installationId,
             result?.rows.orEmpty(), newOperationId, refreshPreflight = { revision++ })
-        if (newOperationId != null) SupplierCreditNoteSection(api,organizationId,installationId,newOperationId)
+        if (newOperationId != null) SupplierCreditNoteSection(api,organizationId,installationId,newOperationId,evidenceApi,pickDocument)
         result?.let { report ->
             Text(hiltechText("تعليمات الصرف تحتاج اعتماد الشركة والتحقق من المستفيد والمفوّض بالتوقيع.",
                 "Payment instructions require company approval and verified beneficiary and signatory details."),

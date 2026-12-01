@@ -22,6 +22,7 @@ import kotlinx.coroutines.launch
 internal enum class FinanceArPdfTarget {
     FINANCE_CLIENT_BILLING_MILESTONE,
     FINANCE_AR_ISSUED_INVOICE,
+    FINANCE_SUPPLIER_CREDIT_NOTE_PDF,
 }
 
 private data class FinanceArPdfAttempt(
