@@ -6,6 +6,7 @@ import com.hiltech.shared.core.projects.ProjectProgressCertificateDto
 import com.hiltech.shared.core.projects.ProjectVariationDto
 import com.hiltech.shared.core.service.ContractSlaPolicyDto
 import com.hiltech.shared.core.service.PreventiveScheduleDto
+import com.hiltech.shared.core.warehouse.AssetRetirementDto
 import io.ktor.http.HttpMethod
 import kotlinx.serialization.json.Json
 
@@ -17,6 +18,13 @@ class ApprovalApiClient(
             explicitNulls = false
         },
 ) {
+    internal suspend fun retirementReview(approvalId: String, installation: String): AssetRetirementDto {
+        require(APPROVAL_ID_PATTERN.matches(approvalId))
+        return api.request(HttpMethod.Get, "/v1/asset-retirement-reviews/$approvalId",
+            options = HiltechRequestOptions(installationId = installation),
+            decode = { json.decodeFromString(AssetRetirementDto.serializer(), it) })
+    }
+
     internal suspend fun variationReview(approvalId: String, installation: String): ProjectVariationDto {
         require(APPROVAL_ID_PATTERN.matches(approvalId))
         return api.request(HttpMethod.Get, "/v1/contract-variation-reviews/$approvalId",

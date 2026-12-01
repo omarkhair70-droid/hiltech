@@ -541,6 +541,8 @@ private fun PhysicalOperatorWorkspace(
         if (passport.canOperatePhysical) PhysicalAssetOperations(passport, assetState.copy(loading = busy), ::assetAction)
         else Text("العملية الفعلية غير مصرح بها / Physical operation not authorized.")
         key(passport.identity.id) {
+            com.hiltech.shared.core.warehouse.AssetRetirementSection(api, passport.identity.id, installationId,
+                operationId = operationId, refreshAsset = { runTask { loadAsset(passport.identity.id) } })
             AssetMovementHistory(assetState.movements, assetState.locations)
         }
     }

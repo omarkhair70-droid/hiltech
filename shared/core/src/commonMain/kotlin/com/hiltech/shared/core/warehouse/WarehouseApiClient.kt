@@ -244,6 +244,17 @@ class WarehouseApiClient(
     suspend fun assetPassport(id: String, installationId: String): AssetPassportDto =
         get("/v1/assets/" + uuid(id), installationId, AssetPassportDto.serializer())
 
+    internal suspend fun retirement(asset: String, installationId: String): AssetRetirementPageDto =
+        get("/v1/assets/" + uuid(asset) + "/retirement", installationId, AssetRetirementPageDto.serializer())
+
+    internal suspend fun prepareRetirement(asset: String, input: PrepareRetirementDto, installationId: String): AssetRetirementDto =
+        post("/v1/assets/" + uuid(asset) + "/retirement", input.operationId,
+            json.encodeToString(PrepareRetirementDto.serializer(), input), installationId, AssetRetirementDto.serializer())
+
+    internal suspend fun recordRetirement(asset: String, id: String, input: FinalizeRetirementDto, installationId: String): AssetRetirementDto =
+        post("/v1/assets/" + uuid(asset) + "/retirement/" + uuid(id) + "/outcome", input.operationId,
+            json.encodeToString(FinalizeRetirementDto.serializer(), input), installationId, AssetRetirementDto.serializer())
+
     suspend fun assetMovements(id: String, installationId: String): List<AssetMovementDto> =
         get("/v1/assets/" + uuid(id) + "/movements", installationId, ListSerializer(AssetMovementDto.serializer()))
 
