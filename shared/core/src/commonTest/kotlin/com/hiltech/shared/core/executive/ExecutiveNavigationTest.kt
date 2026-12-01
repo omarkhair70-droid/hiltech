@@ -3,10 +3,31 @@ package com.hiltech.shared.core.executive
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
+import kotlin.test.assertFalse
+import com.hiltech.shared.core.projects.ProjectResponsibilityDto
+import com.hiltech.shared.core.projects.ProjectSummaryDto
+import com.hiltech.shared.core.work.ProjectHealthDto
 
 class ExecutiveNavigationTest {
     private val id = "11111111-2222-4333-8444-555555555555"
     private val other = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
+
+    @Test
+    fun projectDrillDownCannotCombineAnotherOrganizationOrStaleHealthVersion() {
+        val timestamp = "2026-11-30T14:00:00Z"
+        val project = ProjectSummaryDto(id, other, "P-1", "Authorized project", other, "Client", "INTERNAL",
+            lifecycleState = "ACTIVE", currentResponsibility = ProjectResponsibilityDto(resolutionState = "ASSIGNED"),
+            baselineVersion = 4, siteCount = 2, createdAt = timestamp, updatedAt = timestamp, version = 5)
+        val health = ProjectHealthDto(id, 5, 4, "AT_RISK", asOf = timestamp)
+        val target = ExecutiveDestination(ExecutiveDestinationKind.PROJECT_HEALTH, id)
+        assertTrue(executiveProjectSourceMatches(project, health, target, other))
+        assertFalse(executiveProjectSourceMatches(project, health, target, id))
+        assertFalse(executiveProjectSourceMatches(project, health.copy(projectId = other), target, other))
+        assertFalse(executiveProjectSourceMatches(project, health.copy(projectVersion = 4), target, other))
+        assertFalse(executiveProjectSourceMatches(project, null, target, other))
+        assertTrue(executiveProjectSourceMatches(project, null, target.copy(kind = ExecutiveDestinationKind.PROJECT_DETAIL), other))
+    }
 
     @Test
     fun knownSourceDestinationsResolveWithoutInventingExecutiveCommands() {
@@ -41,7 +62,7 @@ class ExecutiveNavigationTest {
         // A signal's source UUID can be a work-order ID, but its navigable
         // health project UUID must match its actual enclosing project.
         assertEquals(
-            ExecutiveDestination(ExecutiveDestinationKind.PROJECT_HEALTH, other),
+            ExecutiveDestination(ExecutiveDestinationKind.PROJECT_HEALTH, other, signalSourceId = id),
             resolveExecutiveProjectSignalDestination(signal, other),
         )
         assertNull(resolveExecutiveProjectSignalDestination(signal, id))

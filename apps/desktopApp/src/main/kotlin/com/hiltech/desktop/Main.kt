@@ -2771,6 +2771,9 @@ fun main() {
             val sessionApprovals = remember(workspaceApi) {
                 com.hiltech.shared.core.approval.ApprovalApiClient(workspaceApi)
             }
+            val executiveProjectHealth = remember(workspaceApi) {
+                com.hiltech.shared.core.work.ReviewProgressHealthApiClient(workspaceApi)
+            }
             val purchaseReviews = remember(workspaceApi) {
                 com.hiltech.shared.core.procurement.PurchaseOrderReviewApiClient(workspaceApi)
             }
@@ -2956,6 +2959,8 @@ fun main() {
                                 },
                                 warehouse = runtime.physicalWarehouseApi,
                                 approvalDetail = { link, back -> inboxContent(link, back) },
+                                projectDetails = serviceProjects,
+                                projectHealth = executiveProjectHealth,
                             ))
                         }
                         if (operationAvailable(ProductOperation.PAYROLL_PAYSLIPS)) {

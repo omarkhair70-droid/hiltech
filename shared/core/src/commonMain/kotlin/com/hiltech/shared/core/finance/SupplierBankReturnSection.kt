@@ -26,6 +26,9 @@ internal const val SUPPLIER_BANK_RETURN_REVIEW = "FINANCE_SUPPLIER_PAYMENT_RETUR
 @Serializable internal data class SupplierBankReturnDraftDto(
     val operationId:String,val eventId:String,val bankLineId:String,val amount:String,val reason:String,
 )
+@Serializable internal data class SupplierBankReturnCorrectionDto(
+    val operationId:String,val originalReturnId:String,val amount:String,val reason:String,
+)
 @Serializable internal data class SupplierBankDebitDto(
     val id:String,val bank:String,val supplier:String,val reference:String,val currency:String,val bookedOn:String,val remaining:String,
 )
@@ -35,6 +38,7 @@ internal const val SUPPLIER_BANK_RETURN_REVIEW = "FINANCE_SUPPLIER_PAYMENT_RETUR
 @Serializable internal data class SupplierBankReturnDto(
     val id:String,val supplier:String,val originalReference:String,val returnReference:String,val returnDate:String,
     val amount:String,val currency:String,val reason:String,val state:String,val canPost:Boolean,val journalId:String?=null,
+    val correctionOf:String?=null,val correctionAvailable:String?=null,
 )
 @Serializable internal data class SupplierBankReturnPageDto(
     val organizationId:String,val debits:List<SupplierBankDebitDto>,val credits:List<SupplierBankCreditDto>,
@@ -98,6 +102,12 @@ internal const val SUPPLIER_BANK_RETURN_REVIEW = "FINANCE_SUPPLIER_PAYMENT_RETUR
             current.rows.singleOrNull { it.id==selected }?.let { row ->
                 key(row.id,row.state) {
                     BankReturnTerms(row)
+                    if (row.journalId != null && row.correctionAvailable != null && row.correctionOf == null) {
+                        BankReturnCorrectionForm(row, editable) { amount, reason ->
+                            val input = SupplierBankReturnCorrectionDto(newOperation(), row.journalId, amount, reason)
+                            submit { api.prepareSupplierBankReturnCorrection(org, input, device) }
+                        }
+                    }
                     if(row.canPost) {
                         var period by remember { mutableStateOf("") }
                         HiltechRecordPicker(hiltechText("الفترة المفتوحة","Open accounting period"),period,
@@ -106,7 +116,8 @@ internal const val SUPPLIER_BANK_RETURN_REVIEW = "FINANCE_SUPPLIER_PAYMENT_RETUR
                         OutlinedButton(enabled=editable && current.periods.any{it.id==period},onClick={
                             val input=PostSupplierCreditDto(newOperation(),period)
                             submit { api.postSupplierBankReturn(org,row.id,input,device).also { check(it.id==row.id && it.journalId!=null) } }
-                        }) {Text(hiltechText("ترحيل رد الدفعة","Post returned payment"))}
+                        }) {Text(if (row.correctionOf == null) hiltechText("ترحيل رد الدفعة","Post returned payment")
+                            else hiltechText("ترحيل التصحيح","Post match correction"))}
                     }
                 }
             }
@@ -148,14 +159,37 @@ internal const val SUPPLIER_BANK_RETURN_REVIEW = "FINANCE_SUPPLIER_PAYMENT_RETUR
     OutlinedTextField(value,{change(it.take(max))},Modifier.fillMaxWidth(),enabled=enabled,label={Text(label)})
 }
 
+@Composable private fun BankReturnCorrectionForm(row: SupplierBankReturnDto, editable: Boolean, submit: (String, String) -> Unit) {
+    var opened by remember { mutableStateOf(false) }
+    var amount by remember { mutableStateOf("") }
+    var reason by remember { mutableStateOf("") }
+    OutlinedButton(enabled = editable, onClick = { opened = !opened }) {
+        Text(hiltechText("تصحيح مطابقة رد البنك", "Correct the bank return match"))
+    }
+    if (opened) {
+        HiltechKeyValue(hiltechText("الحد المتاح للتصحيح", "Available to correct"), "${row.correctionAvailable} ${row.currency}")
+        BankReturnField(hiltechText("مبلغ التصحيح", "Correction amount"), amount, { amount = it }, 25, editable)
+        BankReturnField(hiltechText("سبب التصحيح", "Correction reason"), reason, { reason = it }, 180, editable)
+        OutlinedButton(enabled = editable && settlementCanonicalAmount(amount.trim()) != null && reason.trim().length >= 8,
+            onClick = { submit(amount.trim(), reason.trim()) }) {
+            Text(hiltechText("إرسال التصحيح للاعتماد", "Request correction approval"))
+        }
+    }
+}
+
 @Composable private fun BankReturnTerms(row:SupplierBankReturnDto) {
     HiltechKeyValue(hiltechText("المورد","Supplier"),row.supplier)
     HiltechKeyValue(hiltechText("خصم البنك الأصلي","Original bank debit"),row.originalReference)
     HiltechKeyValue(hiltechText("حركة رد البنك","Bank return credit"),"${row.returnReference} · ${row.returnDate}")
-    HiltechKeyValue(hiltechText("المبلغ الذي رده البنك","Returned amount"),"${row.amount} ${row.currency}")
-    HiltechKeyValue(hiltechText("مرجع الرد","Return reference"),row.reason)
+    HiltechKeyValue(if (row.correctionOf == null) hiltechText("المبلغ الذي رده البنك","Returned amount")
+        else hiltechText("مبلغ تصحيح المطابقة","Match correction amount"),"${row.amount} ${row.currency}")
+    HiltechKeyValue(if (row.correctionOf == null) hiltechText("مرجع الرد","Return reference")
+        else hiltechText("سبب التصحيح","Correction reason"),row.reason)
+    if (row.correctionOf != null) Text(hiltechText("التصحيح يعكس مطابقة البنك والذمة مع الاحتفاظ بالحركة الأصلية.",
+        "The correction reverses the bank match and payable effect and retains the original entry."))
     Text(when(row.state) {
-        "POSTED"->hiltechText("مرحّل ومضاف إلى رصيد ذمة المورد","Posted and restored to the supplier payable")
+        "POSTED"->if (row.correctionOf == null) hiltechText("مرحّل ومضاف إلى رصيد ذمة المورد","Posted and restored to the supplier payable")
+            else hiltechText("تم ترحيل تصحيح المطابقة","Match correction posted")
         "APPROVED"->hiltechText("معتمد وبانتظار الترحيل","Approved, awaiting posting")
         "PENDING"->hiltechText("بانتظار الاعتماد","Awaiting approval")
         "REJECTED"->hiltechText("مرفوض","Rejected")

@@ -127,6 +127,12 @@ class FinancePaymentPreflightApiClient(
     internal suspend fun prepareSupplierBankReturn(org:String,input:SupplierBankReturnDraftDto,device:String):SupplierBankReturnDto =
         bankReturnCommand(org,"",input.operationId,json.encodeToString(SupplierBankReturnDraftDto.serializer(),input),device)
 
+    internal suspend fun prepareSupplierBankReturnCorrection(org:String,input:SupplierBankReturnCorrectionDto,device:String):SupplierBankReturnDto {
+        uuid(input.originalReturnId)
+        return bankReturnCommand(org,"/corrections",input.operationId,json.encodeToString(SupplierBankReturnCorrectionDto.serializer(),input),device)
+            .also { check(it.correctionOf == input.originalReturnId) }
+    }
+
     internal suspend fun postSupplierBankReturn(org:String,id:String,input:PostSupplierCreditDto,device:String):SupplierBankReturnDto =
         bankReturnCommand(org,"/${uuid(id)}/post",input.operationId,json.encodeToString(PostSupplierCreditDto.serializer(),input),device)
 

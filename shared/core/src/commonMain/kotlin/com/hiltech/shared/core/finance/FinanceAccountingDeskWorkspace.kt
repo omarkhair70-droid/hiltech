@@ -56,6 +56,7 @@ private fun deskKind(kind:String):String=when(kind) {
     "AP" -> hiltechText("الموردون","Suppliers")
     "AR" -> hiltechText("العملاء","Customers")
     "SUPPLIER_PAYMENT_RETURN" -> hiltechText("رد البنك لدفعة مورد","Returned supplier bank payment")
+    "SUPPLIER_PAYMENT_RETURN_CORRECTION" -> hiltechText("تصحيح مطابقة دفعة مورد مرتدة","Supplier bank return match correction")
     "SUPPLIER_CREDIT" -> hiltechText("ترحيل إشعار دائن للمورد","Posted supplier credit")
     "AP_REVERSAL" -> hiltechText("عكس قيد مورد","Supplier reversal")
     "BALANCES" -> hiltechText("أرصدة الحسابات","Account balances")

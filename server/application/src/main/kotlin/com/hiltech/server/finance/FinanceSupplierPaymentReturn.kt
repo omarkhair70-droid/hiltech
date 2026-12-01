@@ -48,6 +48,7 @@ private const val RETURN_REVIEWER = "FINANCE_SUPPLIER_PAYMENT_RETURN_REVIEWER"
 data class SupplierBankReturnDraft(
     val operationId: UUID, val eventId: UUID, val bankLineId: UUID, val amount: String, val reason: String,
 )
+data class SupplierBankReturnCorrection(val operationId: UUID, val originalReturnId: UUID, val amount: String, val reason: String)
 data class SupplierBankDebitChoice(
     val id: UUID, val bank: UUID, val supplier: String, val reference: String, val currency: String, val bookedOn: String, val remaining: String,
 )
@@ -58,6 +59,8 @@ data class SupplierBankReturnDto(
     val id: UUID, val supplier: String, val originalReference: String, val returnReference: String, val returnDate: String,
     val amount: String, val currency: String, val reason: String, val state: String, val canPost: Boolean,
     val journalId: UUID? = null,
+    val correctionOf: UUID? = null,
+    val correctionAvailable: String? = null,
 )
 data class SupplierBankReturnPage(
     val organizationId: UUID, val debits: List<SupplierBankDebitChoice>, val credits: List<SupplierBankCreditChoice>,
@@ -71,7 +74,9 @@ internal data class BankReturnSources(
 internal data class BankReturnSnapshot(
     val subject: ApprovalSubjectRef, val event: UUID, val credit: UUID, val hash: String, val amount: BigDecimal,
     val author: UUID, val policy: Int, val reviewerBinding: UUID, val bindingVersion: Long,
+    val correctionOf: UUID?,
 )
+internal data class BankReturnCorrectionSource(val event: UUID, val credit: UUID, val basis: BankReturnSources)
 
 @Component
 class SupplierBankReturnReviewSource(
@@ -90,7 +95,10 @@ class SupplierBankReturnReviewSource(
         return Triple(policy.versionNumber, binding.id, binding.version)
     }
 
-    internal fun basis(org: UUID, event: UUID, credit: UUID): BankReturnSources? {
+    internal fun basis(org: UUID, event: UUID, credit: UUID, correctionOf: UUID? = null): BankReturnSources? {
+        if (correctionOf != null) {
+            return correctionSource(org, correctionOf)?.takeIf { it.event == event && it.credit == credit }?.basis
+        }
         return jdbc.query("""
             SELECT d.payable_journal_id,d.original_payment_journal_id,d.payable_account_id,d.bank_account_id,d.currency,
                 b.original_line_sha256,b.booked_on,d.remaining_return,b.remaining_credit
@@ -103,19 +111,31 @@ class SupplierBankReturnReviewSource(
             org,event,credit).singleOrNull()
     }
 
+    internal fun correctionSource(org: UUID, originalReturn: UUID): BankReturnCorrectionSource? = jdbc.query("""
+        SELECT original_event_id,bank_statement_line_id,payable_journal_id,original_payment_journal_id,payable_account_id,
+            bank_account_id,currency,bank_line_fingerprint,booked_on,remaining_return,available_payable
+        FROM finance_supplier_payment_return_correction_basis WHERE organization_id=? AND original_return_id=?
+          AND remaining_return>0 AND available_payable>0
+    """.trimIndent(), { r, _ ->
+        BankReturnCorrectionSource(r.bankReturnId(1), r.bankReturnId(2), BankReturnSources(r.bankReturnId(3),
+            r.bankReturnId(4), r.bankReturnId(5), r.bankReturnId(6), r.getString(7).trim(), r.getString(8).trim(),
+            r.getObject(9, LocalDate::class.java), r.getBigDecimal(10), r.getBigDecimal(11)))
+    }, org, originalReturn).singleOrNull()
+
     internal fun row(org: UUID, id: UUID) = jdbc.query("""
         SELECT original_event_id,bank_statement_line_id,bank_line_fingerprint,amount,prepared_by,policy_version,
-            reviewer_binding_id,reviewer_binding_version,subject_version
+            reviewer_binding_id,reviewer_binding_version,subject_version,correction_of
         FROM finance_supplier_payment_return_proposal WHERE organization_id=? AND id=?
     """.trimIndent(), { r, _ -> BankReturnSnapshot(ApprovalSubjectRef(org,SUPPLIER_BANK_RETURN,id,r.getLong(9)),
-        r.bankReturnId(1),r.bankReturnId(2),r.getString(3),r.getBigDecimal(4),r.bankReturnId(5),r.getInt(6),r.bankReturnId(7),r.getLong(8)) },
+        r.bankReturnId(1),r.bankReturnId(2),r.getString(3),r.getBigDecimal(4),r.bankReturnId(5),r.getInt(6),r.bankReturnId(7),r.getLong(8),
+        r.getObject(10, UUID::class.java)) },
         org,id).singleOrNull()
 
     override fun supports(subjectType: String) = subjectType == SUPPLIER_BANK_RETURN
     override fun isCurrent(subject: ApprovalSubjectRef): Boolean {
         if (!supports(subject.subjectType)) return false
         val x = row(subject.organizationId,subject.subjectId)?.takeIf { it.subject == subject } ?: return false
-        val b = basis(subject.organizationId,x.event,x.credit) ?: return false
+        val b = basis(subject.organizationId,x.event,x.credit,x.correctionOf) ?: return false
         return x.hash==b.bankFingerprint && x.amount<=b.bankRemaining && x.amount<=b.debitRemaining &&
             role.authorized(x.author,subject.organizationId,"preparer") &&
             policy(subject.organizationId,x.author)==Triple(x.policy,x.reviewerBinding,x.bindingVersion)
@@ -156,7 +176,7 @@ class FinanceSupplierPaymentReturn(
         val ids=jdbc.query("""
             SELECT id FROM finance_supplier_payment_return_proposal WHERE organization_id=? ORDER BY prepared_at DESC,id LIMIT 100
         """.trimIndent(), { r, _ -> r.bankReturnId(1) },org)
-        return SupplierBankReturnPage(org,debits,credits,if(execute) posting.periods(org) else emptyList(),ids.map { detail(actor,org,it,execute) })
+        return SupplierBankReturnPage(org,debits,credits,if(execute) posting.periods(org) else emptyList(),ids.map { detail(actor,org,it,execute,canPrepare) })
     }
 
     @Transactional(readOnly=true)
@@ -170,23 +190,40 @@ class FinanceSupplierPaymentReturn(
     }
 
     @Transactional
-    fun prepare(actor: UUID,org: UUID,input: SupplierBankReturnDraft,correlation: String): SupplierBankReturnDto {
+    fun prepare(actor: UUID,org: UUID,input: SupplierBankReturnDraft,correlation: String): SupplierBankReturnDto =
+        prepareExact(actor, org, input, correlation, null)
+
+    @Transactional
+    fun prepareCorrection(actor: UUID, org: UUID, input: SupplierBankReturnCorrection, correlation: String): SupplierBankReturnDto {
+        if (!role.authorized(actor,org,"preparer")) bankReturnHidden()
+        val original = jdbc.query("""
+            SELECT p.original_event_id,p.bank_statement_line_id FROM finance_supplier_payment_return_posted x
+            JOIN finance_supplier_payment_return_proposal p ON p.organization_id=x.organization_id AND p.id=x.proposal_id
+            WHERE x.organization_id=? AND x.id=? AND x.correction_of IS NULL
+        """.trimIndent(), { r, _ -> r.bankReturnId(1) to r.bankReturnId(2) }, org, input.originalReturnId).singleOrNull() ?: bankReturnHidden()
+        return prepareExact(actor, org, SupplierBankReturnDraft(input.operationId, original.first, original.second, input.amount, input.reason),
+            correlation, input.originalReturnId)
+    }
+
+    private fun prepareExact(actor: UUID,org: UUID,input: SupplierBankReturnDraft,correlation: String,correctionOf: UUID?): SupplierBankReturnDto {
         if (!role.authorized(actor,org,"preparer")) bankReturnHidden()
         val amount=supplierInstructionAmount(input.amount) ?: bankReturnStale()
         val reason=input.reason.trim().takeIf { it.length in 8..180 && it.none { c -> c.code<32 } } ?: bankReturnStale()
         val id=bankReturnUuid("supplier-bank-return:${input.operationId}")
-        write(actor,id,input.operationId,"FINANCE_SUPPLIER_PAYMENT_RETURN_REQUESTED","$org|$input",correlation) {
-            val b=source.basis(org,input.eventId,input.bankLineId) ?: bankReturnStale()
+        val suffix=correctionOf?.let { "|$it" }.orEmpty()
+        val action=if(correctionOf==null) "FINANCE_SUPPLIER_PAYMENT_RETURN_REQUESTED" else "FINANCE_SUPPLIER_PAYMENT_RETURN_CORRECTION_REQUESTED"
+        write(actor,id,input.operationId,action,"$org|$input$suffix",correlation) {
+            val b=source.basis(org,input.eventId,input.bankLineId,correctionOf) ?: bankReturnStale()
             val p=source.policy(org,actor) ?: bankReturnHidden()
             if (amount>b.debitRemaining || amount>b.bankRemaining || b.bankDate>LocalDate.ofInstant(clock.instant(),ZoneOffset.UTC)) bankReturnStale()
             val version=ByteBuffer.wrap(MessageDigest.getInstance("SHA-256")
-                .digest("$input|${b.bankFingerprint}|${b.originalJournal}|$p".encodeToByteArray())).long.and(Long.MAX_VALUE).coerceAtLeast(1)
+                .digest("$input|${b.bankFingerprint}|${b.originalJournal}|$p$suffix".encodeToByteArray())).long.and(Long.MAX_VALUE).coerceAtLeast(1)
             jdbc.update("""
                 INSERT INTO finance_supplier_payment_return_proposal(id,operation_id,organization_id,original_event_id,bank_statement_line_id,
-                    amount,reason,bank_line_fingerprint,subject_version,policy_version,reviewer_binding_id,reviewer_binding_version,prepared_by,prepared_at)
-                VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                    amount,reason,bank_line_fingerprint,subject_version,policy_version,reviewer_binding_id,reviewer_binding_version,prepared_by,prepared_at,correction_of)
+                VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
             """.trimIndent(),id,input.operationId,org,input.eventId,input.bankLineId,amount,reason,b.bankFingerprint,version,p.first,p.second,p.third,
-                actor,clock.instant().atOffset(ZoneOffset.UTC))
+                actor,clock.instant().atOffset(ZoneOffset.UTC),correctionOf)
             val req=engine.requestException(actor,bankReturnUuid("supplier-bank-return-review:$id"),
                 ApprovalSubjectRef(org,SUPPLIER_BANK_RETURN,id,version),RETURN_POLICY,RETURN_POLICY,null,correlation,allowAuthorityBypass=false)
             if(req.state!=ApprovalRequestState.PENDING || req.approvalRequestId==null || req.policyVersion!=p.first) bankReturnStale()
@@ -201,24 +238,24 @@ class FinanceSupplierPaymentReturn(
         write(actor,id,input.operationId,"FINANCE_SUPPLIER_PAYMENT_RETURN_POSTED","$org|$id|$input",correlation) {
             val x=source.row(org,id) ?: bankReturnHidden()
             if(!detail(actor,org,id,true).canPost || posting.periods(org).none { it.id==input.periodId }) bankReturnStale()
-            val b=source.basis(org,x.event,x.credit) ?: bankReturnStale()
+            val b=source.basis(org,x.event,x.credit,x.correctionOf) ?: bankReturnStale()
             val a=engine.subjectStatus(x.subject,RETURN_POLICY)?.approvalRequestId ?: bankReturnStale()
             jdbc.update("""
                 INSERT INTO finance_supplier_payment_return_posted(id,operation_id,organization_id,proposal_id,approval_request_id,
                     payable_journal_id,original_payment_journal_id,bank_statement_line_id,period_id,bank_account_id,payable_account_id,
-                    amount,currency,posted_by,posted_at,correlation_id)
-                VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                    amount,currency,posted_by,posted_at,correlation_id,correction_of)
+                VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
             """.trimIndent(),journal,input.operationId,org,id,a,b.payable,b.originalJournal,x.credit,input.periodId,b.bankAccount,b.payableAccount,x.amount,
-                b.currency,actor,clock.instant().atOffset(ZoneOffset.UTC),correlation)
+                b.currency,actor,clock.instant().atOffset(ZoneOffset.UTC),correlation,x.correctionOf)
         }
         return detail(actor,org,id,true).takeIf { it.journalId==journal } ?: bankReturnStale()
     }
 
-    private fun detail(actor: UUID,org: UUID,id: UUID,operator: Boolean): SupplierBankReturnDto {
+    private fun detail(actor: UUID,org: UUID,id: UUID,operator: Boolean,preparer: Boolean = false): SupplierBankReturnDto {
         val x=source.row(org,id) ?: bankReturnHidden()
         val a=engine.subjectStatus(x.subject,RETURN_POLICY)
         val canPost=operator && a != null && a.state==ApprovalRequestState.APPROVED && actor!=x.author &&
-            source.basis(org,x.event,x.credit)?.let {
+            source.basis(org,x.event,x.credit,x.correctionOf)?.let {
                 it.bankFingerprint==x.hash && x.amount<=it.bankRemaining && x.amount<=it.debitRemaining
             }==true && jdbc.queryForObject("""
             SELECT EXISTS(SELECT 1 FROM approval_decision WHERE approval_request_id=? AND subject_version=?
@@ -236,9 +273,12 @@ class FinanceSupplierPaymentReturn(
             WHERE p.organization_id=? AND p.id=?
         """.trimIndent(), { r, _ ->
             val journal=r.getObject(8,UUID::class.java)
+            val remaining = if (preparer && journal != null && x.correctionOf == null) source.correctionSource(org, journal)?.basis?.let {
+                it.debitRemaining.min(it.bankRemaining).toPlainString()
+            } else null
             SupplierBankReturnDto(id,r.getString(1),r.getString(2),r.getString(3),r.getString(4),r.getBigDecimal(5).toPlainString(),
                 r.getString(6).trim(),r.getString(7),if(journal!=null) "POSTED" else a?.state?.name ?: "UNAVAILABLE",
-                journal==null && canPost,journal)
+                journal==null && canPost,journal,x.correctionOf,remaining)
         },org,id).singleOrNull() ?: bankReturnHidden()
     }
 
@@ -266,6 +306,9 @@ class FinanceSupplierPaymentReturnController(private val service: FinanceSupplie
     @PostMapping("/v1/finance/organizations/{org}/supplier-bank-returns")
     fun prepare(http: HttpServletRequest,@PathVariable org: UUID,@RequestBody input: SupplierBankReturnDraft)=
         noStore(service.prepare(actor(http),org,input,context(http,input.operationId)))
+    @PostMapping("/v1/finance/organizations/{org}/supplier-bank-returns/corrections")
+    fun prepareCorrection(http: HttpServletRequest,@PathVariable org: UUID,@RequestBody input: SupplierBankReturnCorrection)=
+        noStore(service.prepareCorrection(actor(http),org,input,context(http,input.operationId)))
     @PostMapping("/v1/finance/organizations/{org}/supplier-bank-returns/{id}/post")
     fun post(http: HttpServletRequest,@PathVariable org: UUID,@PathVariable id: UUID,@RequestBody input: PostSupplierCredit)=
         noStore(service.post(actor(http),org,id,input,context(http,input.operationId)))

@@ -20,6 +20,7 @@ data class ExecutiveDestination(
     val kind: ExecutiveDestinationKind,
     val entityId: String,
     val inboxItemId: String? = null,
+    val signalSourceId: String? = null,
 )
 
 fun resolveExecutiveDestination(reference: ExecutiveSourceReferenceDto): ExecutiveDestination? {
@@ -84,7 +85,7 @@ fun resolveExecutiveProjectSignalDestination(
     return target.takeIf {
         it.kind == ExecutiveDestinationKind.PROJECT_HEALTH &&
             it.entityId == enclosingProjectId
-    }
+    }?.copy(signalSourceId = reference.sourceId)
 }
 
 internal fun canonicalExecutiveUuid(value: String): String? {

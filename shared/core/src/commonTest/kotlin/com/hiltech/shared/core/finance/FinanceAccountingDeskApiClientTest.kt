@@ -145,7 +145,7 @@ class FinanceAccountingDeskApiClientTest {
     }
 
     @Test fun supplierPostingsRequireTheirSourceInTheLedgerScope() {
-        val additions = listOf("SUPPLIER_CREDIT", "SUPPLIER_PAYMENT_RETURN")
+        val additions = listOf("SUPPLIER_CREDIT", "SUPPLIER_PAYMENT_RETURN", "SUPPLIER_PAYMENT_RETURN_CORRECTION")
         additions.forEach { kind ->
             val posted = report.copy(journals = listOf(report.journals.single().copy(kind = kind)))
             assertFalse(financeDeskLedgerMatches(posted, org, period, 0))

@@ -254,7 +254,8 @@ internal class FinanceAccountingDeskReadStore(private val jdbc: JdbcTemplate) {
             FROM period_scope s JOIN finance_supplier_credit_posted j ON j.organization_id=s.org AND j.period_id=s.period
             JOIN finance_supplier_credit_posted_line l ON l.organization_id=s.org AND l.journal_id=j.id
             UNION ALL
-            SELECT 'SUPPLIER_PAYMENT_RETURN',j.id,j.posted_at,j.currency,l.line_number,l.gl_account_id,l.side,l.amount,s.current_period
+            SELECT CASE WHEN j.correction_of IS NULL THEN 'SUPPLIER_PAYMENT_RETURN' ELSE 'SUPPLIER_PAYMENT_RETURN_CORRECTION' END,
+                j.id,j.posted_at,j.currency,l.line_number,l.gl_account_id,l.side,l.amount,s.current_period
             FROM period_scope s JOIN finance_supplier_payment_return_posted j ON j.organization_id=s.org AND j.period_id=s.period
             JOIN finance_supplier_payment_return_line l ON l.organization_id=s.org AND l.journal_id=j.id
             ${if(includeSettlements) """
@@ -323,7 +324,7 @@ internal class FinanceAccountingDeskReadStore(private val jdbc: JdbcTemplate) {
             FinanceDeskCurrencyTotal(currency,debit.toPlainString(),credit.toPlainString(),debit.compareTo(credit)==0)
         }
         return FinanceDeskLedger(org,period,offset,page.size>PAGE_SIZE,movements,page.take(PAGE_SIZE),
-            includedSources=listOf("AP","AR","AP_REVERSAL","SUPPLIER_CREDIT","SUPPLIER_PAYMENT_RETURN")+
+            includedSources=listOf("AP","AR","AP_REVERSAL","SUPPLIER_CREDIT","SUPPLIER_PAYMENT_RETURN","SUPPLIER_PAYMENT_RETURN_CORRECTION")+
                 (if(includeSettlements) listOf("BANK_ALLOCATION","CASH_VOUCHER","BANK_VOID","FINANCING_RECEIPT","FINANCING_REPAYMENT","STOCK_CONSUMPTION","STOCKTAKE_ADJUSTMENT") else emptyList())+
                 (if(includeSettlements && includeEmployee) listOf("EMPLOYEE_FUNDING","EMPLOYEE_RETURN","IMPREST_EXPENSE","EXPENSE_REIMBURSEMENT","PAYROLL_RECOVERY","PAYROLL_OPENING_PAYMENT") else emptyList())+
                 (if(includePayroll) listOf("PAYROLL_ACCRUAL","PAYROLL_PAYMENT","PAYROLL_RETURN","PAYROLL_VOID") else emptyList())+
@@ -401,7 +402,7 @@ internal class FinanceAccountingDeskReadStore(private val jdbc: JdbcTemplate) {
             , categorized AS (
                 SELECT l.currency,a.account_kind,l.kind,l.side,l.amount,
                   CASE
-                    WHEN l.kind IN('BANK_VOID','PAYROLL_VOID') THEN 'ACCOUNTING_ADJUSTMENT'
+                    WHEN l.kind IN('BANK_VOID','PAYROLL_VOID','SUPPLIER_PAYMENT_RETURN_CORRECTION') THEN 'ACCOUNTING_ADJUSTMENT'
                     WHEN l.kind IN('FINANCING_RECEIPT','FINANCING_REPAYMENT') THEN 'FINANCING'
                     WHEN l.kind IN('PAYROLL_PAYMENT','PAYROLL_RETURN','PAYROLL_RECOVERY','PAYROLL_OPENING_PAYMENT') THEN 'OPERATING'
                     WHEN l.kind IN('BANK_ALLOCATION','CASH_VOUCHER') AND settlement.source_kind='AR' THEN 'OPERATING'
@@ -448,7 +449,7 @@ internal class FinanceAccountingDeskReadStore(private val jdbc: JdbcTemplate) {
             WHERE j.organization_id=? AND p.date_start<=? ORDER BY j.currency""",
             {r,_->r.getString(1).trim()},org,java.sql.Date.valueOf(coverage.start))
         return FinanceDeskBalances(org,period,coverage.start,coverage.end,
-            listOf("AP","AR","AP_REVERSAL","SUPPLIER_CREDIT","SUPPLIER_PAYMENT_RETURN")+
+            listOf("AP","AR","AP_REVERSAL","SUPPLIER_CREDIT","SUPPLIER_PAYMENT_RETURN","SUPPLIER_PAYMENT_RETURN_CORRECTION")+
                 (if(includeSettlements)listOf("BANK_ALLOCATION","CASH_VOUCHER","BANK_VOID","FINANCING_RECEIPT","FINANCING_REPAYMENT","STOCK_CONSUMPTION","STOCKTAKE_ADJUSTMENT")else emptyList())+
                 (if(includeSettlements&&includeEmployee)listOf("EMPLOYEE_FUNDING","EMPLOYEE_RETURN","IMPREST_EXPENSE","EXPENSE_REIMBURSEMENT","PAYROLL_RECOVERY","PAYROLL_OPENING_PAYMENT")else emptyList())+
                 (if(includePayroll)listOf("PAYROLL_ACCRUAL","PAYROLL_PAYMENT","PAYROLL_RETURN","PAYROLL_VOID")else emptyList())+listOf("OPENING_BALANCE"),

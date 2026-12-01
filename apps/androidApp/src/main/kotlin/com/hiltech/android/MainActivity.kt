@@ -319,6 +319,9 @@ class MainActivity : ComponentActivity() {
             val sessionApprovals = remember(workspaceApi) {
                 com.hiltech.shared.core.approval.ApprovalApiClient(workspaceApi)
             }
+            val executiveProjectHealth = remember(workspaceApi) {
+                com.hiltech.shared.core.work.ReviewProgressHealthApiClient(workspaceApi)
+            }
             val purchaseReviews = remember(workspaceApi) {
                 com.hiltech.shared.core.procurement.PurchaseOrderReviewApiClient(workspaceApi)
             }
@@ -446,6 +449,8 @@ class MainActivity : ComponentActivity() {
                                         org.membershipVersion.toString(),
                                 warehouse = hiltechApplication.warehouseApi,
                                 approvalDetail = { link, back -> inboxContent(link, back) },
+                                projectDetails = hiltechApplication.readProjectsApi,
+                                projectHealth = executiveProjectHealth,
                             ))
                         }
                         if (operationAvailable(ProductOperation.PAYROLL_PAYSLIPS)) {

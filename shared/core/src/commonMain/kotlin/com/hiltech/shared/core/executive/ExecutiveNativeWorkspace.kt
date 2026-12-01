@@ -23,8 +23,10 @@ import com.hiltech.shared.core.availabilityReasonLabel
 import com.hiltech.shared.core.design.HiltechKeyValue
 import com.hiltech.shared.core.design.hiltechText
 import com.hiltech.shared.core.inbox.InboxApprovalLink
+import com.hiltech.shared.core.projects.ProjectsApiClient
 import com.hiltech.shared.core.warehouse.AssetAvailabilityDto
 import com.hiltech.shared.core.warehouse.WarehouseApiClient
+import com.hiltech.shared.core.work.ReviewProgressHealthApiClient
 import kotlinx.coroutines.CancellationException
 
 /**
@@ -41,6 +43,8 @@ fun executiveNativeWorkspace(
     onOpenProject: ((String) -> Unit)? = null,
     warehouse: WarehouseApiClient? = null,
     approvalDetail: (@Composable (InboxApprovalLink, () -> Unit) -> Unit)? = null,
+    projectDetails: ProjectsApiClient? = null,
+    projectHealth: ReviewProgressHealthApiClient? = null,
 ): NativeOperationalWorkspace = NativeOperationalWorkspace(
     id = "executive-home",
     label = "الإدارة / Mohamed Home",
@@ -68,6 +72,8 @@ fun executiveNativeWorkspace(
             ExecutiveHandoverDetail(client, selected.entityId, organizationId, installationId, back)
         } else if (selected?.kind == ExecutiveDestinationKind.ASSET_AVAILABILITY && warehouse != null) {
             ExecutiveAssetDetail(warehouse, selected.entityId, installationId, back)
+        } else if (selected != null && projectDetails != null && executiveNativeProjectDestination(selected)) {
+            ExecutiveProjectSourceDetail(projectDetails, projectHealth, selected, organizationId, installationId, back)
         } else if (approvalLink != null && approvalDetail != null) {
             Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -80,7 +86,8 @@ fun executiveNativeWorkspace(
             installationId = installationId,
             authorityRevisionKey = authorityRevisionKey,
             onOpenSource = { destination ->
-                if (onOpenProject != null && executiveNativeProjectDestination(destination)) {
+                if (onOpenProject != null && (destination.kind == ExecutiveDestinationKind.PROJECT_DETAIL ||
+                    (destination.kind == ExecutiveDestinationKind.PROJECT_HEALTH && (projectDetails == null || projectHealth == null)))) {
                     onOpenProject(destination.entityId)
                     exit()
                 } else selection = destination
@@ -88,7 +95,9 @@ fun executiveNativeWorkspace(
             canOpenDestination = { it.kind == ExecutiveDestinationKind.HANDOVER_PROJECT ||
                 (warehouse != null && it.kind == ExecutiveDestinationKind.ASSET_AVAILABILITY) ||
                 (approvalDetail != null && it.kind == ExecutiveDestinationKind.APPROVAL_DETAIL && it.inboxItemId != null) ||
-                (onOpenProject != null && executiveNativeProjectDestination(it)) },
+                (onOpenProject != null && executiveNativeProjectDestination(it)) ||
+                (projectDetails != null && it.kind == ExecutiveDestinationKind.PROJECT_DETAIL) ||
+                (projectDetails != null && projectHealth != null && it.kind == ExecutiveDestinationKind.PROJECT_HEALTH) },
         )
     },
 )
