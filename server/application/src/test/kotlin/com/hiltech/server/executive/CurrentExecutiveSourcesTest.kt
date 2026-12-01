@@ -120,7 +120,7 @@ class CurrentExecutiveSourcesTest {
         )
         val result = checkNotNull(ExecutiveServiceWorkSources(
             projects, support, maintenance, MockEnvironment().withProperty("hiltech.phase11.support.enabled", "true"),
-            Clock.fixed(now, ZoneOffset.UTC),
+            Clock.fixed(now, ZoneOffset.UTC), Mockito.mock(ServiceDeliveryService::class.java),
         ).support(actor, organization))
         assertEquals("PARTIAL", result.status)
         assertEquals("SOME_PROJECT_QUEUES_UNAVAILABLE", result.unavailableReason)

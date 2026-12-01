@@ -33,7 +33,7 @@ class ExecutiveServiceWorkSources(
     private val maintenance: MaintenanceAgendaService,
     private val environment: Environment,
     private val clock: Clock,
-    private val delivery: ServiceDeliveryService? = null,
+    private val delivery: ServiceDeliveryService,
 ) {
     fun support(actor: UUID, org: UUID): ExecutiveSection<ExecutiveServiceWorkItem>? {
         if (!enabled("support")) return null
@@ -56,10 +56,9 @@ class ExecutiveServiceWorkSources(
     }
 
     fun handover(actor: UUID, org: UUID): ExecutiveSection<ExecutiveServiceWorkItem>? {
-        val source = delivery ?: return null
         if (!environment.getProperty("hiltech.service.delivery.enabled", Boolean::class.java, true)) return null
         return window(actor, org, EXECUTIVE_HANDOVER_SOURCE) { project ->
-            val status = source.status(actor, project.projectId)
+            val status = delivery.status(actor, project.projectId)
             check(status.organizationId == org.toString() && status.projectId == project.projectId.toString())
             val timestamp = status.eventRecordedAt ?: status.packageCreatedAt
             if (timestamp == null) emptyList() else listOf(

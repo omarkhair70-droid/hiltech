@@ -111,6 +111,22 @@ class FinanceAccountingDeskApiClientTest {
         rejected.forEach { assertFalse(financePeriodReadinessMatches(it, org, selectedPeriod)) }
     }
 
+    @Test
+    fun periodReadinessAcceptsOnlyExactSupplierSettlementCheckStates() {
+        val reconciliation = listOf(
+            "PERIOD_END_AP", "PERIOD_END_AR", "PERIOD_END_TREASURY", "PERIOD_END_EMPLOYEE", "PERIOD_END_PAYROLL",
+            "PERIOD_END_BANK_BALANCE", "PERIOD_END_CASH_COUNT", "PERIOD_END_AP_CONTROL_ACCOUNT", "PERIOD_END_AR_CONTROL_ACCOUNT",
+        ).map { FinancePeriodReadinessCheckDto(it, "NOT_VERIFIED") }
+        val current = full.copy(checks = full.checks + reconciliation)
+        val code = "PERIOD_END_SUPPLIER_SETTLEMENTS"
+        fun report(state: String, count: Long?) = current.copy(checks = current.checks + FinancePeriodReadinessCheckDto(code, state, count))
+        assertTrue(financePeriodReadinessMatches(current, org, selectedPeriod))
+        assertTrue(financePeriodReadinessMatches(report("PASS", 0), org, selectedPeriod))
+        assertTrue(financePeriodReadinessMatches(report("BLOCKED", 2), org, selectedPeriod))
+        assertFalse(financePeriodReadinessMatches(report("PASS", 2), org, selectedPeriod))
+        assertFalse(financePeriodReadinessMatches(report("REVIEW", 2), org, selectedPeriod))
+    }
+
     @Test fun ledgerReadsAuthenticatedSourceAndPreservesPeriodAndCurrency()=runBlocking {
         val http=HttpClient(MockEngine { call ->
             assertEquals(HttpMethod.Get,call.method)

@@ -74,6 +74,7 @@ private fun readinessCheckLabel(check: FinancePeriodReadinessCheckDto): String =
     }
     "SUBLEDGER_COMPLETENESS" -> hiltechText("اكتمال الدفاتر الفرعية", "Subledger completeness")
     "PERIOD_END_AP" -> hiltechText("مطابقة الموردين حتى نهاية الفترة", "Period-end supplier reconciliation")
+    "PERIOD_END_SUPPLIER_SETTLEMENTS" -> hiltechText("أدلة تسويات الموردين والمرتجعات", "Supplier settlement and return evidence")
     "PERIOD_END_AR" -> hiltechText("مطابقة العملاء حتى نهاية الفترة", "Period-end customer reconciliation")
     "PERIOD_END_TREASURY" -> hiltechText("ترحيل حركات الخزينة المسجلة", "Recorded treasury postings")
     "PERIOD_END_EMPLOYEE" -> hiltechText("ترحيل تسويات وعهد الموظفين", "Recorded employee settlement postings")

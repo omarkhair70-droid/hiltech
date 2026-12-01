@@ -18,6 +18,7 @@ data class FinancePeriodReadiness(val organizationId:UUID,val periodId:UUID,val 
 private val reconciliationCodes = listOf(
     "PERIOD_END_AP", "PERIOD_END_AR", "PERIOD_END_EMPLOYEE", "PERIOD_END_PAYROLL", "PERIOD_END_TREASURY",
 )
+private const val SUPPLIER_SETTLEMENT_CHECK = "PERIOD_END_SUPPLIER_SETTLEMENTS"
 private data class FinanceReconciliationEvidence(val code: String, val sources: Long, val exceptions: Long, val digest: String) {
     fun check() = when {
         exceptions > 0 -> FinancePeriodReadinessCheck(code, "REVIEW", exceptions)
@@ -97,6 +98,14 @@ internal class FinancePeriodReadinessStore(private val jdbc:JdbcTemplate){
         val reconciliation = if (sourceEvidence.isEmpty()) {
             reconciliationCodes.map { FinancePeriodReadinessCheck(it, "NOT_VERIFIED") }
         } else sourceEvidence.map { it.check() }
+        val supplierEvidence = if (sourceEvidence.isNotEmpty()) {
+            jdbc.query("SELECT * FROM finance_period_supplier_settlement_evidence(?, ?, ?)",
+                { rs, _ -> FinanceReconciliationEvidence(SUPPLIER_SETTLEMENT_CHECK, rs.getLong(1), rs.getLong(2), rs.getString(3)) },
+                org, id, at.atOffset(ZoneOffset.UTC)).singleOrNull()?.takeIf { it.sources > 0 }
+        } else null
+        val supplierCheck = supplierEvidence?.let {
+            FinancePeriodReadinessCheck(it.code, if (it.exceptions > 0) "BLOCKED" else "PASS", it.exceptions)
+        }
         val treasuryEvidence = if (ended && !b.priorCoverageHasGaps) treasury.read(b, at) else null
         val treasuryChecks = treasuryEvidence?.checks ?: financeTreasuryClosingCodes.map {
             FinancePeriodReadinessCheck(it, "NOT_VERIFIED")
@@ -111,10 +120,11 @@ internal class FinancePeriodReadinessStore(private val jdbc:JdbcTemplate){
             b.positions.count{!it.equationBalances||it.unclassifiedDebitNet.toBigDecimal().signum()!=0}.toLong(),
             b.cashFlow.count{!it.reconcilesToLedger||it.categories.any{c->c.category=="UNCLASSIFIED"&&
                 (c.debit.toBigDecimal().signum()!=0||c.credit.toBigDecimal().signum()!=0)}}.toLong(),
-            inventoryCheck) + reconciliation + treasuryChecks + obligationChecks
+            inventoryCheck) + reconciliation + treasuryChecks + obligationChecks + listOfNotNull(supplierCheck)
         val evidenceDigest = sourceEvidence.takeIf { it.isNotEmpty() }?.let { rows ->
-            val canonical = rows.joinToString("|") { "${it.code}:${it.sources}:${it.exceptions}:${it.digest}" } +
-                "|" + treasuryEvidence?.fingerprintInput.orEmpty()
+            val evidence = rows.joinToString("|") { "${it.code}:${it.sources}:${it.exceptions}:${it.digest}" }
+            val supplier = supplierEvidence?.let { "|${it.code}:${it.sources}:${it.exceptions}:${it.digest}" }.orEmpty()
+            val canonical = evidence + "|" + treasuryEvidence?.fingerprintInput.orEmpty() + supplier
             HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(canonical.toByteArray(Charsets.UTF_8)))
         }
         return FinancePeriodReadiness(org,id,p.start,p.end,p.state,at.toString(),true,journals,row["snapshot_sha256"].toString(),checks,

@@ -32,6 +32,7 @@ private val countedChecks = setOf(
 )
 private val basicChecks = setOf("PERIOD_ENDED", "PERIOD_CONTINUITY")
 private const val INVENTORY_CHECK = "PERIOD_END_INVENTORY"
+private const val SUPPLIER_SETTLEMENT_CHECK = "PERIOD_END_SUPPLIER_SETTLEMENTS"
 private val unverifiedChecks = setOf("SUBLEDGER_COMPLETENESS", "COMPANY_CLOSE_CERTIFICATION")
 private val reconciliationChecks = setOf(
     "PERIOD_END_AP", "PERIOD_END_AR", "PERIOD_END_TREASURY", "PERIOD_END_EMPLOYEE", "PERIOD_END_PAYROLL",
@@ -73,7 +74,8 @@ internal fun financeCloseChecksMatch(
     val base = countedChecks + basicChecks + unverifiedChecks + INVENTORY_CHECK
     val withReconciliation = base + reconciliationChecks
     val withTreasury = withReconciliation + treasuryClosingChecks
-    val recognized = listOf(withReconciliation, withTreasury, withTreasury + obligationBalanceChecks)
+    val withObligationBalances = withTreasury + obligationBalanceChecks
+    val recognized = listOf(withReconciliation, withTreasury, withObligationBalances, withObligationBalances + SUPPLIER_SETTLEMENT_CHECK)
     if (checks.size != items.size ||
         (checks.keys !in recognized && (requireReconciliation || checks.keys != base))) return false
     val activity = checks.getValue("RECORDED_ACTIVITY")
@@ -82,6 +84,11 @@ internal fun financeCloseChecksMatch(
         when (check.code) {
             in countedChecks -> check.count != null && check.count >= 0 && check.state in readinessStates
             in basicChecks -> check.count == null && check.state in setOf("PASS", "BLOCKED")
+            SUPPLIER_SETTLEMENT_CHECK -> when (check.state) {
+                "PASS" -> check.count == 0L
+                "BLOCKED" -> check.count != null && check.count > 0
+                else -> false
+            }
             INVENTORY_CHECK, in reconciliationChecks, in treasuryClosingChecks, in obligationBalanceChecks -> when (check.state) {
                 "PASS" -> check.count == 0L
                 "BLOCKED", "REVIEW" -> check.count != null && check.count > 0
