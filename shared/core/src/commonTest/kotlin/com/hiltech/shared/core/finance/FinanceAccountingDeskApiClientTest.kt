@@ -128,6 +128,16 @@ class FinanceAccountingDeskApiClientTest {
         } finally {http.close()}
     }
 
+    @Test fun supplierPostingsRequireTheirSourceInTheLedgerScope() {
+        val additions = listOf("SUPPLIER_CREDIT", "SUPPLIER_PAYMENT_RETURN")
+        additions.forEach { kind ->
+            val posted = report.copy(journals = listOf(report.journals.single().copy(kind = kind)))
+            assertFalse(financeDeskLedgerMatches(posted, org, period, 0))
+            assertTrue(financeDeskLedgerMatches(posted.copy(includedSources = report.includedSources + additions), org, period, 0))
+            assertFalse(financeDeskLedgerMatches(posted.copy(includedSources = report.includedSources + additions + kind), org, period, 0))
+        }
+    }
+
     @Test fun carriedBalancesNeverClaimVerifiedOpeningOrFullIncomeStatement() {
         val row=FinanceDeskAccountBalanceDto(account,"AR","Receivables","CUSTOMER_RECEIVABLE","EGP",
             "100","0","50","0","150","0")
@@ -137,6 +147,7 @@ class FinanceAccountingDeskApiClientTest {
             listOf(FinanceDeskBalanceTotalDto("EGP","100","0","50","0","150","0",false,"0","0","0")),
             positions=listOf(FinanceDeskPositionDto("EGP","150","0","0","0","0",false)))
         assertTrue(financeDeskBalancesMatches(data,org,period))
+        assertTrue(financeDeskBalancesMatches(data.copy(includedSources=sources+"SUPPLIER_PAYMENT_RETURN"),org,period))
         assertFalse(financeDeskBalancesMatches(data.copy(isCompanyWideTrialBalance=true),org,period))
         assertFalse(financeDeskBalancesMatches(data.copy(openingBasis="VERIFIED_OPENING"),org,period))
         assertFalse(financeDeskBalancesMatches(data.copy(isCompleteIncomeStatement=true),org,period))

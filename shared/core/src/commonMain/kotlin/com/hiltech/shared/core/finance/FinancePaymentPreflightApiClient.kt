@@ -119,6 +119,22 @@ class FinancePaymentPreflightApiClient(
             requestBody=json.encodeToString(PostSupplierCreditDto.serializer(),input),
             decode={json.decodeFromString(SupplierCreditPostingDto.serializer(),it)})
 
+    internal suspend fun supplierBankReturns(org:String,device:String):SupplierBankReturnPageDto =
+        api.request(HttpMethod.Get,"/v1/finance/organizations/${uuid(org)}/supplier-bank-returns",
+            options=HiltechRequestOptions(installationId=device),
+            decode={json.decodeFromString(SupplierBankReturnPageDto.serializer(),it)})
+
+    internal suspend fun prepareSupplierBankReturn(org:String,input:SupplierBankReturnDraftDto,device:String):SupplierBankReturnDto =
+        bankReturnCommand(org,"",input.operationId,json.encodeToString(SupplierBankReturnDraftDto.serializer(),input),device)
+
+    internal suspend fun postSupplierBankReturn(org:String,id:String,input:PostSupplierCreditDto,device:String):SupplierBankReturnDto =
+        bankReturnCommand(org,"/${uuid(id)}/post",input.operationId,json.encodeToString(PostSupplierCreditDto.serializer(),input),device)
+
+    private suspend fun bankReturnCommand(org:String,suffix:String,operation:String,body:String,device:String):SupplierBankReturnDto =
+        api.request(HttpMethod.Post,"/v1/finance/organizations/${uuid(org)}/supplier-bank-returns$suffix",
+            options=HiltechRequestOptions(installationId=device,idempotencyKey=uuid(operation)),requestBody=body,
+            decode={json.decodeFromString(SupplierBankReturnDto.serializer(),it)})
+
     suspend fun readiness(orgId: String, installationId: String):
         FinancePaymentPreflightReportDto = api.request(
         method = HttpMethod.Get,

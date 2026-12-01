@@ -68,7 +68,8 @@ import kotlinx.serialization.json.Json
     val hasMore:Boolean,val totals:List<FinanceDeskExposureTotalDto>,val records:List<FinanceDeskExposureRowDto>,
     val isBankBalance:Boolean)
 
-private val deskSources=setOf("AP","AR","AP_REVERSAL","SUPPLIER_CREDIT")
+private val deskSources=setOf("AP","AR","AP_REVERSAL")
+private val additiveDeskSources=setOf("SUPPLIER_CREDIT","SUPPLIER_PAYMENT_RETURN","OPENING_BALANCE")
 private val expandedDeskSources=deskSources+financeSettlementTypes
 private val employeeDeskSources=expandedDeskSources+financeEmployeeSettlementTypes
 internal val payrollDeskSources=setOf("PAYROLL_ACCRUAL","PAYROLL_PAYMENT","PAYROLL_RETURN","PAYROLL_VOID")
@@ -81,7 +82,7 @@ private val cashFlowCategories=setOf("OPERATING","INVESTING","FINANCING","UNCLAS
 
 internal fun financeDeskLedgerMatches(report:FinanceDeskLedgerDto,org:String,period:String,offset:Int):Boolean =
     report.organizationId.equals(org,true) && report.periodId.equals(period,true) && report.offset==offset &&
-        !report.isCompanyWideTrialBalance && (report.includedSources.toSet()-"OPENING_BALANCE") in setOf(deskSources,expandedDeskSources,employeeDeskSources,deskSources+payrollDeskSources,expandedDeskSources+payrollDeskSources,employeeDeskSources+payrollDeskSources) &&
+        !report.isCompanyWideTrialBalance && (report.includedSources.toSet()-additiveDeskSources) in setOf(deskSources,expandedDeskSources,employeeDeskSources,deskSources+payrollDeskSources,expandedDeskSources+payrollDeskSources,employeeDeskSources+payrollDeskSources) &&
         report.includedSources.distinct().size==report.includedSources.size &&
         report.movements.all { financeLookupIdIsUuid(it.accountId) && currency(it.currency) && amount(it.debit) && amount(it.credit) } &&
         report.movements.map { it.accountId.lowercase() to it.currency }.distinct().size==report.movements.size &&
@@ -101,7 +102,7 @@ internal fun financeDeskBalancesMatches(data:FinanceDeskBalancesDto,org:String,p
         (data.openingBasis=="PRIOR_POSTED_MOVEMENTS_ONLY")==data.recordedOpeningCurrencies.isEmpty() &&
         data.recordedOpeningCurrencies.distinct().size==data.recordedOpeningCurrencies.size && data.recordedOpeningCurrencies.all(::currency) &&
         !data.isCompanyWideTrialBalance && !data.isCompleteIncomeStatement && !data.isCompleteBalanceSheet && !data.isCompleteCashFlowStatement &&
-        (data.includedSources.toSet()-"OPENING_BALANCE") in setOf(employeeDeskSources,employeeDeskSources+payrollDeskSources) &&
+        (data.includedSources.toSet()-additiveDeskSources) in setOf(employeeDeskSources,employeeDeskSources+payrollDeskSources) &&
         (data.recordedOpeningCurrencies.isEmpty() || "OPENING_BALANCE" in data.includedSources) &&
         data.includedSources.distinct().size==data.includedSources.size &&
         data.rows.map{it.accountId.lowercase() to it.currency}.distinct().size==data.rows.size &&

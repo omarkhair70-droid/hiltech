@@ -178,8 +178,9 @@ class FinanceCashAllocationApprovalSubject(
                WHERE organization_id=? AND source_kind=? AND source_journal_id=?""",
             BigDecimal::class.java,org,p.kind,p.journalId,
         ) ?: BigDecimal.ZERO else BigDecimal.ZERO
+        val remaining=if(p.kind=="AP") supplierNetPayable(jdbc,org,p.journalId) else posted.first-usedSource-usedPhysical
         if(p.amount<=BigDecimal.ZERO ||
-            usedSource.add(usedPhysical).add(p.amount)>posted.first ||
+            p.amount>remaining ||
             usedBank.add(p.amount)>p.bankAmount)return null
         val version=FinanceCashReviewVersion.derive(
             org,p.kind,p.journalId,p.bankLineId,p.sourceHash,p.bankHash,

@@ -78,6 +78,7 @@ class FinanceCashVoucherApprovalSubject(
    ).singleOrNull()
  }
  fun outstanding(org:UUID,kind:String,journal:UUID,total:BigDecimal):BigDecimal {
+    if(kind=="AP")return supplierNetPayable(jdbc,org,journal)
     val bank=jdbc.queryForObject(
      """SELECT COALESCE(SUM(allocated_amount),0)
         FROM finance_cash_allocation_effective

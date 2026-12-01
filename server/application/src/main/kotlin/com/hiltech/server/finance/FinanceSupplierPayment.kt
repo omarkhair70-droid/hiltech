@@ -144,8 +144,8 @@ class SupplierPaymentApprovalSource(
     private val select = """
         SELECT i.*,COALESCE(x.voided_amount,0) AS voided_amount,COALESCE(x.reversal_posted_amount,0) AS reversal_posted_amount,
             c.display_name AS supplier,b.bank_name || ' · ' || b.masked_account_reference AS bank_name
-        FROM finance_supplier_instruction_control i JOIN finance_obligation_source o
-            ON o.id=i.payable_journal_id AND o.organization_id=i.organization_id AND o.source_kind='AP'
+        FROM finance_supplier_instruction_control i JOIN finance_ap_ar_source_balance o
+            ON o.journal_id=i.payable_journal_id AND o.organization_id=i.organization_id AND o.source_kind='AP'
         JOIN organization c ON c.id=o.counterparty_id
         JOIN finance_bank_account_register b ON b.organization_id=i.organization_id AND b.id=i.bank_account_id
         LEFT JOIN finance_supplier_instruction_correction x ON x.organization_id=i.organization_id AND x.instruction_id=i.id

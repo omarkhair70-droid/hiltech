@@ -408,7 +408,8 @@ class FinanceCashAllocationService @org.springframework.beans.factory.annotation
                WHERE organization_id=? AND source_kind=? AND source_journal_id=?""",
             BigDecimal::class.java,org,kind,journal,
         ) ?: BigDecimal.ZERO else BigDecimal.ZERO
-        return s+usedPhysical+proposed>sourceAmount || b+proposed>bankAmount
+        val remaining=if(kind=="AP") supplierNetPayable(jdbc,org,journal) else sourceAmount-s-usedPhysical
+        return proposed>remaining || b+proposed>bankAmount
     }
     private fun authority(actor: UUID, org: UUID, property: String) {
         if (!subject.enabled()) unavailable()
