@@ -38,6 +38,7 @@ import kotlinx.serialization.Serializable
     val state:String,val canRequestReview:Boolean=false,val reviewId:String?=null,
     val canAttachProof:Boolean=false,val evidenceId:String?=null,
     val postingState:String?=null,val posting:SupplierCreditPostingDto?=null,
+    val revisesId:String?=null,val supersededBy:String?=null,val revisionReason:String?=null,val canRevise:Boolean=false,
 )
 internal const val SUPPLIER_CREDIT_REVIEW="FINANCE_SUPPLIER_CREDIT_NOTE_REVIEW"
 @Serializable internal data class RequestSupplierCreditReviewDto(val operationId:String,val evidenceId:String)
@@ -58,6 +59,7 @@ internal const val SUPPLIER_CREDIT_REVIEW="FINANCE_SUPPLIER_CREDIT_NOTE_REVIEW"
 @Serializable internal data class RecordSupplierCreditNoteDto(
     val operationId:String,val responseId:String,val payableJournalId:String,val quantity:String,
     val netAmount:String,val taxAmount:String,val reference:String,val lineReference:String,
+    val revisesId:String?=null,val revisionReason:String?=null,
 )
 
 @Composable internal fun SupplierCreditNoteSection(api:FinancePaymentPreflightApiClient,org:String,device:String,newOperation:()->String,
@@ -83,6 +85,8 @@ internal const val SUPPLIER_CREDIT_REVIEW="FINANCE_SUPPLIER_CREDIT_NOTE_REVIEW"
     var tax by remember { mutableStateOf("0") }
     var ref by remember { mutableStateOf("") }
     var line by remember { mutableStateOf("") }
+    var revising by remember { mutableStateOf<SupplierCreditNoteDto?>(null) }
+    var reason by remember { mutableStateOf("") }
     LaunchedEffect(revision) {
         try { page=api.supplierCreditNotes(org,device).also { check(it.organizationId==org) } }
         catch(c:CancellationException){throw c}
@@ -93,7 +97,7 @@ internal const val SUPPLIER_CREDIT_REVIEW="FINANCE_SUPPLIER_CREDIT_NOTE_REVIEW"
         scope.launch {
             try {
                 page=api.recordSupplierCreditNote(org,input,device).also { check(it.organizationId==org) }
-                pending=null;quantity="";net="";tax="0";ref="";line=""
+                pending=null;quantity="";net="";tax="0";ref="";line="";revising=null;reason=""
             } catch(c:CancellationException){throw c}
             catch(_:Exception){error=true}
             finally {busy=false}
@@ -135,6 +139,16 @@ internal const val SUPPLIER_CREDIT_REVIEW="FINANCE_SUPPLIER_CREDIT_NOTE_REVIEW"
             p.notes.forEach { note ->
                 key(note.id) {
                     CreditNoteTerms(note)
+                    note.revisionReason?.let { HiltechKeyValue(hiltechText("سبب التصحيح","Correction reason"),it) }
+                    if(note.canRevise) OutlinedButton(enabled=enabled,onClick={
+                        revising=note
+                        quantity=note.quantity
+                        net=note.netAmount
+                        tax=note.taxAmount
+                        ref=note.reference
+                        line=note.lineReference
+                        reason=""
+                    }) { Text(hiltechText("إعداد نسخة مصححة","Prepare corrected version")) }
                     if(note.postingState=="READY") {
                         var period by remember { mutableStateOf("") }
                         HiltechRecordPicker(hiltechText("الفترة المحاسبية المفتوحة","Open accounting period"),period,
@@ -159,23 +173,40 @@ internal const val SUPPLIER_CREDIT_REVIEW="FINANCE_SUPPLIER_CREDIT_NOTE_REVIEW"
                     }
                 }
             }
-            HiltechRecordPicker(hiltechText("رد المورد والفاتورة الأصلية","Supplier response and original invoice"),selected,
-                p.sources.map{HiltechRecordChoice(it.responseId,it.invoiceNumber,"${it.poCode} · ${it.remainingQuantity} ${it.unitCode}")},
-                {selected=it},allowKnownReference=false,enabled=enabled)
-            p.sources.singleOrNull{it.responseId==selected}?.let { source ->
-                HiltechKeyValue(hiltechText("الكمية المتبقية","Remaining quantity"),"${source.remainingQuantity} ${source.unitCode}")
+            val revisionSource=revising
+            val candidate=p.sources.singleOrNull{it.responseId==selected}
+            if(revisionSource==null) {
+                HiltechRecordPicker(hiltechText("رد المورد والفاتورة الأصلية","Supplier response and original invoice"),selected,
+                    p.sources.map{HiltechRecordChoice(it.responseId,it.invoiceNumber,"${it.poCode} · ${it.remainingQuantity} ${it.unitCode}")},
+                    {selected=it},allowKnownReference=false,enabled=enabled)
+                candidate?.let { HiltechKeyValue(hiltechText("الكمية المتبقية","Remaining quantity"),"${it.remainingQuantity} ${it.unitCode}") }
+            } else {
+                HiltechKeyValue(hiltechText("الإشعار المطلوب تصحيحه","Credit note being corrected"),"${revisionSource.reference}/${revisionSource.lineReference}")
+                OutlinedButton(enabled=enabled,onClick={revising=null;quantity="";net="";tax="0";ref="";line="";reason=""}) {
+                    Text(hiltechText("إلغاء نموذج التصحيح","Cancel correction form"))
+                }
+                CreditField(hiltechText("سبب التصحيح","Correction reason"),reason,{reason=it},enabled,500)
+            }
+            val responseId=revisionSource?.responseId ?: candidate?.responseId
+            val journalId=revisionSource?.payableJournalId ?: candidate?.payableJournalId
+            val currency=revisionSource?.currency ?: candidate?.currency
+            if(responseId!=null && journalId!=null && currency!=null) {
                 CreditField(hiltechText("الكمية","Quantity"),quantity,{quantity=it},enabled,21)
-                CreditField(hiltechText("الصافي","Net amount")+" · "+source.currency,net,{net=it},enabled,25)
-                CreditField(hiltechText("الضريبة الفعلية بالمستند","Document tax")+" · "+source.currency,tax,{tax=it},enabled,25)
+                CreditField(hiltechText("الصافي","Net amount")+" · "+currency,net,{net=it},enabled,25)
+                CreditField(hiltechText("الضريبة الفعلية بالمستند","Document tax")+" · "+currency,tax,{tax=it},enabled,25)
                 CreditField(hiltechText("رقم الإشعار الدائن","Credit note reference"),ref,{ref=it},enabled,180)
                 CreditField(hiltechText("بند الإشعار","Credit note line"),line,{line=it},enabled,100)
                 val decimal=Regex("""[0-9]{1,18}(\.[0-9]{1,6})?""")
                 val valid=listOf(quantity,net,tax).all{decimal.matches(it.trim())} &&
                     quantity.any{it in '1'..'9'} && net.any{it in '1'..'9'}
-                OutlinedButton(enabled=enabled && valid && ref.trim().length>=3 && line.isNotBlank(),onClick={
-                    submit(RecordSupplierCreditNoteDto(newOperation(),source.responseId,source.payableJournalId,
-                        quantity.trim(),net.trim(),tax.trim(),ref.trim(),line.trim()))
-                }) {Text(hiltechText("تسجيل للمراجعة المحاسبية","Record for accounting review"))}
+                OutlinedButton(enabled=enabled && valid && ref.trim().length>=3 && line.isNotBlank() &&
+                    (revisionSource==null || reason.isNotBlank()),onClick={
+                    submit(RecordSupplierCreditNoteDto(newOperation(),responseId,journalId,quantity.trim(),net.trim(),tax.trim(),
+                        ref.trim(),line.trim(),revisionSource?.id,reason.trim().takeIf { revisionSource!=null }))
+                }) {
+                    Text(if(revisionSource==null) hiltechText("تسجيل للمراجعة المحاسبية","Record for accounting review")
+                        else hiltechText("حفظ نسخة مصححة","Save corrected version"))
+                }
             }
         }
     }
@@ -195,6 +226,7 @@ internal const val SUPPLIER_CREDIT_REVIEW="FINANCE_SUPPLIER_CREDIT_NOTE_REVIEW"
         "LEGACY_APPROVAL_PROOF_REQUIRED"->hiltechText("الاعتماد السابق يتطلب مراجعة المستند","Previous approval requires document review")
         "APPROVED_UNPOSTED"->hiltechText("معتمد — لم يرحل","Approved — unposted")
         "PENDING"->hiltechText("بانتظار الاعتماد","Pending review")
+        "SUPERSEDED"->hiltechText("حُفظت نسخة مصححة بدل هذا السجل","Superseded by a corrected version")
         "REJECTED"->hiltechText("مرفوض","Rejected")
         "ACCOUNTING_REVIEW_REQUIRED"->hiltechText("مراجعة مطلوبة","Review required")
         else->note.state

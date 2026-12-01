@@ -36,6 +36,7 @@ data class SupplierCreditNoteDto(
     val canRequestReview: Boolean = false, val reviewId: UUID? = null,
     val canAttachProof: Boolean = false, val evidenceId: UUID? = null,
     val postingState: String? = null, val posting: SupplierCreditPostingReceipt? = null,
+    val revisesId: UUID? = null, val supersededBy: UUID? = null, val revisionReason: String? = null, val canRevise: Boolean = false,
 )
 data class SupplierCreditNotePage(
     val organizationId: UUID, val sources: List<SupplierCreditNoteSourceDto>, val notes: List<SupplierCreditNoteDto>,
@@ -44,6 +45,7 @@ data class SupplierCreditNotePage(
 data class RecordSupplierCreditNote(
     val operationId: UUID, val responseId: UUID, val payableJournalId: UUID, val quantity: String,
     val netAmount: String, val taxAmount: String, val reference: String, val lineReference: String,
+    val revisesId: UUID? = null, val revisionReason: String? = null,
 )
 
 @Service
@@ -68,14 +70,22 @@ class FinanceSupplierCreditNoteService(
                 r.getString("po_code"),r.getString("invoice_number"),r.getString("currency").trim(),r.getString("unit_code"),
                 r.getBigDecimal("promised_quantity").toPlainString(),r.getBigDecimal("remaining_quantity").toPlainString())
         },org)
-        val notes=jdbc.query("""SELECT n.*,v.id AS review_id FROM finance_supplier_credit_note_intake n
+        val notes=jdbc.query("""SELECT n.*,v.id AS review_id,x.id AS superseded_by,(c.id IS NOT NULL) AS revisable
+            FROM finance_supplier_credit_note_intake n
             LEFT JOIN finance_supplier_credit_note_review v ON v.organization_id=n.organization_id AND v.credit_note_id=n.id
+            LEFT JOIN finance_supplier_credit_note_intake x ON x.organization_id=n.organization_id AND x.revises_id=n.id
+            LEFT JOIN finance_supplier_credit_note_revisable c ON c.organization_id=n.organization_id AND c.id=n.id
             WHERE n.organization_id=? ORDER BY n.recorded_at DESC,n.id LIMIT 100""".trimIndent(),{ r,_ ->
-            val entry=review.annotate(actor,org,SupplierCreditNoteDto(r.getObject("id",UUID::class.java),r.getObject("response_id",UUID::class.java),
+            val superseded=r.getObject("superseded_by",UUID::class.java)
+            val requester=r.getObject("recorded_by",UUID::class.java)
+            val row=SupplierCreditNoteDto(r.getObject("id",UUID::class.java),r.getObject("response_id",UUID::class.java),
                 r.getObject("payable_journal_id",UUID::class.java),r.getBigDecimal("quantity").toPlainString(),r.getString("currency").trim(),
                 r.getBigDecimal("net_amount").toPlainString(),r.getBigDecimal("tax_amount").toPlainString(),
-                r.getBigDecimal("gross_amount").toPlainString(),r.getString("credit_note_reference"),r.getString("credit_note_line_reference")),
-                r.getObject("review_id",UUID::class.java),r.getObject("recorded_by",UUID::class.java))
+                r.getBigDecimal("gross_amount").toPlainString(),r.getString("credit_note_reference"),r.getString("credit_note_line_reference"),
+                revisesId=r.getObject("revises_id",UUID::class.java),supersededBy=superseded,revisionReason=r.getString("revision_reason"),
+                canRevise=canPrepare && requester==actor && r.getBoolean("revisable"))
+            val entry=if(superseded!=null) row.copy(state="SUPERSEDED")
+                else review.annotate(actor,org,row,r.getObject("review_id",UUID::class.java),requester)
             val posted=posting.receipt(org,entry.id)
             when {
                 posted!=null -> entry.copy(state="POSTED",posting=posted)
@@ -96,6 +106,8 @@ class FinanceSupplierCreditNoteService(
             ?.toBigDecimalOrNull() ?: creditInvalid()
         val ref=input.reference.trim().takeIf { it.length in 3..180 && it.none { c -> c.code<32 } } ?: creditInvalid()
         val line=input.lineReference.trim().takeIf { it.length in 1..100 && it.none { c -> c.code<32 } } ?: creditInvalid()
+        val correction=input.revisionReason?.trim()?.takeIf { it.length in 1..500 && it.none { c -> c.code<32 } }
+        if ((input.revisesId==null)!=(correction==null) || (input.revisionReason!=null && correction==null)) creditInvalid()
         val id=UUID.nameUUIDFromBytes("supplier-credit-intake:${input.operationId}".encodeToByteArray())
         val action="FINANCE_SUPPLIER_CREDIT_NOTE_RECORDED"
         try {
@@ -105,11 +117,11 @@ class FinanceSupplierCreditNoteService(
                 val inserted=jdbc.update("""
                     INSERT INTO finance_supplier_credit_note_intake(id,operation_id,organization_id,response_id,payable_journal_id,
                         supplier_organization_id,currency,quantity,net_amount,tax_amount,credit_note_reference,credit_note_line_reference,
-                        recorded_by,recorded_at,correlation_id)
-                    SELECT ?,?,s.organization_id,s.response_id,s.payable_journal_id,s.supplier_organization_id,s.currency,?,?,?,?,?,?,?,?
+                        recorded_by,recorded_at,correlation_id,revises_id,revision_reason)
+                    SELECT ?,?,s.organization_id,s.response_id,s.payable_journal_id,s.supplier_organization_id,s.currency,?,?,?,?,?,?,?,?,?,?
                     FROM finance_supplier_credit_note_source s WHERE s.organization_id=? AND s.response_id=? AND s.payable_journal_id=?
                 """.trimIndent(),id,input.operationId,qty,net,tax,ref,line,actor,clock.instant().atOffset(ZoneOffset.UTC),correlation,
-                    org,input.responseId,input.payableJournalId)
+                    input.revisesId,correction,org,input.responseId,input.payableJournalId)
                 if(inserted!=1) creditStale()
                 audit.append(AuditEventRecord(actorUserId=actor,action=action,targetType="FINANCE_SUPPLIER_CREDIT_NOTE",
                     targetId=id,occurredAt=clock.instant(),correlationId=correlation))

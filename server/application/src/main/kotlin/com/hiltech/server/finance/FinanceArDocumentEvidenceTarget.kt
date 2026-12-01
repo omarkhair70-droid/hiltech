@@ -28,7 +28,7 @@ class FinanceArDocumentEvidenceTarget(
                 }
                 FinanceArDocumentTarget.FINANCE_AR_ISSUED_INVOICE -> issuance.invoiceDocumentSource(actor, id)
                 FinanceArDocumentTarget.FINANCE_SUPPLIER_CREDIT_NOTE_PDF -> jdbc.query("""
-                    SELECT n.organization_id,j.ledger_fingerprint_sha256 FROM finance_supplier_credit_note_intake n
+                    SELECT n.organization_id,j.ledger_fingerprint_sha256 FROM finance_supplier_credit_note_current n
                     JOIN finance_ap_posted_journal j ON j.organization_id=n.organization_id AND j.id=n.payable_journal_id
                     JOIN finance_supplier_credit_note_source s ON s.organization_id=n.organization_id AND s.response_id=n.response_id
                         AND s.payable_journal_id=n.payable_journal_id

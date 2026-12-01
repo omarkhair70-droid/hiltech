@@ -82,7 +82,7 @@ class SupplierCreditNoteApprovalSource(
 
     internal fun currentNote(org:UUID,note:UUID)=jdbc.query("""
         SELECT n.*,j.ledger_fingerprint_sha256,s.invoice_number,s.po_code
-        FROM finance_supplier_credit_note_intake n
+        FROM finance_supplier_credit_note_current n
         JOIN finance_supplier_credit_note_source s ON s.organization_id=n.organization_id AND s.response_id=n.response_id
             AND s.payable_journal_id=n.payable_journal_id AND s.currency=n.currency
         JOIN finance_ap_posted_journal j ON j.organization_id=n.organization_id AND j.id=n.payable_journal_id
