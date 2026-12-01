@@ -73,8 +73,8 @@ data class FinanceCandidatePulseDto(
 )
 
 /**
- * Online-only Finance diagnostic views. No POST, beneficiary or execute
- * route is implemented here.
+ * Finance diagnostic views and manually signed payment instructions.
+ * No bank transfer execution route is exposed by this client.
  */
 class FinancePaymentPreflightApiClient(
     private val api: HiltechApiClient,

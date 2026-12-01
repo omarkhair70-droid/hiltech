@@ -96,7 +96,8 @@ class FinancePaymentPreflightService @Autowired constructor(
             rows = candidates.map { candidate ->
                 val posted = postings?.get(candidate.id)
                 check(posted == null || (posted.payableCandidateId == candidate.id && posted.currency == candidate.currency))
-                preflight(candidate, posted, postings != null, candidate.currency in bankCurrencies)
+                preflight(candidate, posted, postings != null, candidate.currency in bankCurrencies,
+                    posted != null && mayPrepare && instructions?.correctionRequired(org, posted.journalId) == true)
             },
             possibleUnreturnedSources = candidates.size >= 100,
             paymentInstructionEnabled = mayPrepare,
@@ -145,6 +146,7 @@ class FinancePaymentPreflightService @Autowired constructor(
     internal fun preflight(
         source: SupplierPayableCandidateView, balance: FinancePostedSupplierBalance?, balanceScopeAvailable: Boolean,
         scopedInstructionAvailable: Boolean = false,
+        correctionRequired: Boolean = false,
     ): FinancePaymentPreflightRow =
         FinancePaymentPreflightRow(
             sourcePayableCandidateId = source.id,
@@ -164,10 +166,11 @@ class FinancePaymentPreflightService @Autowired constructor(
                 if (!balanceScopeAvailable) add("POSTED_PAYABLE_SCOPE_UNAVAILABLE")
                 else if (balance == null) add("ACCOUNTING_RECOGNITION_NOT_AUTHORIZED_OR_BOOKED")
                 if (!scopedInstructionAvailable) add("APPROVED_PAYMENT_SCOPE_UNAVAILABLE")
+                if (correctionRequired) add("PAYMENT_ALLOCATION_CORRECTION_REVIEW_REQUIRED")
                 if (balance != null && !hasPayableBalance(balance)) add("NO_CURRENT_OUTSTANDING_PAYABLE")
             },
             postedBalance = balance,
-            actionablePaymentInstruction = scopedInstructionAvailable && source.sourceCurrent &&
+            actionablePaymentInstruction = scopedInstructionAvailable && !correctionRequired && source.sourceCurrent &&
                 source.state == "ACCOUNTING_REVIEW_REQUIRED" && balance != null && hasPayableBalance(balance),
         )
 

@@ -42,6 +42,7 @@ internal const val SUPPLIER_PAYMENT_REVIEW = "FINANCE_SUPPLIER_PAYMENT"
     val beneficiaryReference: String, val mandateReference: String, val confirmedAmount: String, val postedAmount: String,
     val state: String, val version: Int, val actions: List<String>,
     val bankDebits: List<SupplierPaymentAllocationDto> = emptyList(), val events: List<SupplierPaymentEventDto> = emptyList(),
+    val voidedAllocationAmount: String = "0", val voidReversalPostedAmount: String = "0",
 )
 @Serializable internal data class SupplierPaymentPageDto(
     val organizationId: String, val canPrepare: Boolean, val bankAccounts: List<SupplierPaymentBankDto>,
@@ -121,6 +122,12 @@ private fun SupplierPaymentRegister(
                     SupplierPaymentTerms(row)
                     HiltechKeyValue(hiltechText("تمت مطابقته بالبنك", "Confirmed bank amount"), "${row.confirmedAmount} ${row.currency}")
                     HiltechKeyValue(hiltechText("تم ترحيله", "Posted to ledger"), "${row.postedAmount} ${row.currency}")
+                    if (row.state == "ALLOCATION_CORRECTION_REQUIRED") {
+                        HiltechKeyValue(hiltechText("تخصيصات أُلغيت", "Voided allocations"), "${row.voidedAllocationAmount} ${row.currency}")
+                        HiltechKeyValue(hiltechText("عكس القيود المرحّل", "Posted GL reversals"), "${row.voidReversalPostedAmount} ${row.currency}")
+                        Text(hiltechText("إلغاء التخصيص لا يثبت رد البنك للمبلغ. يلزم التحقق من حركة البنك قبل أي صرف جديد.",
+                            "Voiding an allocation does not prove a bank refund. Verify bank evidence before another payment."))
+                    }
                     row.events.forEach { Text("${supplierState(it.action)} · ${it.reference} · ${it.recordedAt}") }
                     if (row.actions.isNotEmpty()) SupplierPaymentEventForm(row, locked) { action, proof, allocation ->
                         val input = RecordSupplierPaymentDto(operation(), row.version, action, proof, allocation)
@@ -218,6 +225,7 @@ private fun SupplierPaymentEventForm(row: SupplierPaymentDto, locked: Boolean, s
     "PARTIALLY_CONFIRMED" -> hiltechText("تم تأكيد جزء من الصرف", "Partial payment confirmed")
     "CONFIRMED_UNPOSTED" -> hiltechText("مؤكد وبانتظار الترحيل", "Bank-confirmed, posting pending")
     "POSTED" -> hiltechText("تم الترحيل", "Posted")
+    "ALLOCATION_CORRECTION_REQUIRED" -> hiltechText("يتطلب مراجعة تصحيح التخصيص", "Allocation correction review required")
     else -> hiltechText("غير متاح", "Unavailable")
 }
 

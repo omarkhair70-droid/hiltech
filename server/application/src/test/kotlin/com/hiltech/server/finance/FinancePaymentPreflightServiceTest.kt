@@ -67,7 +67,9 @@ class FinancePaymentPreflightServiceTest {
         assertFalse(row.actionablePaymentInstruction)
         assertFalse(row.paymentExecutionAvailable)
         assertTrue(row.blockingReasons.contains("POSTED_PAYABLE_SCOPE_UNAVAILABLE"))
-        assertTrue(row.blockingReasons.contains("EXACT_BENEFICIARY_BANK_AND_SIGNATORY_UNVERIFIED"))
+        assertTrue(row.blockingReasons.contains("APPROVED_PAYMENT_SCOPE_UNAVAILABLE"))
+        assertFalse(report.paymentInstructionEnabled)
+        assertEquals("INDEPENDENT_BANK_ALLOCATION_AND_LEDGER", report.paymentResultEvidenceSource)
         assertFalse(report.approvalEnabled)
         assertFalse(report.bankExecutionEnabled)
         assertNull(report.paymentResultsObserved)
@@ -91,6 +93,24 @@ class FinancePaymentPreflightServiceTest {
         assertFalse(rows.first().paymentExecutionAvailable)
         assertFalse(rows.first().blockingReasons.contains("ACCOUNTING_RECOGNITION_NOT_AUTHORIZED_OR_BOOKED"))
         assertTrue(rows.last().blockingReasons.contains("ACCOUNTING_RECOGNITION_NOT_AUTHORIZED_OR_BOOKED"))
+    }
+
+    @Test fun instructionAvailabilityRequiresCurrentPostedBalanceAndApprovedScope() {
+        val source = candidate()
+        val posting = FinancePostedSupplierBalance(
+            source.id, UUID.randomUUID(), source.currency, source.amount, "100.00", "100.50", "PARTIALLY_ALLOCATED",
+        )
+        val service = service(true)
+        assertFalse(service.preflight(source, posting, true, false).actionablePaymentInstruction)
+        assertFalse(service.preflight(source.copy(sourceCurrent = false), posting, true, true).actionablePaymentInstruction)
+        assertFalse(service.preflight(source, null, false, true).actionablePaymentInstruction)
+        assertFalse(service.preflight(source, posting.copy(outstandingAmount = "0"), true, true).actionablePaymentInstruction)
+        val eligible = service.preflight(source, posting, true, true)
+        assertTrue(eligible.actionablePaymentInstruction)
+        assertFalse(eligible.paymentExecutionAvailable)
+        val held = service.preflight(source, posting, true, true, true)
+        assertFalse(held.actionablePaymentInstruction)
+        assertTrue(held.blockingReasons.contains("PAYMENT_ALLOCATION_CORRECTION_REVIEW_REQUIRED"))
     }
 
     @Test fun changedSourceAddsExplicitBlockerAndNoPayment() {

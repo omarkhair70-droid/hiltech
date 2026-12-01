@@ -63,6 +63,7 @@ data class SupplierPaymentDto(
     val beneficiaryReference: String, val mandateReference: String, val confirmedAmount: String, val postedAmount: String,
     val state: String, val version: Int, val actions: List<String>,
     val bankDebits: List<SupplierPaymentAllocation> = emptyList(), val events: List<SupplierPaymentEventDto> = emptyList(),
+    val voidedAllocationAmount: String = "0", val voidReversalPostedAmount: String = "0",
 )
 data class SupplierPaymentPage(
     val organizationId: UUID, val canPrepare: Boolean, val bankAccounts: List<SupplierPaymentBank>, val instructions: List<SupplierPaymentDto>,
@@ -115,6 +116,11 @@ class SupplierPaymentApprovalSource(
 
     internal fun one(org: UUID, id: UUID) = jdbc.query("$select WHERE i.organization_id=? AND i.id=?", { r, _ -> row(r) }, org, id).singleOrNull()
 
+    internal fun correctionRequired(org: UUID, journalId: UUID): Boolean = jdbc.queryForObject(
+        "SELECT EXISTS(SELECT 1 FROM finance_supplier_instruction_correction WHERE organization_id=? AND payable_journal_id=? AND voided_amount>0)",
+        Boolean::class.java, org, journalId,
+    ) == true
+
     internal fun bindingCurrent(s: SupplierPaymentSnapshot) =
         signer(s.subject.organizationId, s.author) == Triple(s.policy, s.binder, s.bindingVersion)
 
@@ -125,7 +131,9 @@ class SupplierPaymentApprovalSource(
         val s = one(subject.organizationId, subject.subjectId)?.takeIf { it.subject == subject && !it.closed && !it.handedOff } ?: return false
         val j = journal(subject.organizationId, s.data.journalId) ?: return false
         return j.hash == s.hash && j.currency == s.data.currency && j.outstanding >= s.amount && bindingCurrent(s) &&
-            authorized(s.author, subject.organizationId, "preparer")
+            authorized(s.author, subject.organizationId, "preparer") &&
+            bankAccounts(subject.organizationId).any { it.id == s.account && it.currency == j.currency } &&
+            !correctionRequired(subject.organizationId, s.data.journalId)
     }
 
     override fun canDecide(actor: UUID, context: ApprovalDecisionContext, decision: ApprovalDecisionType) =
@@ -133,11 +141,13 @@ class SupplierPaymentApprovalSource(
             isCurrent(ApprovalSubjectRef(context.organizationId, context.subjectType, context.subjectId, context.subjectVersion))
 
     private val select = """
-        SELECT i.*,c.display_name AS supplier,b.bank_name || ' · ' || b.masked_account_reference AS bank_name
+        SELECT i.*,COALESCE(x.voided_amount,0) AS voided_amount,COALESCE(x.reversal_posted_amount,0) AS reversal_posted_amount,
+            c.display_name AS supplier,b.bank_name || ' · ' || b.masked_account_reference AS bank_name
         FROM finance_supplier_instruction_control i JOIN finance_obligation_source o
             ON o.id=i.payable_journal_id AND o.organization_id=i.organization_id AND o.source_kind='AP'
         JOIN organization c ON c.id=o.counterparty_id
         JOIN finance_bank_account_register b ON b.organization_id=i.organization_id AND b.id=i.bank_account_id
+        LEFT JOIN finance_supplier_instruction_correction x ON x.organization_id=i.organization_id AND x.instruction_id=i.id
     """.trimIndent()
 
     private fun row(r: ResultSet): SupplierPaymentSnapshot {
@@ -148,7 +158,9 @@ class SupplierPaymentApprovalSource(
             r.paymentId("signer_binding_id"), r.getLong("signer_binding_version"), amount, r.getBoolean("handoff_recorded"), r.getBoolean("closed"),
             SupplierPaymentDto(id, r.paymentId("payable_journal_id"), r.getString("supplier"), r.getString("bank_name"),
                 r.getString("currency").trim(), amount.toPlainString(), r.getString("beneficiary_reference"), r.getString("signing_mandate_reference"),
-                r.getBigDecimal("confirmed_amount").toPlainString(), r.getBigDecimal("posted_amount").toPlainString(), "UNDECIDED", r.getInt("event_number"), emptyList()))
+                r.getBigDecimal("confirmed_amount").toPlainString(), r.getBigDecimal("posted_amount").toPlainString(), "UNDECIDED", r.getInt("event_number"), emptyList(),
+                voidedAllocationAmount = r.getBigDecimal("voided_amount").toPlainString(),
+                voidReversalPostedAmount = r.getBigDecimal("reversal_posted_amount").toPlainString()))
     }
 }
 
@@ -189,6 +201,7 @@ class FinanceSupplierPaymentService(
         write(actor, id, input.operationId, "FINANCE_SUPPLIER_PAYMENT_PREPARED", "$org|$input", correlation) {
             val journal = source.journal(org, input.payableJournalId) ?: paymentStale()
             val signer = source.signer(org, actor) ?: paymentHidden()
+            if (source.correctionRequired(org, input.payableJournalId)) paymentStale()
             if (journal.outstanding < amount || source.bankAccounts(org).none { it.id == input.bankAccountId && it.currency == journal.currency })
                 paymentInvalid()
             val digest = MessageDigest.getInstance("SHA-256").digest("$input|${journal.hash}|$signer".encodeToByteArray())
@@ -238,10 +251,11 @@ class FinanceSupplierPaymentService(
         """.trimIndent(), { r, _ -> SupplierPaymentEventDto(r.getInt(1), r.getString(2), r.getString(3), r.getString(4)) }, org, id)
         val recognized = BigDecimal(row.data.confirmedAmount)
         val posted = BigDecimal(row.data.postedAmount)
-        val canContinue = row.handedOff && !row.closed && recognized < row.amount
+        val correctionRequired = BigDecimal(row.data.voidedAllocationAmount).signum() > 0
+        val canContinue = row.handedOff && !row.closed && recognized < row.amount && !correctionRequired
         val actions = buildList {
             if (!row.closed && !row.handedOff && prep) add("CANCELLED")
-            if (operator && !row.handedOff && !row.closed && review == ApprovalRequestState.APPROVED && source.bindingCurrent(row)) add("HANDED_OFF")
+            if (operator && !row.handedOff && !row.closed && review == ApprovalRequestState.APPROVED && source.isCurrent(row.subject)) add("HANDED_OFF")
             if (operator && canContinue) {
                 add("BANK_DEBIT_CONFIRMED")
                 add("UNPAID_REMAINDER")
@@ -258,6 +272,7 @@ class FinanceSupplierPaymentService(
         """.trimIndent(), { r, _ -> SupplierPaymentAllocation(r.paymentId("id"), r.getString(2), r.getBigDecimal(3).toPlainString()) },
             id, org, row.data.journalId, row.account, row.amount-recognized)
         val state = when {
+            correctionRequired -> "ALLOCATION_CORRECTION_REQUIRED"
             row.closed && events.lastOrNull()?.action == "CANCELLED" -> "CANCELLED"
             row.closed -> if (recognized.signum() == 0) "FAILED" else "PARTIAL_CLOSED"
             posted == row.amount -> "POSTED"
