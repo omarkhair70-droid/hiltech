@@ -84,9 +84,20 @@ private val periodInventorySql = """
             WHEN 'PURCHASE_VALUED' THEN r.movement_id IS NOT NULL
             WHEN 'SURPLUS_COST_POSTED' THEN r.movement_id IS NOT NULL
             WHEN 'COST_FLOW_ALLOCATED' THEN f.id IS NOT NULL
+            WHEN 'SUPPLIER_REPLACEMENT_COST_TRANSFERRED' THEN f.id IS NOT NULL
             WHEN 'SUPPLIER_RETURN_CREDIT_POSTED' THEN m.quantity=(
                 SELECT sum(x.quantity) FROM supplier_credits x WHERE x.organization_id=m.organization_id
                   AND x.dispatch_movement_id=m.id
+            )
+            WHEN 'SUPPLIER_RETURN_COST_SETTLED' THEN m.quantity=(
+                SELECT sum(x.quantity) FROM (
+                    SELECT c.quantity FROM supplier_credits c WHERE c.organization_id=m.organization_id
+                      AND c.dispatch_movement_id=m.id
+                    UNION ALL
+                    SELECT f.quantity FROM flows f JOIN finance_supplier_replacement_source s
+                      ON s.organization_id=f.organization_id AND s.movement_id=f.movement_id
+                    WHERE s.organization_id=m.organization_id AND s.dispatch_movement_id=m.id
+                ) x
             )
             WHEN 'CONSUMPTION_COST_ALLOCATED' THEN f.id IS NOT NULL AND EXISTS (
                 SELECT 1 FROM finance_stock_project_consumption p JOIN period_journals j
@@ -107,6 +118,8 @@ private val periodInventorySql = """
             f.inventory_account_id, f.currency FROM flows f
         JOIN movements m ON m.organization_id = f.organization_id AND m.id = f.movement_id
         WHERE m.movement_type IN ('TRANSFER', 'ISSUE', 'RETURN')
+           OR EXISTS(SELECT 1 FROM finance_supplier_replacement_source s
+             WHERE s.organization_id=f.organization_id AND s.movement_id=f.movement_id)
     ), spent AS (
         SELECT organization_id, source_movement_id, sum(quantity) AS quantity, sum(amount) AS amount
         FROM (

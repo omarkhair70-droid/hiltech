@@ -45,6 +45,9 @@ internal class FinanceStockFlowStore(private val jdbc:JdbcTemplate){
         SELECT c.* FROM finance_stock_cost_flow_candidate c
         JOIN stock_movement m ON m.organization_id=c.organization_id AND m.id=c.movement_id
         WHERE c.organization_id=? AND c.movement_id=? AND m.recorded_by<>?
+          AND NOT EXISTS(SELECT 1 FROM finance_supplier_replacement_source s
+            WHERE s.organization_id=c.organization_id AND s.movement_id=c.movement_id
+              AND ? IN (s.dispatched_by,s.response_recorded_by))
     """.trimIndent(),{r,_->
         fun id(column:String)=r.getObject(column,UUID::class.java)
         fun amount(column:String)=r.getBigDecimal(column).stripTrailingZeros().toPlainString()
@@ -52,7 +55,7 @@ internal class FinanceStockFlowStore(private val jdbc:JdbcTemplate){
             id("stock_item_id"),r.getString("movement_type"),r.getString("unit_code"),amount("quantity"),amount("amount"),
             r.getString("currency").trim(),id("inventory_account_id"),amount("root_quantity"),amount("root_amount"),
             amount("source_quantity"),amount("source_amount"))
-    },org,movement,actor).singleOrNull()
+    },org,movement,actor,actor).singleOrNull()
 
     fun record(actor:UUID,source:FinanceStockFlowCandidate,id:UUID,operation:UUID,reference:String,
         at:java.time.OffsetDateTime,correlation:String){

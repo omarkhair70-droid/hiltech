@@ -416,6 +416,9 @@ private fun stockCostStateLabel(state:String):String=when(state){
     "SHORTAGE_COST_REQUIRED"->hiltechText("نقص جرد — يلزم تحديد التكلفة","Stocktake shortage — cost required")
     "SHORTAGE_COST_ALLOCATED"->hiltechText("تكلفة النقص مثبتة — غير مرحلة","Shortage cost allocated — not posted")
     "SUPPLIER_RETURN_CREDIT_POSTED"->hiltechText("تكلفة المرتجع مرحلة بقيد الإشعار","Return cost posted with credit note")
+    "SUPPLIER_RETURN_COST_SETTLED"->hiltechText("تكلفة المرتجع مغطاة بالتسوية","Return carrying cost settled")
+    "SUPPLIER_REPLACEMENT_COST_REQUIRED"->hiltechText("يلزم نقل تكلفة الأصناف البديلة","Replacement carrying cost required")
+    "SUPPLIER_REPLACEMENT_COST_TRANSFERRED"->hiltechText("تم نقل تكلفة الأصناف البديلة","Replacement carrying cost transferred")
     "SHORTAGE_COST_POSTED"->hiltechText("قيد نقص الجرد مرحّل","Stocktake shortage posted")
     "SURPLUS_COST_POSTED"->hiltechText("قيمة زيادة الجرد مرحلة","Stocktake surplus posted")
     "SURPLUS_VALUATION_REQUIRED"->hiltechText("زيادة جرد — يلزم تقييم مالي موثق","Stocktake surplus — documented valuation required")
@@ -450,6 +453,7 @@ private fun DeskStockCostCoverage(data:FinanceStockCostCoveragePageDto,client:Fi
                 "TRANSFER"->hiltechText("نقل","Transfer")
                 "ISSUE"->hiltechText("صرف للعهدة","Issue to custody")
                 "RETURN"->hiltechText("مرتجع من العهدة","Custody return")
+                "SUPPLIER_RETURN"->hiltechText("مرتجع إلى المورد","Supplier return")
                 "CONSUME"->hiltechText("استهلاك","Consume")
                 "ADJUSTMENT"->hiltechText("تسوية جرد","Stocktake adjustment")
                 else->r.movementType
@@ -498,7 +502,7 @@ private fun DeskStockCostCoverage(data:FinanceStockCostCoveragePageDto,client:Fi
                 if(r.costState=="COST_FLOW_SOURCE_CHANGED")Text(hiltechText("القيد السابق موجود؛ يلزم تصحيح المصدر محاسبيًا.","Previous journal remains; reviewed source correction required."),
                     color=MaterialTheme.colorScheme.error)
             }
-            if(newOperationId!=null&&r.costState in setOf("CARRYING_ALLOCATION_REQUIRED","CONSUMPTION_COST_REQUIRED","SHORTAGE_COST_REQUIRED")){
+            if(newOperationId!=null&&r.costState in setOf("CARRYING_ALLOCATION_REQUIRED","CONSUMPTION_COST_REQUIRED","SHORTAGE_COST_REQUIRED","SUPPLIER_REPLACEMENT_COST_REQUIRED")){
                 key(r.movementId){StockCostFlowControl(client,org,installation,r,newOperationId,onReauthenticate,onRecorded)}
             }
         }
@@ -533,7 +537,10 @@ private fun StockCostFlowControl(client:FinanceAccountingDeskApiClient,org:Strin
         HiltechKeyValue(hiltechText("القيمة المنقولة أو المستهلكة","Carrying or consumed cost"),s.amount+" "+s.currency)
         HiltechKeyValue(hiltechText("مرجع حركة المصدر","Source movement"),s.sourceMovementId)
         HiltechKeyValue(hiltechText("مرجع القيد الأصلي","Original journal"),s.rootJournalId)
-        Text(hiltechText("يسجل التخصيص فقط، ولا ينشئ حركة مخزون أو قيدًا ماليًا.","Records an allocation only; no warehouse movement or GL journal."),
+        val confirmation = if (row.costState == "SUPPLIER_REPLACEMENT_COST_REQUIRED")
+            hiltechText("تنقل نفس تكلفة الشراء إلى البديل المستلم خلال الفترة المفتوحة.", "Transfers the original purchase cost to the replacement received in the open period.")
+        else hiltechText("يسجل التخصيص فقط، ولا ينشئ حركة مخزون أو قيدًا ماليًا.","Records an allocation only; no warehouse movement or GL journal.")
+        Text(confirmation,
             style=MaterialTheme.typography.bodySmall)
         OutlinedTextField(reference,{reference=it.take(160)},Modifier.fillMaxWidth(),enabled=!busy&&pending==null,
             label={Text(hiltechText("مرجع اعتماد الشركة","Company authorization reference"))})

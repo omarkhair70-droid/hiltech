@@ -23,4 +23,15 @@ class FinanceStockCostCoverageContractTest {
         assertFalse(financeStockCoverageMatches(page(known.copy(costState="PURCHASE_VALUED")),org,0))
         assertTrue(financeStockCoverageMatches(page(known.copy(costState="PURCHASE_VALUED",movementType="RECEIVE",purchaseOrderId=id)),org,0))
     }
+    @Test fun replacementCostNeedsOriginalLayerWithoutInventingAPurchaseOrder() {
+        val pending = unknown.copy(costState="SUPPLIER_REPLACEMENT_COST_REQUIRED", movementType="RECEIVE")
+        assertTrue(financeStockCoverageMatches(page(pending),org,0))
+        assertFalse(financeStockCoverageMatches(page(pending.copy(purchaseOrderId=id)),org,0))
+        val transferred = pending.copy(costState="SUPPLIER_REPLACEMENT_COST_TRANSFERRED",currency="EGP",
+            carryingAmount="100.25",inventoryAccountId=id,journalId=id,sourceReference="SYNTH-REPLACEMENT",
+            flowId=id,sourceMovementId=org)
+        assertTrue(financeStockCoverageMatches(page(transferred),org,0))
+        assertFalse(financeStockCoverageMatches(page(transferred.copy(sourceMovementId=id)),org,0))
+        assertFalse(financeStockCoverageMatches(page(transferred.copy(journalId=null)),org,0))
+    }
 }
