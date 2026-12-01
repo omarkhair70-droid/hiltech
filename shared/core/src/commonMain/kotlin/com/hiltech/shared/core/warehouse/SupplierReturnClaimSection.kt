@@ -43,6 +43,19 @@ internal const val SUPPLIER_RETURN_REVIEW = "PROCUREMENT_SUPPLIER_RETURN"
     val poCode: String, val itemCode: String, val itemName: String, val quantity: String, val unitCode: String,
     val reason: String, val requestedResolution: String, val state: String,
     val canDispatch: Boolean = false, val dispatchReference: String? = null, val dispatchMovementId: String? = null,
+    val canRecordResponse: Boolean = false, val responseSummary: SupplierReturnResponseSummaryDto? = null,
+    val responses: List<SupplierReturnResponseDto> = emptyList(),
+)
+@Serializable internal data class RecordSupplierReturnResponseDto(
+    val operationId: String, val kind: String, val quantity: String,
+    val documentReference: String, val documentLineReference: String, val notes: String,
+)
+@Serializable internal data class SupplierReturnResponseDto(
+    val id: String, val kind: String, val quantity: String, val documentReference: String,
+    val documentLineReference: String, val notes: String, val recordedAt: String,
+)
+@Serializable internal data class SupplierReturnResponseSummaryDto(
+    val replacementQuantity: String, val creditQuantity: String, val refusedQuantity: String, val unansweredQuantity: String,
 )
 @Serializable internal data class RecordSupplierReturnDispatchDto(val operationId: String, val signedHandoffReference: String)
 @Serializable internal data class SupplierReturnPageDto(
@@ -115,6 +128,14 @@ private fun ReturnClaimRegister(client: WarehouseApiClient, record: String, devi
                     } else if (row.state == "APPROVED") {
                         Text(hiltechText("التنفيذ غير متاح الآن: راجع صلاحية الإخراج والكمية الحرة والاعتماد.", "Dispatch unavailable: check release authority, free stock and current approval."))
                     }
+                    if (row.canRecordResponse) key(row.responses.size) {
+                        ReturnResponseForm(!busy && pending == null) { kind, qty, doc, line, notes ->
+                            val input = RecordSupplierReturnResponseDto(
+                                operation(listOf("supplier-return-response", record, row.id, kind, qty, doc, line, notes)),
+                                kind, qty, doc, line, notes)
+                            submit { client.recordSupplierReturnResponse(record, row.id, input, device).also { check(it.id == row.id) } }
+                        }
+                    }
                 }
             }
             if (p.canPrepare) {
@@ -141,6 +162,26 @@ private fun ReturnClaimRegister(client: WarehouseApiClient, record: String, devi
         }
     }
 }
+@Composable
+private fun ReturnResponseForm(enabled: Boolean, submit: (String, String, String, String, String) -> Unit) {
+    var kind by remember { mutableStateOf("") }
+    var qty by remember { mutableStateOf("") }
+    var doc by remember { mutableStateOf("") }
+    var line by remember { mutableStateOf("") }
+    var notes by remember { mutableStateOf("") }
+    Text(hiltechText("تسجيل رد المورد — لا يثبت الاستلام أو الترحيل", "Record supplier response — not receipt or ledger posting"))
+    HiltechRecordPicker(hiltechText("الرد", "Response"), kind,
+        listOf("REPLACEMENT_PROMISED","CREDIT_PROMISED","REFUSED").map { HiltechRecordChoice(it, returnClaimLabel(it)) },
+        { kind = it }, allowKnownReference = false, enabled = enabled)
+    ReturnClaimField(hiltechText("كمية الرد", "Response quantity"), qty, { qty = it }, 21, enabled)
+    ReturnClaimField(hiltechText("مرجع رد المورد", "Supplier response document"), doc, { doc = it }, 180, enabled)
+    ReturnClaimField(hiltechText("بند المستند", "Document line reference"), line, { line = it }, 100, enabled)
+    ReturnClaimField(hiltechText("التفاصيل", "Details"), notes, { notes = it }, 2000, enabled)
+    val valid = Regex("""[0-9]{1,14}(\.[0-9]{1,6})?""").matches(qty.trim()) && qty.any { it in '1'..'9' }
+    OutlinedButton(enabled = enabled && kind.isNotBlank() && valid && doc.trim().length>=3 && line.isNotBlank() && notes.isNotBlank(),
+        onClick = { submit(kind, qty.trim(), doc.trim(), line.trim(), notes.trim()) }) { Text(hiltechText("حفظ رد المورد", "Record supplier response")) }
+}
+
 @Composable private fun ReturnClaimField(label: String, value: String, change: (String) -> Unit, max: Int, enabled: Boolean) {
     OutlinedTextField(value, { change(it.take(max)) }, enabled = enabled, modifier = Modifier.fillMaxWidth(), label = { Text(label) })
 }
@@ -151,6 +192,10 @@ private fun ReturnClaimRegister(client: WarehouseApiClient, record: String, devi
     "PENDING" -> hiltechText("بانتظار الاعتماد", "Awaiting review")
     "APPROVED" -> hiltechText("مطالبة معتمدة — لم يتم إخراج البضاعة", "Claim approved — not dispatched")
     "DISPATCHED" -> hiltechText("تم إخراج المرتجع — التسوية المالية مطلوبة", "Dispatched — financial reconciliation required")
+    "RESPONSE_RECORDED" -> hiltechText("تم تسجيل الرد بالكامل — التسوية لم تتم", "Response recorded — settlement outstanding")
+    "REPLACEMENT_PROMISED" -> hiltechText("وعد بالاستبدال", "Replacement promised")
+    "CREDIT_PROMISED" -> hiltechText("وعد بإشعار دائن", "Credit promised")
+    "REFUSED" -> hiltechText("رفض المورد", "Supplier refused")
     "REJECTED" -> hiltechText("مرفوضة", "Rejected")
     "SUPERSEDED" -> hiltechText("استُبدل الاعتماد", "Superseded")
     else -> hiltechText("غير متاح", "Unavailable")
@@ -164,6 +209,16 @@ private fun ReturnClaimRegister(client: WarehouseApiClient, record: String, devi
     HiltechKeyValue(hiltechText("الحالة", "State"), returnClaimLabel(row.state))
     row.dispatchReference?.let { HiltechKeyValue(hiltechText("مرجع التسليم", "Handoff reference"), it) }
     row.dispatchMovementId?.let { HiltechKeyValue(hiltechText("حركة المخزون", "Stock movement"), it) }
+    row.responseSummary?.let {
+        HiltechKeyValue(hiltechText("استبدال موعود", "Replacement promised"), "${it.replacementQuantity} ${row.unitCode}")
+        HiltechKeyValue(hiltechText("إشعار دائن موعود", "Credit promised"), "${it.creditQuantity} ${row.unitCode}")
+        HiltechKeyValue(hiltechText("مرفوض من المورد", "Supplier refused"), "${it.refusedQuantity} ${row.unitCode}")
+        HiltechKeyValue(hiltechText("بانتظار الرد", "Awaiting response"), "${it.unansweredQuantity} ${row.unitCode}")
+    }
+    row.responses.forEach {
+        Text("${returnClaimLabel(it.kind)} · ${it.quantity} ${row.unitCode} · ${it.documentReference}/${it.documentLineReference}")
+        Text(it.notes, style = MaterialTheme.typography.bodySmall)
+    }
 }
 @Composable
 internal fun SupplierReturnClaimReview(

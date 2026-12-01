@@ -48,6 +48,17 @@ data class PrepareSupplierReturnClaim(
     val quantity: String, val reason: String, val requestedResolution: String,
 )
 data class RecordSupplierReturnDispatch(val operationId: UUID, val signedHandoffReference: String)
+data class RecordSupplierReturnResponse(
+    val operationId: UUID, val kind: String, val quantity: String,
+    val documentReference: String, val documentLineReference: String, val notes: String,
+)
+data class SupplierReturnResponseDto(
+    val id: UUID, val kind: String, val quantity: String, val documentReference: String,
+    val documentLineReference: String, val notes: String, val recordedAt: String,
+)
+data class SupplierReturnResponseSummary(
+    val replacementQuantity: String, val creditQuantity: String, val refusedQuantity: String, val unansweredQuantity: String,
+)
 data class SupplierReturnCapacity(
     val receivingLineId: UUID, val purchaseOrderId: UUID, val poCode: String,
     val itemCode: String, val itemName: String, val lineVersion: Long, val unitCode: String,
@@ -58,6 +69,8 @@ data class SupplierReturnClaimDto(
     val poCode: String, val itemCode: String, val itemName: String, val quantity: String, val unitCode: String,
     val reason: String, val requestedResolution: String, val state: String,
     val canDispatch: Boolean = false, val dispatchReference: String? = null, val dispatchMovementId: UUID? = null,
+    val canRecordResponse: Boolean = false, val responseSummary: SupplierReturnResponseSummary? = null,
+    val responses: List<SupplierReturnResponseDto> = emptyList(),
 )
 data class SupplierReturnPage(
     val receivingRecordId: UUID, val canPrepare: Boolean, val lines: List<SupplierReturnCapacity>, val claims: List<SupplierReturnClaimDto>,
@@ -119,6 +132,18 @@ class SupplierReturnClaimSource(
 
     internal fun one(org: UUID, id: UUID) = jdbc.query(
         "$select WHERE c.organization_id=? AND c.id=?", { r, _ -> snapshot(r) }, org, id).singleOrNull()
+
+    internal fun responseSummary(org: UUID, dispatch: UUID) = jdbc.query(
+        "SELECT * FROM procurement_supplier_return_response_summary WHERE organization_id=? AND dispatch_id=?",
+        { r, _ -> SupplierReturnResponseSummary(r.getBigDecimal("replacement_quantity").toPlainString(),
+            r.getBigDecimal("credit_quantity").toPlainString(), r.getBigDecimal("refused_quantity").toPlainString(),
+            r.getBigDecimal("unanswered_quantity").toPlainString()) }, org, dispatch).singleOrNull()
+
+    internal fun responses(org: UUID, dispatch: UUID) = jdbc.query(
+        "SELECT * FROM procurement_supplier_return_response WHERE organization_id=? AND dispatch_id=? ORDER BY recorded_at,id",
+        { r, _ -> SupplierReturnResponseDto(r.returnId("id"), r.getString("response_kind"), r.getBigDecimal("quantity").toPlainString(),
+            r.getString("document_reference"), r.getString("document_line_reference"), r.getString("notes"),
+            r.getObject("recorded_at", java.time.OffsetDateTime::class.java).toString()) }, org, dispatch)
 
     internal fun stockAvailable(row: SupplierReturnSnapshot): Boolean = jdbc.queryForObject("""
         SELECT EXISTS(SELECT 1 FROM procurement_supplier_return_claim_capacity c
@@ -261,8 +286,50 @@ class SupplierReturnClaimService(
         return view(source.one(r.organizationId, claim) ?: returnStale(), ctx.actor)
     }
 
+    @Transactional
+    fun recordResponse(ctx: StockCommandContext, record: UUID, claim: UUID, input: RecordSupplierReturnResponse): SupplierReturnClaimDto {
+        val r = source.authorized(ctx.actor, record) ?: returnUnavailable()
+        val row = source.one(r.organizationId, claim)?.takeIf { it.dto.receivingRecordId == record } ?: returnUnavailable()
+        val dispatch = row.dto.dispatchMovementId ?: returnStale()
+        val amount = supplierReturnQuantity(input.quantity) ?: returnInvalid()
+        if (input.kind !in setOf("REPLACEMENT_PROMISED","CREDIT_PROMISED","REFUSED")) returnInvalid()
+        val document = input.documentReference.trim().takeIf { it.length in 3..180 && it.none { ch -> ch.code < 32 } } ?: returnInvalid()
+        val line = input.documentLineReference.trim().takeIf { it.length in 1..100 && it.none { ch -> ch.code < 32 } } ?: returnInvalid()
+        val notes = input.notes.trim().takeIf { it.length in 1..2000 && it.none { ch -> ch.code < 32 } } ?: returnInvalid()
+        val id = UUID.nameUUIDFromBytes("supplier-return-response:${ctx.operationId}".encodeToByteArray())
+        val action = "SUPPLIER_RETURN_RESPONSE_RECORDED"
+        try {
+            commands.execute(IdempotentCommandSpec(ctx.operationId, ctx.actor, action, SUPPLIER_RETURN_SUBJECT, claim,
+                IdempotencyKeyContract.fingerprint("$record|$claim|$input"), ctx.correlationId)) {
+                if (source.authorized(ctx.actor, record)?.organizationId != r.organizationId) returnUnavailable()
+                val summary = source.responseSummary(r.organizationId, dispatch) ?: returnStale()
+                if (amount > summary.unansweredQuantity.toBigDecimal()) returnStale()
+                val inserted = jdbc.update("""
+                    INSERT INTO procurement_supplier_return_response(id,operation_id,organization_id,dispatch_id,
+                        supplier_organization_id,response_kind,quantity,document_reference,document_line_reference,notes,
+                        recorded_by,recorded_at,correlation_id)
+                    SELECT ?,?,?,?,p.supplier_organization_id,?,?,?,?,?,?,?,?
+                    FROM procurement_purchase_order p WHERE p.organization_id=? AND p.id=?
+                """.trimIndent(), id, ctx.operationId, r.organizationId, dispatch, input.kind, amount, document, line, notes,
+                    ctx.actor, clock.instant().atOffset(ZoneOffset.UTC), ctx.correlationId, r.organizationId, row.dto.purchaseOrderId)
+                if (inserted != 1) returnStale()
+                audit.append(AuditEventRecord(actorUserId=ctx.actor, action=action, targetType=SUPPLIER_RETURN_SUBJECT,
+                    targetId=claim, occurredAt=clock.instant(), correlationId=ctx.correlationId))
+                IdempotentCommandOutcome(action)
+            }
+        } catch (_: DataIntegrityViolationException) { returnStale() }
+        return view(source.one(r.organizationId, claim) ?: returnStale(), ctx.actor)
+    }
+
     private fun view(row: SupplierReturnSnapshot, actor: UUID): SupplierReturnClaimDto {
-        if (row.dto.dispatchMovementId != null) return row.dto.copy(state = "DISPATCHED", canDispatch = false)
+        row.dto.dispatchMovementId?.let { dispatch ->
+            val summary = source.responseSummary(row.subject.organizationId, dispatch) ?: returnStale()
+            return row.dto.copy(state = if (summary.unansweredQuantity.toBigDecimal().signum() == 0)
+                "RESPONSE_RECORDED" else "DISPATCHED", canDispatch = false,
+                canRecordResponse = summary.unansweredQuantity.toBigDecimal().signum() > 0 &&
+                    source.authorized(actor, row.dto.receivingRecordId) != null,
+                responseSummary = summary, responses = source.responses(row.subject.organizationId, dispatch))
+        }
         val status = approvals.subjectStatus(row.subject, RETURN_POLICY)?.state?.name ?: "UNAVAILABLE"
         return row.dto.copy(state = status, canDispatch = status == "APPROVED" &&
             source.canDispatch(actor, row.dto.receivingRecordId) && source.isCurrent(row.subject) && source.stockAvailable(row))
@@ -279,6 +346,9 @@ class SupplierReturnClaimController(private val service: SupplierReturnClaimServ
     @PostMapping("/v1/receiving/{record}/supplier-return-claims/{claim}/dispatch")
     fun dispatch(http: HttpServletRequest, @PathVariable record: UUID, @PathVariable claim: UUID, @RequestBody input: RecordSupplierReturnDispatch) =
         noStore(service.dispatch(http.stockContext(input.operationId), record, claim, input))
+    @PostMapping("/v1/receiving/{record}/supplier-return-claims/{claim}/responses")
+    fun response(http: HttpServletRequest, @PathVariable record: UUID, @PathVariable claim: UUID, @RequestBody input: RecordSupplierReturnResponse) =
+        noStore(service.recordResponse(http.stockContext(input.operationId), record, claim, input))
     @GetMapping("/v1/supplier-return-reviews/{approval}")
     fun review(http: HttpServletRequest, @PathVariable approval: UUID) = noStore(service.review(http.stockActor(), approval))
     private fun <T> noStore(value: T) = ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(value)
