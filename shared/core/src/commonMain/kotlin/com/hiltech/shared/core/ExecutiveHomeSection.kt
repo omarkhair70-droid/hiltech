@@ -36,6 +36,7 @@ import com.hiltech.shared.core.executive.ExecutiveDestination
 import com.hiltech.shared.core.executive.ExecutiveHomeDto
 import com.hiltech.shared.core.executive.ExecutiveSectionDto
 import com.hiltech.shared.core.executive.ExecutiveServiceWorkItemDto
+import com.hiltech.shared.core.executive.ExecutiveStatusRowDto
 import com.hiltech.shared.core.executive.ExecutiveSourceReferenceDto
 import com.hiltech.shared.core.executive.resolveExecutiveDestination
 import com.hiltech.shared.core.executive.resolveExecutiveProjectSignalDestination
@@ -323,9 +324,22 @@ fun ExecutiveHomeSection(
                     onOpenSource, canOpenDestination)
                 HorizontalDivider()
             }
+            home.payrollWork?.let {
+                ExecutiveStatusWindow(it, "FINANCE_PAYROLL_BATCHES",
+                    hiltechText("حالة تجهيز دفعات الرواتب", "Payroll batch preparation"))
+                HorizontalDivider()
+            }
+            home.commercialWork?.let {
+                ExecutiveStatusWindow(it, "COMMERCIAL_OPPORTUNITIES",
+                    hiltechText("أحدث الفرص التجارية", "Recent commercial opportunities"))
+                HorizontalDivider()
+            }
 
             Text(hiltechText("مصادر بانتظار الربط", "Pending sources"), style = MaterialTheme.typography.titleMedium)
-            home.pendingDomains.forEach { domain ->
+            home.pendingDomains.filter {
+                (it.domain != "PAYROLL" || home.payrollWork == null) &&
+                    (it.domain != "SALES" || home.commercialWork == null)
+            }.forEach { domain ->
                 Text(
                     domain.domain + " · " + domain.status,
                     style = MaterialTheme.typography.bodySmall,
@@ -348,6 +362,29 @@ fun ExecutiveHomeSection(
                     supportLane()
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun ExecutiveStatusWindow(section: ExecutiveSectionDto<ExecutiveStatusRowDto>, source: String, title: String) {
+    val trusted = executiveSectionTrusted(section, source) && section.status == "PARTIAL" && section.partial &&
+        section.items.size <= 12 && section.items.all { it.label.isNotBlank() && it.state.isNotBlank() }
+    ExecutiveSectionHeader(title, section, hiltechText("نافذة جزئية من السجلات المصرح لك بقراءتها.",
+        "Partial window of records you are authorized to read."), trusted)
+    if (!trusted) return
+    if (section.items.isEmpty()) EmptyExecutiveSection()
+    section.items.forEach { item ->
+        val state = when (item.state) {
+            "INSTRUCTIONS_PREPARED" -> hiltechText("تعليمات الصرف مُجهزة", "Instructions prepared")
+            "DIFFERENTIAL_REVIEW_PENDING" -> hiltechText("فرق التسوية بانتظار المراجعة", "Differential review pending")
+            "AWAITING_INSTRUCTIONS" -> hiltechText("بانتظار تجهيز تعليمات الصرف", "Waiting for payment instructions")
+            else -> item.state
+        }
+        HiltechKeyValue(item.label, state)
+        if (source == "COMMERCIAL_OPPORTUNITIES") item.date?.let {
+            Text(hiltechText("تاريخ القرار المتوقع", "Expected decision") + " · " + it,
+                style = MaterialTheme.typography.bodySmall)
         }
     }
 }

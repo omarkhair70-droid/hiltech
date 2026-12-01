@@ -99,6 +99,9 @@ data class ExecutiveServiceWorkItemDto(
 )
 
 @Serializable
+data class ExecutiveStatusRowDto(val id: String, val label: String, val state: String, val date: String? = null)
+
+@Serializable
 data class ExecutiveHomeDto(
     val viewerIdentityId: String,
     val organizationId: String,
@@ -112,4 +115,6 @@ data class ExecutiveHomeDto(
     val recordedObligations: ExecutiveSectionDto<ExecutiveFinanceObligationDto>? = null,
     val supportWork: ExecutiveSectionDto<ExecutiveServiceWorkItemDto>? = null,
     val maintenanceWork: ExecutiveSectionDto<ExecutiveServiceWorkItemDto>? = null,
+    val payrollWork: ExecutiveSectionDto<ExecutiveStatusRowDto>? = null,
+    val commercialWork: ExecutiveSectionDto<ExecutiveStatusRowDto>? = null,
 )

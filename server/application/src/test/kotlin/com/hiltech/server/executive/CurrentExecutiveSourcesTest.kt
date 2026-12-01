@@ -3,6 +3,8 @@ package com.hiltech.server.executive
 import com.hiltech.server.finance.FinanceAccountingDeskService
 import com.hiltech.server.finance.FinanceDeskExposure
 import com.hiltech.server.finance.FinanceDeskExposureTotal
+import com.hiltech.server.finance.FinancePayrollBatchView
+import com.hiltech.server.finance.FinancePayrollDisbursementService
 import com.hiltech.server.inbox.InboxService
 import com.hiltech.server.projects.ProjectsService
 import com.hiltech.server.projects.ProjectLifecycleState
@@ -29,6 +31,7 @@ import org.springframework.http.HttpStatus
 import org.springframework.mock.env.MockEnvironment
 import java.time.Clock
 import java.time.Instant
+import java.time.LocalDate
 import java.time.ZoneOffset
 import java.util.UUID
 
@@ -122,6 +125,22 @@ class CurrentExecutiveSourcesTest {
         assertEquals("Approved ticket", result.items.single().title)
         assertEquals(allowed.projectId.toString(), result.items.single().projectReference.sourceId)
         verify(support, never()).tickets(foreign.projectId, actor, 5)
+    }
+
+    @Test
+    fun payrollWindowOnlyProjectsPreparationStatusFromAuthorizedBatchSource() {
+        val payroll = Mockito.mock(FinancePayrollDisbursementService::class.java)
+        val periodStart = LocalDate.parse("2026-11-01")
+        val periodEnd = LocalDate.parse("2026-11-30")
+        val batch = FinancePayrollBatchView(UUID.randomUUID(), UUID.randomUUID(), periodStart, periodEnd,
+            1, "EGP", "98765.00", 18, 14, true, "private source")
+        Mockito.`when`(payroll.batches(actor, organization)).thenReturn(listOf(batch))
+        val subject = CurrentExecutiveSources(inbox, projects, health, warehouses, assets, payroll = payroll)
+        val result = checkNotNull(subject.payrollWork(actor, organization))
+        assertEquals("PARTIAL", result.status)
+        assertEquals(ExecutiveStatusRow(batch.reviewBatchId.toString(), "2026-11-01 – 2026-11-30",
+            "INSTRUCTIONS_PREPARED", "2026-11-30"), result.items.single())
+        verify(payroll).batches(actor, organization)
     }
 
     @Test

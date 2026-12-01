@@ -1,6 +1,8 @@
 package com.hiltech.server.executive
 
+import com.hiltech.server.commercial.CommercialService
 import com.hiltech.server.finance.FinanceAccountingDeskService
+import com.hiltech.server.finance.FinancePayrollDisbursementService
 import com.hiltech.server.inbox.InboxService
 import com.hiltech.server.platform.HiltechRequestContext
 import com.hiltech.server.platform.ProductApiException
@@ -103,6 +105,10 @@ data class ExecutiveFinanceObligation(
     val exceptionCount: Long,
     val openWithoutDueDate: Long,
 )
+data class ExecutiveStatusRow(val id: String, val label: String, val state: String, val date: String?)
+
+private const val EXECUTIVE_PAYROLL_SOURCE = "FINANCE_PAYROLL_BATCHES"
+private const val EXECUTIVE_COMMERCIAL_SOURCE = "COMMERCIAL_OPPORTUNITIES"
 
 data class ExecutiveHomeResponse(
     val viewerIdentityId: String,
@@ -117,6 +123,8 @@ data class ExecutiveHomeResponse(
     val recordedObligations: ExecutiveSection<ExecutiveFinanceObligation>? = null,
     val supportWork: ExecutiveSection<ExecutiveServiceWorkItem>? = null,
     val maintenanceWork: ExecutiveSection<ExecutiveServiceWorkItem>? = null,
+    val payrollWork: ExecutiveSection<ExecutiveStatusRow>? = null,
+    val commercialWork: ExecutiveSection<ExecutiveStatusRow>? = null,
 )
 
 /** Port is a test seam; production implementation MUST reuse current domain ACL. */
@@ -127,6 +135,8 @@ interface ExecutiveSources {
     fun recordedObligations(actor: UUID, organizationId: UUID): ExecutiveSection<ExecutiveFinanceObligation>? = null
     fun supportWork(actor: UUID, organizationId: UUID): ExecutiveSection<ExecutiveServiceWorkItem>? = null
     fun maintenanceWork(actor: UUID, organizationId: UUID): ExecutiveSection<ExecutiveServiceWorkItem>? = null
+    fun payrollWork(actor: UUID, organizationId: UUID): ExecutiveSection<ExecutiveStatusRow>? = null
+    fun commercialWork(actor: UUID, organizationId: UUID): ExecutiveSection<ExecutiveStatusRow>? = null
 }
 
 /**
@@ -155,10 +165,31 @@ class CurrentExecutiveSources @Autowired constructor(
     private val assetService: AssetService,
     private val finance: FinanceAccountingDeskService? = null,
     private val serviceWork: ExecutiveServiceWorkSources? = null,
+    private val payroll: FinancePayrollDisbursementService? = null,
+    private val commercial: CommercialService? = null,
 ) : ExecutiveSources {
     override fun supportWork(actor: UUID, organizationId: UUID) = serviceWork?.support(actor, organizationId)
 
     override fun maintenanceWork(actor: UUID, organizationId: UUID) = serviceWork?.maintenance(actor, organizationId)
+
+    override fun payrollWork(actor: UUID, organizationId: UUID): ExecutiveSection<ExecutiveStatusRow>? =
+        payroll?.batches(actor, organizationId)?.take(12)?.map { batch ->
+            ExecutiveStatusRow(batch.reviewBatchId.toString(), batch.periodStart.toString() + " – " + batch.periodEnd,
+                when {
+                    batch.prepared -> "INSTRUCTIONS_PREPARED"
+                    batch.differential && !batch.differentialReady -> "DIFFERENTIAL_REVIEW_PENDING"
+                    else -> "AWAITING_INSTRUCTIONS"
+                }, batch.periodEnd.toString())
+        }?.let { ExecutiveSection("PARTIAL", it, EXECUTIVE_PAYROLL_SOURCE, null, true) }
+
+    override fun commercialWork(actor: UUID, organizationId: UUID): ExecutiveSection<ExecutiveStatusRow>? =
+        commercial?.listOpportunities(organizationId, actor, 12)?.mapNotNull { row ->
+            if (row["organization_id"] as? UUID != organizationId) return@mapNotNull null
+            val id = row["id"] as? UUID ?: return@mapNotNull null
+            val label = row["title"] as? String ?: return@mapNotNull null
+            val state = row["state"] as? String ?: return@mapNotNull null
+            ExecutiveStatusRow(id.toString(), label, state, row["expected_decision_date"]?.toString())
+        }?.let { ExecutiveSection("PARTIAL", it, EXECUTIVE_COMMERCIAL_SOURCE, null, true) }
 
     override fun recordedObligations(actor: UUID, organizationId: UUID): ExecutiveSection<ExecutiveFinanceObligation>? {
         val desk = finance ?: return null
@@ -350,8 +381,10 @@ class ExecutiveHomeService(
                 unavailableReason = "SOURCE_READ_FAILED_OR_NOT_AUTHORIZED",
             )
         }
-        val supportWork = serviceWindow(EXECUTIVE_SUPPORT_SOURCE) { sources.supportWork(actor, organizationId) }
-        val maintenanceWork = serviceWindow(EXECUTIVE_MAINTENANCE_SOURCE) { sources.maintenanceWork(actor, organizationId) }
+        val supportWork = optionalWindow(EXECUTIVE_SUPPORT_SOURCE) { sources.supportWork(actor, organizationId) }
+        val maintenanceWork = optionalWindow(EXECUTIVE_MAINTENANCE_SOURCE) { sources.maintenanceWork(actor, organizationId) }
+        val payrollWork = optionalWindow(EXECUTIVE_PAYROLL_SOURCE) { sources.payrollWork(actor, organizationId) }
+        val commercialWork = optionalWindow(EXECUTIVE_COMMERCIAL_SOURCE) { sources.commercialWork(actor, organizationId) }
 
         // A membership may be revoked while the source queries run. Never
         // deliver a successful cross-domain snapshot if that has happened.
@@ -368,19 +401,21 @@ class ExecutiveHomeService(
             needsYou = decisions,
             projects = projectHealth,
             assetExceptions = assetQueue,
-            pendingDomains = listOf(
-                ExecutivePendingDomain("PAYROLL"),
-                ExecutivePendingDomain("SALES"),
-                ExecutivePendingDomain("HANDOVER"),
-                ExecutivePendingDomain("SECURITY_HARDWARE"),
-            ),
+            pendingDomains = buildList {
+                if (payrollWork.status == "UNAVAILABLE") add(ExecutivePendingDomain("PAYROLL"))
+                if (commercialWork.status == "UNAVAILABLE") add(ExecutivePendingDomain("SALES"))
+                add(ExecutivePendingDomain("HANDOVER"))
+                add(ExecutivePendingDomain("SECURITY_HARDWARE"))
+            },
             recordedObligations = obligations,
             supportWork = supportWork,
             maintenanceWork = maintenanceWork,
+            payrollWork = payrollWork,
+            commercialWork = commercialWork,
         )
     }
 
-    private fun serviceWindow(source: String, read: () -> ExecutiveSection<ExecutiveServiceWorkItem>?) =
+    private fun <T> optionalWindow(source: String, read: () -> ExecutiveSection<T>?) =
         safely(source) {
             read() ?: ExecutiveSection(
                 "UNAVAILABLE", emptyList(), source, null, false,
