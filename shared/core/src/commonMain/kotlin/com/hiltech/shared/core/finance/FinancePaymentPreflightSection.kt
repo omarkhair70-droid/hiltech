@@ -60,6 +60,7 @@ fun FinancePaymentPreflightSection(
             color = MaterialTheme.colorScheme.error)
         if (newOperationId != null) SupplierPaymentSection(api, organizationId, installationId,
             result?.rows.orEmpty(), newOperationId, refreshPreflight = { revision++ })
+        if (newOperationId != null) SupplierCreditNoteSection(api,organizationId,installationId,newOperationId)
         result?.let { report ->
             Text(hiltechText("تعليمات الصرف تحتاج اعتماد الشركة والتحقق من المستفيد والمفوّض بالتوقيع.",
                 "Payment instructions require company approval and verified beneficiary and signatory details."),

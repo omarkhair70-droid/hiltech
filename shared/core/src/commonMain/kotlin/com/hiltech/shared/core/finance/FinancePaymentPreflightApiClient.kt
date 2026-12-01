@@ -96,6 +96,17 @@ class FinancePaymentPreflightApiClient(
             options = HiltechRequestOptions(installationId = device, idempotencyKey = uuid(operation)), requestBody = body,
             decode = { json.decodeFromString(SupplierPaymentDto.serializer(), it) })
 
+    internal suspend fun supplierCreditNotes(org:String,device:String):SupplierCreditNotePageDto =
+        api.request(HttpMethod.Get,"/v1/finance/organizations/${uuid(org)}/supplier-credit-notes",
+            options=HiltechRequestOptions(installationId=device),
+            decode={json.decodeFromString(SupplierCreditNotePageDto.serializer(),it)})
+
+    internal suspend fun recordSupplierCreditNote(org:String,input:RecordSupplierCreditNoteDto,device:String):SupplierCreditNotePageDto =
+        api.request(HttpMethod.Post,"/v1/finance/organizations/${uuid(org)}/supplier-credit-notes",
+            options=HiltechRequestOptions(installationId=device,idempotencyKey=uuid(input.operationId)),
+            requestBody=json.encodeToString(RecordSupplierCreditNoteDto.serializer(),input),
+            decode={json.decodeFromString(SupplierCreditNotePageDto.serializer(),it)})
+
     suspend fun readiness(orgId: String, installationId: String):
         FinancePaymentPreflightReportDto = api.request(
         method = HttpMethod.Get,
