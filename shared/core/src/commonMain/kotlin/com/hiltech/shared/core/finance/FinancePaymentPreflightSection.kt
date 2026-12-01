@@ -25,6 +25,7 @@ fun FinancePaymentPreflightSection(
     api: FinancePaymentPreflightApiClient,
     organizationId: String,
     installationId: String,
+    newOperationId: (() -> String)? = null,
 ) {
     var revision by remember(organizationId, installationId) { mutableIntStateOf(0) }
     var loading by remember(organizationId, installationId) { mutableStateOf(true) }
@@ -39,8 +40,8 @@ fun FinancePaymentPreflightSection(
             check(report.organizationId.equals(organizationId, true) &&
                 report.sourceType == "P7_MATCHED_SUPPLIER_INVOICE_TO_P8A_REVIEW_CANDIDATE" &&
                 report.rows.size <= 100)
-            check(!report.paymentInstructionEnabled && !report.approvalEnabled && !report.bankExecutionEnabled &&
-                report.rows.none { it.actionablePaymentInstruction || it.paymentExecutionAvailable })
+            check(!report.bankExecutionEnabled && report.rows.none { it.paymentExecutionAvailable })
+            check(report.rows.none { it.actionablePaymentInstruction && (!report.paymentInstructionEnabled || it.postedBalance == null) })
             result = report
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -57,6 +58,8 @@ fun FinancePaymentPreflightSection(
         }
         if (unavailable) Text(hiltechText("تعذّر قراءة تجهيزات الصرف لهذا الحساب.", "Payment readiness is unavailable for this account."),
             color = MaterialTheme.colorScheme.error)
+        if (newOperationId != null) SupplierPaymentSection(api, organizationId, installationId,
+            result?.rows.orEmpty(), newOperationId, refreshPreflight = { revision++ })
         result?.let { report ->
             Text(hiltechText("تعليمات الصرف تحتاج اعتماد الشركة والتحقق من المستفيد والمفوّض بالتوقيع.",
                 "Payment instructions require company approval and verified beneficiary and signatory details."),

@@ -464,7 +464,7 @@ fun financeEvidenceReadNativeWorkspace(
             }
             if (area == FinanceReviewArea.SupplierPayments) {
                 androidx.compose.runtime.key(identityId, organizationId, installationId) {
-                    FinancePaymentPreflightSection(apis.paymentReadiness, organizationId, installationId)
+                    FinancePaymentPreflightSection(apis.paymentReadiness, organizationId, installationId, newOperationId)
                 }
             }
             if (reviewPreparationEnabled && area == FinanceReviewArea.Prepare) {

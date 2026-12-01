@@ -14,14 +14,7 @@ import java.math.BigDecimal
 import java.time.Clock
 import java.util.UUID
 
-/**
- * Source-derived preview only. A real payment instruction requires an
- * accountant-recognized liability, verified beneficiary, company-approved
- * exact amount/source and versioned bank signing mandate.
- *
- * No payment instruction command, payment batch, bank account, provider
- * endpoint, retry or automatic transfer can be reached through these views.
- */
+/** Matched source or posted payable readiness for recorded manual payment instructions. */
 data class FinancePaymentPreflightRow(
     val sourcePayableCandidateId: UUID,
     val supplierOrganizationId: UUID,
@@ -82,6 +75,7 @@ class FinancePaymentPreflightService @Autowired constructor(
     private val clock: Clock,
     private val environment: Environment,
     private val accounting: FinanceAccountingDeskService? = null,
+    private val instructions: SupplierPaymentApprovalSource? = null,
 ) {
     fun report(actor: UUID, org: UUID): FinancePaymentPreflightReport {
         configured()
@@ -94,15 +88,20 @@ class FinancePaymentPreflightService @Autowired constructor(
             if (denied.status != HttpStatus.NOT_FOUND) throw denied
             null
         }
+        val mayPrepare = instructions?.let { it.authorized(actor, org, "preparer") && it.signer(org, actor) != null } == true
+        val bankCurrencies = if (mayPrepare) instructions?.bankAccounts(org).orEmpty().map { it.currency }.toSet() else emptySet()
         return FinancePaymentPreflightReport(
             organizationId = org,
             observedAt = clock.instant().toString(),
             rows = candidates.map { candidate ->
                 val posted = postings?.get(candidate.id)
                 check(posted == null || (posted.payableCandidateId == candidate.id && posted.currency == candidate.currency))
-                preflight(candidate, posted, postings != null)
+                preflight(candidate, posted, postings != null, candidate.currency in bankCurrencies)
             },
             possibleUnreturnedSources = candidates.size >= 100,
+            paymentInstructionEnabled = mayPrepare,
+            approvalEnabled = mayPrepare,
+            paymentResultEvidenceSource = "INDEPENDENT_BANK_ALLOCATION_AND_LEDGER",
         )
     }
 
@@ -145,6 +144,7 @@ class FinancePaymentPreflightService @Autowired constructor(
 
     internal fun preflight(
         source: SupplierPayableCandidateView, balance: FinancePostedSupplierBalance?, balanceScopeAvailable: Boolean,
+        scopedInstructionAvailable: Boolean = false,
     ): FinancePaymentPreflightRow =
         FinancePaymentPreflightRow(
             sourcePayableCandidateId = source.id,
@@ -163,13 +163,16 @@ class FinancePaymentPreflightService @Autowired constructor(
                 }
                 if (!balanceScopeAvailable) add("POSTED_PAYABLE_SCOPE_UNAVAILABLE")
                 else if (balance == null) add("ACCOUNTING_RECOGNITION_NOT_AUTHORIZED_OR_BOOKED")
-                add("COMPANY_PAYMENT_APPROVAL_POLICY_UNAVAILABLE")
-                add("EXACT_BENEFICIARY_BANK_AND_SIGNATORY_UNVERIFIED")
-                add("PAYMENT_EXECUTION_PROVIDER_NOT_VALIDATED")
-                add("EXTERNAL_RESULT_AND_RECONCILIATION_NOT_IMPLEMENTED")
+                if (!scopedInstructionAvailable) add("APPROVED_PAYMENT_SCOPE_UNAVAILABLE")
+                if (balance != null && !hasPayableBalance(balance)) add("NO_CURRENT_OUTSTANDING_PAYABLE")
             },
             postedBalance = balance,
+            actionablePaymentInstruction = scopedInstructionAvailable && source.sourceCurrent &&
+                source.state == "ACCOUNTING_REVIEW_REQUIRED" && balance != null && hasPayableBalance(balance),
         )
+
+    private fun hasPayableBalance(balance: FinancePostedSupplierBalance) =
+        balance.outstandingAmount?.toBigDecimalOrNull()?.signum() == 1
 }
 
 @RestController

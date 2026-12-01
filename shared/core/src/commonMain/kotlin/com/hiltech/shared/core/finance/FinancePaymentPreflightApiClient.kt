@@ -80,6 +80,22 @@ class FinancePaymentPreflightApiClient(
     private val api: HiltechApiClient,
     private val json: Json = Json { ignoreUnknownKeys = true; explicitNulls = false },
 ) {
+    internal suspend fun instructions(org: String, device: String): SupplierPaymentPageDto =
+        api.request(HttpMethod.Get, "/v1/finance/organizations/${uuid(org)}/supplier-payment-instructions",
+            options = HiltechRequestOptions(installationId = device),
+            decode = { json.decodeFromString(SupplierPaymentPageDto.serializer(), it) })
+
+    internal suspend fun preparePayment(org: String, input: PrepareSupplierPaymentDto, device: String): SupplierPaymentDto =
+        paymentCommand(org, "", input.operationId, json.encodeToString(PrepareSupplierPaymentDto.serializer(), input), device)
+
+    internal suspend fun recordPayment(org: String, id: String, input: RecordSupplierPaymentDto, device: String): SupplierPaymentDto =
+        paymentCommand(org, "/${uuid(id)}/events", input.operationId, json.encodeToString(RecordSupplierPaymentDto.serializer(), input), device)
+
+    private suspend fun paymentCommand(org: String, suffix: String, operation: String, body: String, device: String): SupplierPaymentDto =
+        api.request(HttpMethod.Post, "/v1/finance/organizations/${uuid(org)}/supplier-payment-instructions$suffix",
+            options = HiltechRequestOptions(installationId = device, idempotencyKey = uuid(operation)), requestBody = body,
+            decode = { json.decodeFromString(SupplierPaymentDto.serializer(), it) })
+
     suspend fun readiness(orgId: String, installationId: String):
         FinancePaymentPreflightReportDto = api.request(
         method = HttpMethod.Get,
