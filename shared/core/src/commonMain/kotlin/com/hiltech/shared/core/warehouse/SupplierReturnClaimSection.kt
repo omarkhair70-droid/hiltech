@@ -42,7 +42,9 @@ internal const val SUPPLIER_RETURN_REVIEW = "PROCUREMENT_SUPPLIER_RETURN"
     val id: String, val receivingRecordId: String, val receivingLineId: String, val purchaseOrderId: String,
     val poCode: String, val itemCode: String, val itemName: String, val quantity: String, val unitCode: String,
     val reason: String, val requestedResolution: String, val state: String,
+    val canDispatch: Boolean = false, val dispatchReference: String? = null, val dispatchMovementId: String? = null,
 )
+@Serializable internal data class RecordSupplierReturnDispatchDto(val operationId: String, val signedHandoffReference: String)
 @Serializable internal data class SupplierReturnPageDto(
     val receivingRecordId: String, val canPrepare: Boolean, val lines: List<SupplierReturnCapacityDto>, val claims: List<SupplierReturnClaimDto>,
 )
@@ -65,7 +67,7 @@ private fun ReturnClaimRegister(client: WarehouseApiClient, record: String, devi
     var revision by remember { mutableIntStateOf(0) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf(false) }
-    var pending by remember { mutableStateOf<PrepareSupplierReturnDto?>(null) }
+    var pending by remember { mutableStateOf<(suspend () -> SupplierReturnClaimDto)?>(null) }
     var selected by remember { mutableStateOf("") }
     var quantity by remember { mutableStateOf("") }
     var reason by remember { mutableStateOf("") }
@@ -75,12 +77,12 @@ private fun ReturnClaimRegister(client: WarehouseApiClient, record: String, devi
         catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) { page = null; error = true }
     }
-    fun submit(input: PrepareSupplierReturnDto) {
-        pending = input; busy = true; error = false
+    fun submit(action: suspend () -> SupplierReturnClaimDto) {
+        pending = action; busy = true; error = false
         scope.launch {
             try {
-                val result = client.prepareSupplierReturn(record, input, device)
-                check(result.receivingRecordId == record && result.receivingLineId == input.receivingLineId)
+                val result = action()
+                check(result.receivingRecordId == record)
                 pending = null; quantity = ""; reason = ""; revision++
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) { error = true }
@@ -95,7 +97,26 @@ private fun ReturnClaimRegister(client: WarehouseApiClient, record: String, devi
             if (pending != null) OutlinedButton(enabled = !busy, onClick = { pending = null; error = false; revision++ }) { Text(hiltechText("تحديث المصدر", "Reload source")) }
         }
         page?.let { p ->
-            p.claims.forEach { row -> ReturnClaimTerms(row) }
+            p.claims.forEach { row ->
+                key(row.id, row.state) {
+                    ReturnClaimTerms(row)
+                    if (row.canDispatch) {
+                        var reference by remember { mutableStateOf("") }
+                        val enabled = !busy && pending == null
+                        ReturnClaimField(hiltechText("مرجع مستند التسليم الفعلي للمورد", "Signed supplier handoff reference"),
+                            reference, { reference = it }, 180, enabled)
+                        OutlinedButton(enabled = enabled && reference.trim().length >= 8, onClick = {
+                            val input = RecordSupplierReturnDispatchDto(
+                                operation(listOf("supplier-return-dispatch", record, row.id, reference.trim())), reference.trim())
+                            submit { client.dispatchSupplierReturn(record, row.id, input, device).also {
+                                check(it.id == row.id && it.dispatchMovementId != null)
+                            } }
+                        }) { Text(hiltechText("تسجيل إخراج الكمية المعتمدة فعليًا", "Record physical dispatch of approved quantity")) }
+                    } else if (row.state == "APPROVED") {
+                        Text(hiltechText("التنفيذ غير متاح الآن: راجع صلاحية الإخراج والكمية الحرة والاعتماد.", "Dispatch unavailable: check release authority, free stock and current approval."))
+                    }
+                }
+            }
             if (p.canPrepare) {
                 val locked = busy || pending != null
                 val lines = p.lines.filter { it.remainingQuantity.any { digit -> digit in '1'..'9' } }
@@ -112,7 +133,8 @@ private fun ReturnClaimRegister(client: WarehouseApiClient, record: String, devi
                 OutlinedButton(enabled = !locked && line != null && valid && reason.trim().length >= 12, onClick = {
                     val l = line ?: return@OutlinedButton
                     val id = operation(listOf("supplier-return", record, l.receivingLineId, l.lineVersion, quantity.trim(), reason.trim(), resolution))
-                    submit(PrepareSupplierReturnDto(id, l.receivingLineId, l.lineVersion, quantity.trim(), reason.trim(), resolution))
+                    val input = PrepareSupplierReturnDto(id, l.receivingLineId, l.lineVersion, quantity.trim(), reason.trim(), resolution)
+                    submit { client.prepareSupplierReturn(record, input, device).also { check(it.receivingLineId == input.receivingLineId) } }
                 }) { Text(hiltechText("إرسال للاعتماد", "Request approval")) }
             } else Text(hiltechText("لا توجد كمية مؤهلة أو صلاحية اعتماد مستقلة. الأصناف المسلسلة والدفعات تحتاج مسار تتبع مستقل.",
                 "No eligible quantity or independent review is available. Serial- and lot-tracked goods require their own traceability workflow."))
@@ -128,6 +150,7 @@ private fun ReturnClaimRegister(client: WarehouseApiClient, record: String, devi
     "UNDECIDED" -> hiltechText("غير محدد", "Undecided")
     "PENDING" -> hiltechText("بانتظار الاعتماد", "Awaiting review")
     "APPROVED" -> hiltechText("مطالبة معتمدة — لم يتم إخراج البضاعة", "Claim approved — not dispatched")
+    "DISPATCHED" -> hiltechText("تم إخراج المرتجع — التسوية المالية مطلوبة", "Dispatched — financial reconciliation required")
     "REJECTED" -> hiltechText("مرفوضة", "Rejected")
     "SUPERSEDED" -> hiltechText("استُبدل الاعتماد", "Superseded")
     else -> hiltechText("غير متاح", "Unavailable")
@@ -139,6 +162,8 @@ private fun ReturnClaimRegister(client: WarehouseApiClient, record: String, devi
     HiltechKeyValue(hiltechText("السبب", "Reason"), row.reason)
     HiltechKeyValue(hiltechText("الحل المطلوب", "Requested resolution"), returnClaimLabel(row.requestedResolution))
     HiltechKeyValue(hiltechText("الحالة", "State"), returnClaimLabel(row.state))
+    row.dispatchReference?.let { HiltechKeyValue(hiltechText("مرجع التسليم", "Handoff reference"), it) }
+    row.dispatchMovementId?.let { HiltechKeyValue(hiltechText("حركة المخزون", "Stock movement"), it) }
 }
 @Composable
 internal fun SupplierReturnClaimReview(

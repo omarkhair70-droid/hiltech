@@ -360,6 +360,10 @@ class WarehouseApiClient(
         post("/v1/receiving/" + uuid(record) + "/supplier-return-claims", input.operationId,
             json.encodeToString(PrepareSupplierReturnDto.serializer(), input), installationId, SupplierReturnClaimDto.serializer())
 
+    internal suspend fun dispatchSupplierReturn(record: String, claim: String, input: RecordSupplierReturnDispatchDto, installationId: String): SupplierReturnClaimDto =
+        post("/v1/receiving/" + uuid(record) + "/supplier-return-claims/" + uuid(claim) + "/dispatch", input.operationId,
+            json.encodeToString(RecordSupplierReturnDispatchDto.serializer(), input), installationId, SupplierReturnClaimDto.serializer())
+
     suspend fun receivingDetail(id: String, installationId: String): ReceivingDetailDto =
         get("/v1/receiving/" + uuid(id), installationId, ReceivingDetailDto.serializer())
 
