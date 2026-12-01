@@ -32,6 +32,11 @@ class WarehouseReplenishmentController(
     fun stockSource(servlet: HttpServletRequest, @PathVariable locationId: UUID, @RequestParam stockItemId: UUID) =
         replenishment.stockSource(servlet.actor(), locationId, stockItemId)
 
+    @PostMapping("/v1/warehouse/storage-locations/{locationId}/purchase-requirements/stock-minimum")
+    fun updateStockMinimum(servlet: HttpServletRequest, @PathVariable locationId: UUID,
+                           @RequestBody body: UpdateWarehouseStockMinimumRequest) =
+        replenishment.updateStockMinimum(servlet.procurementCommand(body.operationId), locationId, body)
+
     @GetMapping("/v1/warehouse-replenishment/{id}")
     fun detail(servlet: HttpServletRequest, @PathVariable id: UUID) =
         replenishment.detail(servlet.actor(), id)
