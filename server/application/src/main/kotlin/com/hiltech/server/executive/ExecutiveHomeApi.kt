@@ -36,6 +36,7 @@ data class ExecutiveSourceReference(
     val sourceId: String,
     val sourceVersion: Long?,
     val readPath: String,
+    val inboxItemId: String? = null,
 )
 
 data class ExecutiveDecision(
@@ -238,6 +239,7 @@ class CurrentExecutiveSources @Autowired constructor(
                         sourceId = item.sourceId,
                         sourceVersion = item.sourceVersion,
                         readPath = readPath,
+                        inboxItemId = item.inboxItemId.takeIf { item.sourceType == "APPROVAL_REQUEST" && item.actionKey == "DECIDE_APPROVAL" },
                     ),
                 )
             },

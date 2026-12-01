@@ -19,6 +19,7 @@ enum class ExecutiveDestinationKind {
 data class ExecutiveDestination(
     val kind: ExecutiveDestinationKind,
     val entityId: String,
+    val inboxItemId: String? = null,
 )
 
 fun resolveExecutiveDestination(reference: ExecutiveSourceReferenceDto): ExecutiveDestination? {
@@ -29,7 +30,9 @@ fun resolveExecutiveDestination(reference: ExecutiveSourceReferenceDto): Executi
     if (reference.module == "INBOX" && reference.sourceType == "APPROVAL_REQUEST" && expectedId != null &&
         path == "/v1/approvals/$sourceId"
     ) {
-        return ExecutiveDestination(ExecutiveDestinationKind.APPROVAL_DETAIL, sourceId)
+        val inboxItem = reference.inboxItemId
+        if (inboxItem != null && canonicalExecutiveUuid(inboxItem) == null) return null
+        return ExecutiveDestination(ExecutiveDestinationKind.APPROVAL_DETAIL, sourceId, inboxItem)
     }
 
     if (reference.module == "PROJECTS") {

@@ -13,6 +13,8 @@ class ExecutiveNavigationTest {
         val scenarios = listOf(
             ExecutiveSourceReferenceDto("INBOX", "APPROVAL_REQUEST", id, 2, "/v1/approvals/$id")
                 to ExecutiveDestination(ExecutiveDestinationKind.APPROVAL_DETAIL, id),
+            ExecutiveSourceReferenceDto("INBOX", "APPROVAL_REQUEST", id, 2, "/v1/approvals/$id", inboxItemId = other)
+                to ExecutiveDestination(ExecutiveDestinationKind.APPROVAL_DETAIL, id, inboxItemId = other),
             ExecutiveSourceReferenceDto("PROJECTS", "PROJECT", id, 8, "/v1/projects/$id")
                 to ExecutiveDestination(ExecutiveDestinationKind.PROJECT_DETAIL, id),
             ExecutiveSourceReferenceDto("SERVICE_DELIVERY", "HANDOVER_PROJECT", id, 8, "/v1/projects/$id/service-delivery/status")
@@ -54,6 +56,7 @@ class ExecutiveNavigationTest {
     fun rejectsMismatchedIdsUnknownDomainsAndExternalPaths() {
         listOf(
             ExecutiveSourceReferenceDto("INBOX", "APPROVAL_REQUEST", id, 2, "/v1/approvals/$other"),
+            ExecutiveSourceReferenceDto("INBOX", "APPROVAL_REQUEST", id, 2, "/v1/approvals/$id", inboxItemId = "/v1/inbox/$other"),
             ExecutiveSourceReferenceDto("INBOX", "APPROVAL_REQUEST", id, 2, "https://evil.example/"),
             ExecutiveSourceReferenceDto("INBOX", "APPROVAL_REQUEST", id, 2, "//evil.example/v1/approvals/$id"),
             ExecutiveSourceReferenceDto("INBOX", "PAYROLL_RUN", id, 2, "/v1/approvals/$id"),

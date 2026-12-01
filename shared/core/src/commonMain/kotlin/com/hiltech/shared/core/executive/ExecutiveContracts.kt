@@ -10,6 +10,7 @@ data class ExecutiveSourceReferenceDto(
     val sourceId: String,
     val sourceVersion: Long? = null,
     val readPath: String,
+    val inboxItemId: String? = null,
 )
 
 @Serializable

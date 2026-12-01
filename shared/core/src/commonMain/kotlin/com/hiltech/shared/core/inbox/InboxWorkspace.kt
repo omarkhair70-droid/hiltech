@@ -85,6 +85,12 @@ private data class InboxDetail(
     val financingReceipt: FinancingReviewCompletedDto? = null,
 )
 
+data class InboxApprovalLink(val inboxItemId: String, val approvalRequestId: String)
+
+internal fun inboxApprovalLinkMatches(item: InboxItemDto, link: InboxApprovalLink): Boolean =
+    item.inboxItemId == link.inboxItemId && item.sourceType == "APPROVAL_REQUEST" &&
+        item.actionKey == "DECIDE_APPROVAL" && item.sourceId == link.approvalRequestId
+
 @Composable
 fun InboxWorkspace(
     sessionScope: String,
@@ -98,17 +104,19 @@ fun InboxWorkspace(
     exportFinancingDocument: (suspend (String,String,ByteArray,String)->Boolean)? = null,
     stockConsumptionReviews:FinanceAccountingDeskApiClient?=null,
     periodCloseReviews: FinanceGlPeriodCloseApiClient? = null,
-) = key(sessionScope, installationId) {
+    approvalLink: InboxApprovalLink? = null,
+    onExitApproval: () -> Unit = {},
+) = key(sessionScope, installationId, approvalLink) {
     val jobs = rememberCoroutineScope()
     val colors = LocalHiltechOperationalColors.current
     var query by remember { mutableStateOf("") }
     var filter by remember { mutableStateOf(InboxFilter.Attention) }
     var items by remember { mutableStateOf<List<InboxItemDto>>(emptyList()) }
     var nextCursor by remember { mutableStateOf<String?>(null) }
-    var selectedId by remember { mutableStateOf<String?>(null) }
+    var selectedId by remember { mutableStateOf(approvalLink?.inboxItemId) }
     var detail by remember { mutableStateOf<InboxDetail?>(null) }
     var revision by remember { mutableIntStateOf(0) }
-    var listing by remember { mutableStateOf(true) }
+    var listing by remember { mutableStateOf(approvalLink == null) }
     var opening by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
     var listError by remember { mutableStateOf<String?>(null) }
@@ -122,6 +130,7 @@ fun InboxWorkspace(
     }
 
     LaunchedEffect(filter, revision) {
+        if (approvalLink != null) return@LaunchedEffect
         listing = true
         items = emptyList()
         nextCursor = null
@@ -147,7 +156,9 @@ fun InboxWorkspace(
         opening = true
         try {
             val item = inbox.one(id, installationId)
-            if (item.inboxItemId != id) error("Inbox source mismatch")
+            if (item.inboxItemId != id || (approvalLink != null && !inboxApprovalLinkMatches(item, approvalLink))) {
+                error("Inbox source mismatch")
+            }
             val approval = if (item.sourceType == "APPROVAL_REQUEST") {
                 try {
                     approvals.one(item.sourceId, installationId).takeIf { it.approvalRequestId == item.sourceId }
@@ -259,7 +270,12 @@ fun InboxWorkspace(
 
     val detailPane: @Composable () -> Unit = {
         HiltechPanel(Modifier.fillMaxWidth()) {
-            TextButton(enabled = !saving, onClick = { selectedId = null }) { Text(hiltechText("العودة إلى الوارد", "Back to inbox")) }
+            TextButton(enabled = !saving, onClick = {
+                if (approvalLink != null) onExitApproval() else selectedId = null
+            }) {
+                Text(if (approvalLink != null) hiltechText("الرجوع للإدارة", "Back to executive home")
+                    else hiltechText("العودة إلى الوارد", "Back to inbox"))
+            }
             if (opening) CircularProgressIndicator()
             detailError?.let { Text(inboxErrorLabel(it), color = MaterialTheme.colorScheme.error) }
             detail?.takeIf { it.item.inboxItemId == selectedId }?.let { entry ->
@@ -432,7 +448,9 @@ fun InboxWorkspace(
         TextButton(enabled = !saving && !listing && !opening, onClick = { revision += 1 }) { Text(hiltechText("تحديث", "Refresh")) }
     }
     BoxWithConstraints(Modifier.fillMaxWidth()) {
-        if (maxWidth < 720.dp) {
+        if (approvalLink != null) {
+            detailPane()
+        } else if (maxWidth < 720.dp) {
             if (selectedId == null) listPane() else detailPane()
         } else {
             Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {

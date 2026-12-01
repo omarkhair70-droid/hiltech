@@ -68,6 +68,7 @@ import com.hiltech.shared.core.identity.ProductOperation
 import com.hiltech.shared.core.identity.operationAvailable
 import com.hiltech.shared.core.identity.IdentityBootstrapDto
 import com.hiltech.shared.core.identity.auth.NativeOidcException
+import com.hiltech.shared.core.inbox.InboxApprovalLink
 import com.hiltech.shared.core.inbox.InboxWorkspace
 import com.hiltech.shared.core.network.HiltechApiException
 
@@ -373,6 +374,23 @@ class MainActivity : ComponentActivity() {
             val serviceDocuments = androidx.compose.runtime.key(employeeSessionScope) {
                 rememberAndroidSourceDocuments(appLanguage) { activePlanningSessionScope() == employeeSessionScope }
             }
+            val inboxContent: @androidx.compose.runtime.Composable (InboxApprovalLink?, () -> Unit) -> Unit = { link, back ->
+                InboxWorkspace(
+                    sessionScope = employeeSessionScope,
+                    inbox = sessionInbox,
+                    approvals = sessionApprovals,
+                    purchaseReviews = purchaseReviews,
+                    financingReviews = financingReviews,
+                    stockConsumptionReviews = accountingDesk,
+                    periodCloseReviews = periodCloseReviews,
+                    exportFinancingDocument = { name, type, bytes, digest -> serviceDocuments.exportDocument(name,type,bytes,digest) },
+                    onReauthenticate = ::startReauthentication,
+                    installationId = hiltechApplication.installationId,
+                    newOperationId = { UUID.randomUUID().toString() },
+                    approvalLink = link,
+                    onExitApproval = back,
+                )
+            }
             HiltechShell(
                 state = shellState,
                 operationalFocusRequest = com.hiltech.shared.core.NativeWorkspaceOpenRequest("company-administration", companySettingsFocusRequest),
@@ -382,21 +400,7 @@ class MainActivity : ComponentActivity() {
                     languagePreferences.edit().putString("appLanguage", choice.code).apply()
                 },
                 inboxWorkspace = {
-                    (shellState as? HiltechShellState.SignedIn)?.let { signed ->
-                        InboxWorkspace(
-                            sessionScope = employeeSessionScope,
-                            inbox = sessionInbox,
-                            approvals = sessionApprovals,
-                            purchaseReviews = purchaseReviews,
-                            financingReviews = financingReviews,
-                            stockConsumptionReviews = accountingDesk,
-                            periodCloseReviews = periodCloseReviews,
-                            exportFinancingDocument = { name, type, bytes, digest -> serviceDocuments.exportDocument(name,type,bytes,digest) },
-                            onReauthenticate = ::startReauthentication,
-                            installationId = hiltechApplication.installationId,
-                            newOperationId = { UUID.randomUUID().toString() },
-                        )
-                    }
+                    if (shellState is HiltechShellState.SignedIn) inboxContent(null) {}
                 },
                 compactNavigation = true,
                 warehouseOperatorAvailable = true,
@@ -440,7 +444,8 @@ class MainActivity : ComponentActivity() {
                                 authorityRevisionKey =
                                     signed.identity.identityVersion.toString() + ":" +
                                         org.membershipVersion.toString(),
-                                // Android original Projects detail route not mounted yet.
+                                warehouse = hiltechApplication.warehouseApi,
+                                approvalDetail = { link, back -> inboxContent(link, back) },
                             ))
                         }
                         if (operationAvailable(ProductOperation.PAYROLL_PAYSLIPS)) {

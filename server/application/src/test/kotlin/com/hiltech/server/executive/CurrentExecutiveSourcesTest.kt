@@ -6,6 +6,8 @@ import com.hiltech.server.finance.FinanceDeskExposureTotal
 import com.hiltech.server.finance.FinancePayrollBatchView
 import com.hiltech.server.finance.FinancePayrollDisbursementService
 import com.hiltech.server.inbox.InboxService
+import com.hiltech.server.inbox.InboxItemResponse
+import com.hiltech.server.inbox.InboxPageResponse
 import com.hiltech.server.projects.ProjectsService
 import com.hiltech.server.projects.ProjectLifecycleState
 import com.hiltech.server.projects.ProjectSnapshot
@@ -77,6 +79,21 @@ class CurrentExecutiveSourcesTest {
     }
 
     private fun subject() = CurrentExecutiveSources(inbox, projects, health, warehouses, assets)
+
+    @Test
+    fun executiveDecisionCarriesOnlyTheExactActionableInboxAssignment() {
+        val at = "2026-12-01T06:00:00Z"
+        val inboxId = UUID.randomUUID().toString()
+        val approval = UUID.randomUUID().toString()
+        val exact = InboxItemResponse(inboxId, "APPROVAL_REQUEST", approval, 4, "DECIDE_APPROVAL", "ACTION_REQUIRED",
+            "OPEN", false, true, "APPROVAL_DECISION_REQUIRED", null, at, at, null)
+        val other = exact.copy(inboxItemId = UUID.randomUUID().toString(), actionable = false)
+        Mockito.`when`(inbox.workQueue(actor, null, 20, "test")).thenReturn(InboxPageResponse(listOf(exact, other), null, at, "test"))
+        val row = subject().needsYou(actor, "test").items.single()
+        assertEquals(inboxId, row.reference.inboxItemId)
+        assertEquals("/v1/approvals/$approval", row.reference.readPath)
+        assertEquals(approval, row.reference.sourceId)
+    }
 
     @Test
     fun obligationsUseBothAuthorizedFinanceSourceTotalsWithoutMergingCurrencies() {

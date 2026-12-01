@@ -69,6 +69,7 @@ import com.hiltech.shared.core.identity.ProductOperation
 import com.hiltech.shared.core.identity.operationAvailable
 import com.hiltech.shared.core.identity.IdentityBootstrapDto
 import com.hiltech.shared.core.identity.auth.NativeOidcException
+import com.hiltech.shared.core.inbox.InboxApprovalLink
 import com.hiltech.shared.core.inbox.InboxWorkspace
 import com.hiltech.shared.core.people.EmployeeWarehouseResponsibilitiesWorkspace
 import com.hiltech.shared.core.people.EmployeeAccountWorkspace
@@ -2830,6 +2831,23 @@ fun main() {
                     current != null && planningSessionScope(current) == employeeSessionScope
                 }
             }
+            val inboxContent: @androidx.compose.runtime.Composable (InboxApprovalLink?, () -> Unit) -> Unit = { link, back ->
+                InboxWorkspace(
+                    sessionScope = employeeSessionScope,
+                    inbox = sessionInbox,
+                    approvals = sessionApprovals,
+                    purchaseReviews = purchaseReviews,
+                    financingReviews = financingReviews,
+                    stockConsumptionReviews = accountingDesk,
+                    periodCloseReviews = periodCloseReviews,
+                    exportFinancingDocument = { name, type, bytes, digest -> serviceDocuments.exportDocument(name,type,bytes,digest) },
+                    onReauthenticate = { signIn(true) },
+                    installationId = runtime.physicalWarehouseInstallationId,
+                    newOperationId = { java.util.UUID.randomUUID().toString() },
+                    approvalLink = link,
+                    onExitApproval = back,
+                )
+            }
             HiltechShell(
                 state = shellState.value,
                 operationalFocusRequest = com.hiltech.shared.core.NativeWorkspaceOpenRequest("company-administration", companySettingsFocusRequest),
@@ -2916,21 +2934,7 @@ fun main() {
                     }
                 },
                 inboxWorkspace = {
-                    navigationIdentity?.let { identity ->
-                        InboxWorkspace(
-                            sessionScope = employeeSessionScope,
-                            inbox = sessionInbox,
-                            approvals = sessionApprovals,
-                            purchaseReviews = purchaseReviews,
-                            financingReviews = financingReviews,
-                            stockConsumptionReviews = accountingDesk,
-                            periodCloseReviews = periodCloseReviews,
-                            exportFinancingDocument = { name, type, bytes, digest -> serviceDocuments.exportDocument(name,type,bytes,digest) },
-                            onReauthenticate = { signIn(true) },
-                            installationId = runtime.physicalWarehouseInstallationId,
-                            newOperationId = { java.util.UUID.randomUUID().toString() },
-                        )
-                    }
+                    if (navigationIdentity != null) inboxContent(null) {}
                 },
                 operationalWorkspaces = (shellState.value as? HiltechShellState.SignedIn)?.let { signed ->
                     val org = signed.identity.organizations.firstOrNull { it.primary }
@@ -2950,6 +2954,8 @@ fun main() {
                                     selectProject(projectId)
                                     executiveProjectFocus += 1
                                 },
+                                warehouse = runtime.physicalWarehouseApi,
+                                approvalDetail = { link, back -> inboxContent(link, back) },
                             ))
                         }
                         if (operationAvailable(ProductOperation.PAYROLL_PAYSLIPS)) {

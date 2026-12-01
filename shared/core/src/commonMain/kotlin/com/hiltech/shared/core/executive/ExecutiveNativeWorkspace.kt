@@ -19,8 +19,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.hiltech.shared.core.NativeOperationalWorkspace
+import com.hiltech.shared.core.availabilityReasonLabel
 import com.hiltech.shared.core.design.HiltechKeyValue
 import com.hiltech.shared.core.design.hiltechText
+import com.hiltech.shared.core.inbox.InboxApprovalLink
+import com.hiltech.shared.core.warehouse.AssetAvailabilityDto
+import com.hiltech.shared.core.warehouse.WarehouseApiClient
 import kotlinx.coroutines.CancellationException
 
 /**
@@ -35,6 +39,8 @@ fun executiveNativeWorkspace(
     installationId: String,
     authorityRevisionKey: String,
     onOpenProject: ((String) -> Unit)? = null,
+    warehouse: WarehouseApiClient? = null,
+    approvalDetail: (@Composable (InboxApprovalLink, () -> Unit) -> Unit)? = null,
 ): NativeOperationalWorkspace = NativeOperationalWorkspace(
     id = "executive-home",
     label = "الإدارة / Mohamed Home",
@@ -50,24 +56,38 @@ fun executiveNativeWorkspace(
     },
     hostOwnsScroll = false, // ExecutiveHomeSection owns its single bounded vertical scroll.
     content = { exit ->
-        var handoverProject by remember(identityId, organizationId, installationId, authorityRevisionKey) { mutableStateOf<String?>(null) }
-        val selection = handoverProject
-        if (selection != null) ExecutiveHandoverDetail(client, selection, organizationId, installationId) { handoverProject = null }
-        else ExecutiveHomeRoute(
+        var selection by remember(identityId, organizationId, installationId, authorityRevisionKey) {
+            mutableStateOf<ExecutiveDestination?>(null)
+        }
+        val selected = selection
+        val back: () -> Unit = { selection = null }
+        val approvalLink = selected?.takeIf { it.kind == ExecutiveDestinationKind.APPROVAL_DETAIL }?.let { destination ->
+            destination.inboxItemId?.let { InboxApprovalLink(it, destination.entityId) }
+        }
+        if (selected?.kind == ExecutiveDestinationKind.HANDOVER_PROJECT) {
+            ExecutiveHandoverDetail(client, selected.entityId, organizationId, installationId, back)
+        } else if (selected?.kind == ExecutiveDestinationKind.ASSET_AVAILABILITY && warehouse != null) {
+            ExecutiveAssetDetail(warehouse, selected.entityId, installationId, back)
+        } else if (approvalLink != null && approvalDetail != null) {
+            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                approvalDetail(approvalLink, back)
+            }
+        } else ExecutiveHomeRoute(
             client = client,
             currentIdentityId = identityId,
             currentOrganizationId = organizationId,
             installationId = installationId,
             authorityRevisionKey = authorityRevisionKey,
             onOpenSource = { destination ->
-                if (destination.kind == ExecutiveDestinationKind.HANDOVER_PROJECT) {
-                    handoverProject = destination.entityId
-                } else if (onOpenProject != null && executiveNativeProjectDestination(destination)) {
+                if (onOpenProject != null && executiveNativeProjectDestination(destination)) {
                     onOpenProject(destination.entityId)
                     exit()
-                }
+                } else selection = destination
             },
             canOpenDestination = { it.kind == ExecutiveDestinationKind.HANDOVER_PROJECT ||
+                (warehouse != null && it.kind == ExecutiveDestinationKind.ASSET_AVAILABILITY) ||
+                (approvalDetail != null && it.kind == ExecutiveDestinationKind.APPROVAL_DETAIL && it.inboxItemId != null) ||
                 (onOpenProject != null && executiveNativeProjectDestination(it)) },
         )
     },
@@ -76,6 +96,58 @@ fun executiveNativeWorkspace(
 fun executiveNativeProjectDestination(destination: ExecutiveDestination): Boolean =
     destination.kind == ExecutiveDestinationKind.PROJECT_DETAIL ||
         destination.kind == ExecutiveDestinationKind.PROJECT_HEALTH
+
+@Composable
+private fun ExecutiveAssetDetail(client: WarehouseApiClient, assetId: String, device: String, back: () -> Unit) {
+    var availability by remember(assetId, device) { mutableStateOf<AssetAvailabilityDto?>(null) }
+    var unavailable by remember(assetId, device) { mutableStateOf(false) }
+    var attempt by remember(assetId, device) { mutableIntStateOf(0) }
+    LaunchedEffect(assetId, device, attempt) {
+        unavailable = false
+        try {
+            availability = client.assetAvailability(assetId, device)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            availability = null
+            unavailable = true
+        }
+    }
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        OutlinedButton(onClick = back) { Text(hiltechText("الرجوع للإدارة", "Back to executive home")) }
+        Text(hiltechText("حالة المعدة", "Equipment availability"), style = MaterialTheme.typography.headlineSmall)
+        val value = availability
+        if (value != null) {
+            HiltechKeyValue(hiltechText("الإتاحة", "Availability"), executiveAssetStatus(value.state))
+            HiltechKeyValue(hiltechText("المعايرة", "Calibration"), executiveAssetStatus(value.calibrationStatus))
+            value.calibrationDueAt?.let { HiltechKeyValue(hiltechText("موعد المعايرة", "Calibration due"), it) }
+            HiltechKeyValue(hiltechText("الصيانة", "Maintenance"), executiveAssetStatus(value.maintenanceStatus))
+            value.maintenanceDueAt?.let { HiltechKeyValue(hiltechText("موعد الصيانة", "Maintenance due"), it) }
+            HiltechKeyValue(hiltechText("آخر تقييم", "Evaluated at"), value.evaluatedAt)
+            value.reasons.forEach { reason ->
+                HiltechKeyValue(hiltechText("سبب تقييد الإتاحة", "Availability reason"), availabilityReasonLabel(reason.code))
+            }
+        } else if (unavailable) {
+            Text(hiltechText("تعذّر الوصول إلى حالة المعدة.", "The equipment source is unavailable."))
+            OutlinedButton(onClick = { attempt++ }) { Text(hiltechText("إعادة المحاولة", "Retry")) }
+        } else {
+            Text(hiltechText("جارٍ قراءة حالة المعدة…", "Reading equipment availability…"))
+        }
+    }
+}
+
+@Composable
+private fun executiveAssetStatus(status: String): String = when (status) {
+    "AVAILABLE" -> hiltechText("متاحة", "Available")
+    "RESTRICTED" -> hiltechText("مقيّدة", "Restricted")
+    "BLOCKED" -> hiltechText("غير متاحة", "Blocked")
+    "DUE" -> hiltechText("مستحقة", "Due")
+    "EXPIRED" -> hiltechText("منتهية", "Expired")
+    "CURRENT", "VALID" -> hiltechText("سارية", "Current")
+    "NONE", "NOT_REQUIRED" -> hiltechText("غير مطلوبة", "None required")
+    else -> status
+}
 
 @Composable
 private fun ExecutiveHandoverDetail(client: ExecutiveApiClient, project: String, org: String, device: String, back: () -> Unit) {
