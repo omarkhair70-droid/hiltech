@@ -1,0 +1,194 @@
+package com.hiltech.shared.core.warehouse
+
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import com.hiltech.shared.core.approval.ApprovalApiClient
+import com.hiltech.shared.core.approval.ApprovalDecisionRequestDto
+import com.hiltech.shared.core.approval.ApprovalRequestDto
+import com.hiltech.shared.core.design.HiltechKeyValue
+import com.hiltech.shared.core.design.HiltechPanel
+import com.hiltech.shared.core.design.HiltechRecordChoice
+import com.hiltech.shared.core.design.HiltechRecordPicker
+import com.hiltech.shared.core.design.hiltechText
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
+import kotlinx.serialization.Serializable
+
+internal const val SUPPLIER_RETURN_REVIEW = "PROCUREMENT_SUPPLIER_RETURN"
+@Serializable internal data class SupplierReturnCapacityDto(
+    val receivingLineId: String, val purchaseOrderId: String, val poCode: String,
+    val itemCode: String, val itemName: String, val lineVersion: Long, val unitCode: String,
+    val receivedQuantity: String, val remainingQuantity: String,
+)
+@Serializable internal data class SupplierReturnClaimDto(
+    val id: String, val receivingRecordId: String, val receivingLineId: String, val purchaseOrderId: String,
+    val poCode: String, val itemCode: String, val itemName: String, val quantity: String, val unitCode: String,
+    val reason: String, val requestedResolution: String, val state: String,
+)
+@Serializable internal data class SupplierReturnPageDto(
+    val receivingRecordId: String, val canPrepare: Boolean, val lines: List<SupplierReturnCapacityDto>, val claims: List<SupplierReturnClaimDto>,
+)
+@Serializable internal data class PrepareSupplierReturnDto(
+    val operationId: String, val receivingLineId: String, val lineVersion: Long,
+    val quantity: String, val reason: String, val requestedResolution: String,
+)
+
+@Composable
+internal fun SupplierReturnClaimSection(client: WarehouseApiClient, record: String, device: String, operation: (List<Any?>) -> String) {
+    var expanded by remember(record) { mutableStateOf(false) }
+    OutlinedButton(onClick = { expanded = !expanded }) { Text(hiltechText("مطالبات مرتجعات المورد", "Supplier return claims")) }
+    if (expanded) key(record, device) { ReturnClaimRegister(client, record, device, operation) }
+}
+
+@Composable
+private fun ReturnClaimRegister(client: WarehouseApiClient, record: String, device: String, operation: (List<Any?>) -> String) {
+    val scope = rememberCoroutineScope()
+    var page by remember { mutableStateOf<SupplierReturnPageDto?>(null) }
+    var revision by remember { mutableIntStateOf(0) }
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf(false) }
+    var pending by remember { mutableStateOf<PrepareSupplierReturnDto?>(null) }
+    var selected by remember { mutableStateOf("") }
+    var quantity by remember { mutableStateOf("") }
+    var reason by remember { mutableStateOf("") }
+    var resolution by remember { mutableStateOf("UNDECIDED") }
+    LaunchedEffect(revision) {
+        try { page = client.supplierReturnClaims(record, device).also { check(it.receivingRecordId == record) } }
+        catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) { page = null; error = true }
+    }
+    fun submit(input: PrepareSupplierReturnDto) {
+        pending = input; busy = true; error = false
+        scope.launch {
+            try {
+                val result = client.prepareSupplierReturn(record, input, device)
+                check(result.receivingRecordId == record && result.receivingLineId == input.receivingLineId)
+                pending = null; quantity = ""; reason = ""; revision++
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { error = true }
+            finally { busy = false }
+        }
+    }
+    HiltechPanel(Modifier.fillMaxWidth()) {
+        Text(hiltechText("اعتماد المطالبة لا يعني خروج البضاعة أو تسجيل إشعار دائن.", "Claim approval does not record stock dispatch or a credit note."))
+        if (error) {
+            Text(hiltechText("تعذر قراءة أو حفظ المطالبة.", "Could not load or save the return claim."))
+            OutlinedButton(enabled = !busy, onClick = { pending?.let(::submit) ?: run { error = false; revision++ } }) { Text(hiltechText("إعادة المحاولة", "Retry")) }
+            if (pending != null) OutlinedButton(enabled = !busy, onClick = { pending = null; error = false; revision++ }) { Text(hiltechText("تحديث المصدر", "Reload source")) }
+        }
+        page?.let { p ->
+            p.claims.forEach { row -> ReturnClaimTerms(row) }
+            if (p.canPrepare) {
+                val locked = busy || pending != null
+                val lines = p.lines.filter { it.remainingQuantity.any { digit -> digit in '1'..'9' } }
+                HiltechRecordPicker(hiltechText("بند الاستلام الأصلي", "Accepted receipt line"), selected,
+                    lines.map { HiltechRecordChoice(it.receivingLineId, it.itemName, "${it.poCode} · ${it.remainingQuantity} ${it.unitCode}") },
+                    { selected = it; quantity = "" }, allowKnownReference = false, enabled = !locked)
+                val line = lines.singleOrNull { it.receivingLineId == selected }
+                ReturnClaimField(hiltechText("كمية المطالبة", "Claim quantity"), quantity, { quantity = it }, 21, !locked)
+                ReturnClaimField(hiltechText("سبب المطالبة", "Claim reason"), reason, { reason = it }, 2000, !locked)
+                HiltechRecordPicker(hiltechText("الحل المطلوب", "Requested resolution"), resolution,
+                    listOf("REPLACEMENT", "CREDIT", "UNDECIDED").map { HiltechRecordChoice(it, returnClaimLabel(it)) },
+                    { resolution = it }, allowKnownReference = false, enabled = !locked)
+                val valid = Regex("""[0-9]{1,14}(\.[0-9]{1,6})?""").matches(quantity.trim()) && quantity.any { it in '1'..'9' }
+                OutlinedButton(enabled = !locked && line != null && valid && reason.trim().length >= 12, onClick = {
+                    val l = line ?: return@OutlinedButton
+                    val id = operation(listOf("supplier-return", record, l.receivingLineId, l.lineVersion, quantity.trim(), reason.trim(), resolution))
+                    submit(PrepareSupplierReturnDto(id, l.receivingLineId, l.lineVersion, quantity.trim(), reason.trim(), resolution))
+                }) { Text(hiltechText("إرسال للاعتماد", "Request approval")) }
+            } else Text(hiltechText("لا توجد كمية مؤهلة أو صلاحية اعتماد مستقلة. الأصناف المسلسلة والدفعات تحتاج مسار تتبع مستقل.",
+                "No eligible quantity or independent review is available. Serial- and lot-tracked goods require their own traceability workflow."))
+        }
+    }
+}
+@Composable private fun ReturnClaimField(label: String, value: String, change: (String) -> Unit, max: Int, enabled: Boolean) {
+    OutlinedTextField(value, { change(it.take(max)) }, enabled = enabled, modifier = Modifier.fillMaxWidth(), label = { Text(label) })
+}
+@Composable private fun returnClaimLabel(value: String): String = when (value) {
+    "REPLACEMENT" -> hiltechText("استبدال", "Replacement")
+    "CREDIT" -> hiltechText("إشعار دائن", "Credit note")
+    "UNDECIDED" -> hiltechText("غير محدد", "Undecided")
+    "PENDING" -> hiltechText("بانتظار الاعتماد", "Awaiting review")
+    "APPROVED" -> hiltechText("مطالبة معتمدة — لم يتم إخراج البضاعة", "Claim approved — not dispatched")
+    "REJECTED" -> hiltechText("مرفوضة", "Rejected")
+    "SUPERSEDED" -> hiltechText("استُبدل الاعتماد", "Superseded")
+    else -> hiltechText("غير متاح", "Unavailable")
+}
+@Composable private fun ReturnClaimTerms(row: SupplierReturnClaimDto) {
+    Text(row.itemName, style = MaterialTheme.typography.titleMedium)
+    HiltechKeyValue(hiltechText("أمر الشراء", "Purchase order"), row.poCode)
+    HiltechKeyValue(hiltechText("الكمية", "Quantity"), "${row.quantity} ${row.unitCode}")
+    HiltechKeyValue(hiltechText("السبب", "Reason"), row.reason)
+    HiltechKeyValue(hiltechText("الحل المطلوب", "Requested resolution"), returnClaimLabel(row.requestedResolution))
+    HiltechKeyValue(hiltechText("الحالة", "State"), returnClaimLabel(row.state))
+}
+@Composable
+internal fun SupplierReturnClaimReview(
+    client: ApprovalApiClient, approval: ApprovalRequestDto, device: String, newOperation: () -> String,
+    reauthenticate: () -> Unit, recorded: (String) -> Unit,
+) = key(approval.approvalRequestId) {
+    val scope = rememberCoroutineScope()
+    var row by remember { mutableStateOf<SupplierReturnClaimDto?>(null) }
+    var revision by remember { mutableIntStateOf(0) }
+    var error by remember { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(false) }
+    var reason by remember { mutableStateOf("") }
+    var pending by remember { mutableStateOf<ApprovalDecisionRequestDto?>(null) }
+    LaunchedEffect(revision) {
+        try {
+            row = client.supplierReturnReview(approval.approvalRequestId, device).also { check(it.id == approval.subjectId) }
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) { row = null; error = true }
+    }
+    fun decide(input: ApprovalDecisionRequestDto) {
+        pending = input
+        busy = true
+        error = false
+        scope.launch {
+            try {
+                val result = client.decide(approval.approvalRequestId, input, device)
+                check(result.approvalRequestId == approval.approvalRequestId)
+                pending = null
+                recorded(result.state)
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { error = true }
+            finally { busy = false }
+        }
+    }
+    row?.let {
+        ReturnClaimTerms(it)
+        ReturnClaimField(hiltechText("سبب القرار", "Decision reason"), reason, { reason = it }, 500, !busy && pending == null)
+        if (pending == null) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf("APPROVE", "REJECT").forEach { action ->
+                OutlinedButton(enabled = !busy && reason.isNotBlank(), onClick = {
+                    decide(ApprovalDecisionRequestDto(newOperation(), action, reason.trim()))
+                }) { Text(if (action == "APPROVE") hiltechText("اعتماد مطالبة المرتجع", "Approve return claim") else hiltechText("رفض", "Reject")) }
+            }
+        }
+    }
+    if (error) {
+        Text(hiltechText("تعذر إكمال المراجعة.", "Could not complete the review."))
+        OutlinedButton(enabled = !busy, onClick = { pending?.let(::decide) ?: run { error = false; revision++ } }) {
+            Text(hiltechText("إعادة المحاولة", "Retry"))
+        }
+        if (pending != null) OutlinedButton(enabled = !busy, onClick = reauthenticate) { Text(hiltechText("تجديد التحقق", "Reauthenticate")) }
+    }
+}

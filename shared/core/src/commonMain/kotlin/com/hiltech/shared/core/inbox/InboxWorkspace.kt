@@ -54,6 +54,8 @@ import com.hiltech.shared.core.projects.PROJECT_VARIATION_REVIEW
 import com.hiltech.shared.core.projects.ProjectVariationReview
 import com.hiltech.shared.core.warehouse.ASSET_RETIREMENT_REVIEW
 import com.hiltech.shared.core.warehouse.AssetRetirementReview
+import com.hiltech.shared.core.warehouse.SUPPLIER_RETURN_REVIEW
+import com.hiltech.shared.core.warehouse.SupplierReturnClaimReview
 import com.hiltech.shared.core.finance.SUPPLIER_PAYMENT_REVIEW
 import com.hiltech.shared.core.finance.SupplierPaymentReview
 import com.hiltech.shared.core.projects.PROJECT_PROGRESS_REVIEW
@@ -303,6 +305,12 @@ fun InboxWorkspace(
                         }
                     } else if (approval.subjectType == SUPPLIER_PAYMENT_REVIEW && item.actionable) {
                         SupplierPaymentReview(approvals, approval, installationId, newOperationId, onReauthenticate) { state ->
+                            detail = entry.copy(item = item.copy(actionable = false, state = "RESOLVED"), approval = approval.copy(state = state))
+                            items = if (filter == InboxFilter.Attention) items.filterNot { it.inboxItemId == item.inboxItemId }
+                                else items.map { if (it.inboxItemId == item.inboxItemId) it.copy(actionable = false, state = "RESOLVED") else it }
+                        }
+                    } else if (approval.subjectType == SUPPLIER_RETURN_REVIEW && item.actionable) {
+                        SupplierReturnClaimReview(approvals, approval, installationId, newOperationId, onReauthenticate) { state ->
                             detail = entry.copy(item = item.copy(actionable = false, state = "RESOLVED"), approval = approval.copy(state = state))
                             items = if (filter == InboxFilter.Attention) items.filterNot { it.inboxItemId == item.inboxItemId }
                                 else items.map { if (it.inboxItemId == item.inboxItemId) it.copy(actionable = false, state = "RESOLVED") else it }

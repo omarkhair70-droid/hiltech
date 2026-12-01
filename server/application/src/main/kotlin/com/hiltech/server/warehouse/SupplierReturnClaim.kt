@@ -1,0 +1,234 @@
+package com.hiltech.server.warehouse
+
+import com.hiltech.server.approval.ApprovalDecisionConstraint
+import com.hiltech.server.approval.ApprovalDecisionContext
+import com.hiltech.server.approval.ApprovalDecisionType
+import com.hiltech.server.approval.ApprovalEngineService
+import com.hiltech.server.approval.ApprovalPersistencePort
+import com.hiltech.server.approval.ApprovalPolicyMode
+import com.hiltech.server.approval.ApprovalReadService
+import com.hiltech.server.approval.ApprovalRequestState
+import com.hiltech.server.approval.ApprovalSubjectRef
+import com.hiltech.server.approval.ApprovalSubjectVersionSource
+import com.hiltech.server.audit.AuditEventRecord
+import com.hiltech.server.audit.AuditEventWriter
+import com.hiltech.server.platform.IdempotencyKeyContract
+import com.hiltech.server.platform.IdempotentCommandExecutor
+import com.hiltech.server.platform.IdempotentCommandOutcome
+import com.hiltech.server.platform.IdempotentCommandSpec
+import com.hiltech.server.platform.ProductApiException
+import jakarta.servlet.http.HttpServletRequest
+import org.springframework.dao.DataIntegrityViolationException
+import org.springframework.http.CacheControl
+import org.springframework.http.HttpStatus
+import org.springframework.http.ResponseEntity
+import org.springframework.jdbc.core.JdbcTemplate
+import org.springframework.stereotype.Component
+import org.springframework.stereotype.Service
+import org.springframework.transaction.annotation.Transactional
+import org.springframework.web.bind.annotation.GetMapping
+import org.springframework.web.bind.annotation.PathVariable
+import org.springframework.web.bind.annotation.PostMapping
+import org.springframework.web.bind.annotation.RequestBody
+import org.springframework.web.bind.annotation.RestController
+import java.math.BigDecimal
+import java.nio.ByteBuffer
+import java.security.MessageDigest
+import java.sql.ResultSet
+import java.time.Clock
+import java.time.ZoneOffset
+import java.util.UUID
+
+const val SUPPLIER_RETURN_SUBJECT = "PROCUREMENT_SUPPLIER_RETURN"
+private const val RETURN_POLICY = "PROCUREMENT_SUPPLIER_RETURN_REVIEW"
+private const val RETURN_REVIEWER = "PROCUREMENT_SUPPLIER_RETURN_REVIEWER"
+
+data class PrepareSupplierReturnClaim(
+    val operationId: UUID, val receivingLineId: UUID, val lineVersion: Long,
+    val quantity: String, val reason: String, val requestedResolution: String,
+)
+data class SupplierReturnCapacity(
+    val receivingLineId: UUID, val purchaseOrderId: UUID, val poCode: String,
+    val itemCode: String, val itemName: String, val lineVersion: Long, val unitCode: String,
+    val receivedQuantity: String, val remainingQuantity: String,
+)
+data class SupplierReturnClaimDto(
+    val id: UUID, val receivingRecordId: UUID, val receivingLineId: UUID, val purchaseOrderId: UUID,
+    val poCode: String, val itemCode: String, val itemName: String, val quantity: String, val unitCode: String,
+    val reason: String, val requestedResolution: String, val state: String,
+)
+data class SupplierReturnPage(
+    val receivingRecordId: UUID, val canPrepare: Boolean, val lines: List<SupplierReturnCapacity>, val claims: List<SupplierReturnClaimDto>,
+)
+internal data class SupplierReturnSnapshot(
+    val subject: ApprovalSubjectRef, val preparer: UUID, val lineVersion: Long,
+    val policy: Int, val binding: UUID, val bindingVersion: Long, val dto: SupplierReturnClaimDto,
+)
+internal data class SupplierReturnSourceLine(val org: UUID, val location: UUID, val dto: SupplierReturnCapacity)
+
+internal fun supplierReturnQuantity(raw: String): BigDecimal? =
+    raw.trim().takeIf { Regex("""[0-9]{1,14}(\.[0-9]{1,6})?""").matches(it) }
+        ?.toBigDecimalOrNull()?.takeIf { it.signum() > 0 }
+
+@Component
+class SupplierReturnClaimSource(
+    private val jdbc: JdbcTemplate, private val receiving: ReceivingPersistence,
+    private val warehouse: WarehousePersistencePort, private val authority: WarehouseAuthorizationPort,
+    private val approvals: ApprovalPersistencePort, private val clock: Clock,
+) : ApprovalSubjectVersionSource, ApprovalDecisionConstraint {
+    internal fun authorized(actor: UUID, record: UUID): ReceivingRecordView? {
+        val r = receiving.record(record) ?: return null
+        val s = warehouse.storageLocation(r.destinationStorageLocationId)?.takeIf {
+            it.organizationId == r.organizationId && it.lifecycleState == StorageLocationLifecycle.ACTIVE
+        } ?: return null
+        val w = s.warehouseId?.let(warehouse::warehouse)?.takeIf { it.active && it.organizationId == r.organizationId } ?: return null
+        return r.takeIf { authority.canManageMaster(actor, w) && authority.canReceiveAt(actor, s) }
+    }
+
+    internal fun reviewer(org: UUID, author: UUID): Triple<Int, UUID, Long>? {
+        val at = clock.instant()
+        val p = approvals.loadActivePolicy(org, RETURN_POLICY, at)?.takeIf {
+            it.organizationId == org && it.mode == ApprovalPolicyMode.SINGLE && it.approvalRequired && it.authorityKey == RETURN_REVIEWER
+        } ?: return null
+        val b = approvals.resolveCurrentAuthority(org, RETURN_REVIEWER, at)?.takeIf {
+            it.organizationId == org && it.authorityKey == RETURN_REVIEWER && it.principalType.name == "USER" &&
+                it.principalId != author && approvals.isActiveOrganizationMember(org, it.principalId, at)
+        } ?: return null
+        return Triple(p.versionNumber, b.id, b.version)
+    }
+
+    internal fun lines(org: UUID, record: UUID) = jdbc.query(
+        "SELECT * FROM procurement_supplier_return_claim_capacity WHERE organization_id=? AND receiving_record_id=? ORDER BY receiving_line_id",
+        { r, _ -> capacity(r) }, org, record)
+
+    internal fun line(org: UUID, record: UUID, line: UUID) = jdbc.query(
+        "SELECT * FROM procurement_supplier_return_claim_capacity WHERE organization_id=? AND receiving_record_id=? AND receiving_line_id=?",
+        { r, _ -> capacity(r) }, org, record, line).singleOrNull()
+
+    internal fun rows(org: UUID, record: UUID) = jdbc.query(
+        "$select WHERE c.organization_id=? AND c.receiving_record_id=? ORDER BY c.prepared_at DESC,c.id",
+        { r, _ -> snapshot(r) }, org, record)
+
+    internal fun one(org: UUID, id: UUID) = jdbc.query(
+        "$select WHERE c.organization_id=? AND c.id=?", { r, _ -> snapshot(r) }, org, id).singleOrNull()
+
+    override fun supports(subjectType: String) = subjectType == SUPPLIER_RETURN_SUBJECT
+    override fun isCurrent(subject: ApprovalSubjectRef): Boolean {
+        if (!supports(subject.subjectType)) return false
+        val c = one(subject.organizationId, subject.subjectId)?.takeIf { it.subject == subject } ?: return false
+        val d = c.dto
+        val r = authorized(c.preparer, d.receivingRecordId)?.takeIf { it.organizationId == subject.organizationId } ?: return false
+        val l = line(r.organizationId, r.id, d.receivingLineId)?.dto ?: return false
+        return l.purchaseOrderId == d.purchaseOrderId && l.lineVersion == c.lineVersion && l.unitCode == d.unitCode &&
+            d.quantity.toBigDecimal() <= l.receivedQuantity.toBigDecimal() &&
+            reviewer(subject.organizationId, c.preparer) == Triple(c.policy, c.binding, c.bindingVersion)
+    }
+    override fun canDecide(actor: UUID, context: ApprovalDecisionContext, decision: ApprovalDecisionType) =
+        actor != context.requesterUserId && context.policyKey == RETURN_POLICY &&
+            isCurrent(ApprovalSubjectRef(context.organizationId, context.subjectType, context.subjectId, context.subjectVersion))
+
+    private fun capacity(r: ResultSet) = SupplierReturnSourceLine(r.returnId("organization_id"), r.returnId("destination_storage_location_id"),
+        SupplierReturnCapacity(r.returnId("receiving_line_id"), r.returnId("purchase_order_id"), r.getString("po_code"),
+            r.getString("item_code"), r.getString("item_name"), r.getLong("line_version"), r.getString("unit_code"),
+            r.getBigDecimal("received_quantity").toPlainString(), r.getBigDecimal("remaining_quantity").toPlainString()))
+
+    private fun snapshot(r: ResultSet): SupplierReturnSnapshot {
+        val id = r.returnId("id")
+        return SupplierReturnSnapshot(ApprovalSubjectRef(r.returnId("organization_id"), SUPPLIER_RETURN_SUBJECT, id, r.getLong("subject_version")),
+            r.returnId("prepared_by"), r.getLong("receipt_line_version"), r.getInt("policy_version"),
+            r.returnId("reviewer_binding_id"), r.getLong("reviewer_binding_version"),
+            SupplierReturnClaimDto(id, r.returnId("receiving_record_id"), r.returnId("receiving_line_id"), r.returnId("purchase_order_id"),
+                r.getString("po_code"), r.getString("item_code"), r.getString("item_name"), r.getBigDecimal("quantity").toPlainString(),
+                r.getString("unit_code"), r.getString("reason"), r.getString("requested_resolution"), "UNAVAILABLE"))
+    }
+    private val select = """
+        SELECT c.*,p.po_code,s.item_code,s.name AS item_name
+        FROM procurement_supplier_return_claim c
+        JOIN procurement_purchase_order p ON p.organization_id=c.organization_id AND p.id=c.purchase_order_id
+        JOIN stock_item s ON s.organization_id=p.organization_id AND s.id=p.stock_item_id
+    """.trimIndent()
+}
+
+@Service
+class SupplierReturnClaimService(
+    private val jdbc: JdbcTemplate, private val source: SupplierReturnClaimSource,
+    private val approvals: ApprovalEngineService, private val stores: ApprovalPersistencePort, private val reads: ApprovalReadService,
+    private val commands: IdempotentCommandExecutor, private val audit: AuditEventWriter, private val clock: Clock,
+) {
+    @Transactional(readOnly = true)
+    fun page(actor: UUID, record: UUID): SupplierReturnPage {
+        val r = source.authorized(actor, record) ?: returnUnavailable()
+        val lines = source.lines(r.organizationId, record).map { it.dto }
+        return SupplierReturnPage(record, source.reviewer(r.organizationId, actor) != null &&
+            lines.any { it.remainingQuantity.toBigDecimal().signum() > 0 }, lines,
+            source.rows(r.organizationId, record).map(::view))
+    }
+
+    @Transactional(readOnly = true)
+    fun review(actor: UUID, approval: UUID): SupplierReturnClaimDto {
+        val a = stores.loadPendingAssignedRequest(approval)?.takeIf {
+            it.subjectType == SUPPLIER_RETURN_SUBJECT && it.state == ApprovalRequestState.PENDING && it.requesterUserId != actor
+        } ?: returnUnavailable()
+        reads.one(actor, approval)
+        val row = source.one(a.organizationId, a.subjectId)?.takeIf {
+            it.subject.subjectVersion == a.subjectVersion && source.isCurrent(it.subject)
+        } ?: returnStale()
+        return row.dto.copy(state = "PENDING")
+    }
+
+    @Transactional
+    fun prepare(ctx: StockCommandContext, record: UUID, input: PrepareSupplierReturnClaim): SupplierReturnClaimDto {
+        val r = source.authorized(ctx.actor, record) ?: returnUnavailable()
+        val amount = supplierReturnQuantity(input.quantity) ?: returnInvalid()
+        val reason = input.reason.trim().takeIf { it.length in 12..2000 && it.none { ch -> ch.code < 32 } } ?: returnInvalid()
+        if (input.requestedResolution !in setOf("REPLACEMENT","CREDIT","UNDECIDED")) returnInvalid()
+        val id = UUID.nameUUIDFromBytes("supplier-return:${ctx.operationId}".encodeToByteArray())
+        val action = "SUPPLIER_RETURN_CLAIM_PREPARED"
+        try {
+            commands.execute(IdempotentCommandSpec(ctx.operationId, ctx.actor, action, SUPPLIER_RETURN_SUBJECT, id,
+                IdempotencyKeyContract.fingerprint("$record|$input"), ctx.correlationId)) {
+                val current = source.authorized(ctx.actor, record)?.takeIf { it.organizationId == r.organizationId } ?: returnUnavailable()
+                val line = source.line(current.organizationId, record, input.receivingLineId)?.dto ?: returnStale()
+                if (line.lineVersion != input.lineVersion || amount > line.remainingQuantity.toBigDecimal()) returnStale()
+                val reviewer = source.reviewer(current.organizationId, ctx.actor) ?: returnUnavailable()
+                val digest = MessageDigest.getInstance("SHA-256").digest("$record|$input|$line|$reviewer".encodeToByteArray())
+                val version = ByteBuffer.wrap(digest).long.and(Long.MAX_VALUE).coerceAtLeast(1)
+                jdbc.update("""
+                    INSERT INTO procurement_supplier_return_claim(id,organization_id,receiving_record_id,receiving_line_id,
+                        purchase_order_id,receipt_line_version,quantity,unit_code,reason,requested_resolution,prepared_by,
+                        prepared_at,subject_version,policy_version,reviewer_binding_id,reviewer_binding_version)
+                    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                """.trimIndent(), id, current.organizationId, record, input.receivingLineId, line.purchaseOrderId, line.lineVersion,
+                    amount, line.unitCode, reason, input.requestedResolution, ctx.actor, clock.instant().atOffset(ZoneOffset.UTC),
+                    version, reviewer.first, reviewer.second, reviewer.third)
+                val ref = ApprovalSubjectRef(current.organizationId, SUPPLIER_RETURN_SUBJECT, id, version)
+                val review = approvals.requestException(ctx.actor, UUID.nameUUIDFromBytes("supplier-return-review:$id".encodeToByteArray()),
+                    ref, RETURN_POLICY, RETURN_POLICY, null, ctx.correlationId, allowAuthorityBypass = false)
+                if (review.state != ApprovalRequestState.PENDING || review.approvalRequestId == null || review.policyVersion != reviewer.first) returnStale()
+                audit.append(AuditEventRecord(actorUserId = ctx.actor, action = action, targetType = SUPPLIER_RETURN_SUBJECT,
+                    targetId = id, occurredAt = clock.instant(), correlationId = ctx.correlationId))
+                IdempotentCommandOutcome(action)
+            }
+        } catch (_: DataIntegrityViolationException) { returnStale() }
+        return view(source.one(r.organizationId, id) ?: returnStale())
+    }
+
+    private fun view(row: SupplierReturnSnapshot) =
+        row.dto.copy(state = approvals.subjectStatus(row.subject, RETURN_POLICY)?.state?.name ?: "UNAVAILABLE")
+}
+
+@RestController
+class SupplierReturnClaimController(private val service: SupplierReturnClaimService) {
+    @GetMapping("/v1/receiving/{record}/supplier-return-claims")
+    fun page(http: HttpServletRequest, @PathVariable record: UUID) = noStore(service.page(http.stockActor(), record))
+    @PostMapping("/v1/receiving/{record}/supplier-return-claims")
+    fun prepare(http: HttpServletRequest, @PathVariable record: UUID, @RequestBody input: PrepareSupplierReturnClaim) =
+        noStore(service.prepare(http.stockContext(input.operationId), record, input))
+    @GetMapping("/v1/supplier-return-reviews/{approval}")
+    fun review(http: HttpServletRequest, @PathVariable approval: UUID) = noStore(service.review(http.stockActor(), approval))
+    private fun <T> noStore(value: T) = ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(value)
+}
+private fun ResultSet.returnId(name: String): UUID = getObject(name, UUID::class.java)
+private fun returnInvalid(): Nothing = throw ProductApiException("SUPPLIER_RETURN_INVALID", "Check quantity, reason and requested resolution.", HttpStatus.UNPROCESSABLE_ENTITY)
+private fun returnUnavailable(): Nothing = throw ProductApiException("SUPPLIER_RETURN_UNAVAILABLE", "Authorized warehouse and independent reviewer required.", HttpStatus.NOT_FOUND)
+private fun returnStale(): Nothing = throw ProductApiException("SUPPLIER_RETURN_STALE", "Reload the accepted receipt and remaining claim capacity.", HttpStatus.CONFLICT)
