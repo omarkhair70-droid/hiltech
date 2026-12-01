@@ -23,6 +23,23 @@ class PlanningApiClient(
         )
     }
 
+    internal suspend fun measurements(projectId: String, installationId: String): ProjectMeasurementPageDto =
+        api.request(
+            method = HttpMethod.Get,
+            path = "/v1/projects/${requireId(projectId)}/measured-quantities",
+            options = HiltechRequestOptions(installationId = installationId),
+            decode = { json.decodeFromString(ProjectMeasurementPageDto.serializer(), it) },
+        )
+
+    internal suspend fun recordMeasurement(projectId: String, request: ProjectMeasurementCommandDto, installationId: String):
+        ProjectMeasurementReceiptDto = api.request(
+        method = HttpMethod.Post,
+        path = "/v1/projects/${requireId(projectId)}/measured-quantities",
+        options = HiltechRequestOptions(installationId = installationId, idempotencyKey = requireId(request.operationId)),
+        requestBody = json.encodeToString(ProjectMeasurementCommandDto.serializer(), request),
+        decode = { json.decodeFromString(ProjectMeasurementReceiptDto.serializer(), it) },
+    )
+
     suspend fun createArea(
         projectId: String,
         request: CreateAreaRequestDto,
