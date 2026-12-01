@@ -1,5 +1,6 @@
 package com.hiltech.server.finance
 
+import java.util.UUID
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 
@@ -36,5 +37,18 @@ class FinancePeriodReadinessTest {
         listOf("RECORDED_OPENING_BASIS","RECORDED_POSITION_EQUATION","RECORDED_CASH_CLASSIFICATION").forEach{
             assertEquals("REVIEW",r.getValue(it).state)
         }
+    }
+
+    @Test fun closeDigestBindsSourceEvidenceAndChecksWithoutBindingWallClock() {
+        val report = FinancePeriodReadiness(UUID.randomUUID(), UUID.randomUUID(), "2026-10-01", "2026-10-31",
+            "OPEN", "2026-12-01T00:30:00Z", true, 5, "a".repeat(64),
+            checks().values.toList(), sourceEvidenceSha256 = "b".repeat(64))
+        val prior = "c".repeat(64)
+        val exact = financeCloseChecklistDigest(report, prior)
+        assertEquals(exact, financeCloseChecklistDigest(report.copy(observedAt = "2026-12-01T00:35:00Z",
+            checks = report.checks.reversed()), prior))
+        assertNotEquals(exact, financeCloseChecklistDigest(report.copy(sourceEvidenceSha256 = "d".repeat(64)), prior))
+        assertNotEquals(exact, financeCloseChecklistDigest(report, "e".repeat(64)))
+        assertNotEquals(exact, financeCloseChecklistDigest(report.copy(checks = report.checks.dropLast(1)), prior))
     }
 }

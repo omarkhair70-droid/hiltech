@@ -17,6 +17,7 @@ import java.nio.file.Path
 import java.sql.DriverManager
 import java.time.LocalDate
 import java.time.OffsetDateTime
+import java.time.ZoneOffset
 import java.util.UUID
 
 /**
@@ -1597,6 +1598,15 @@ class FinanceMixedBankCashPostgresContractTest {
        assertEquals("PASS",diagnostic.checks.single{it.code=="POSTED_JOURNAL_INTEGRITY"}.state)
        assertEquals("PASS",diagnostic.checks.single{it.code=="POSTED_TRIAL_BALANCE"}.state)
        assertEquals("PASS",diagnostic.checks.single{it.code=="PERIOD_END_INVENTORY"}.state)
+       val reconciliation = jdbc.queryForList("SELECT * FROM finance_period_source_reconciliation(?, ?, ?)",
+           org, period, observed.atOffset(ZoneOffset.UTC))
+       assertEquals(setOf("PERIOD_END_AP", "PERIOD_END_AR", "PERIOD_END_EMPLOYEE", "PERIOD_END_PAYROLL", "PERIOD_END_TREASURY"),
+           reconciliation.map { it["control_code"] }.toSet())
+       assertTrue(reconciliation.filter { it["control_code"] in setOf("PERIOD_END_AP", "PERIOD_END_AR", "PERIOD_END_TREASURY") }
+           .all { (it["source_count"] as Number).toLong() > 0 })
+       assertTrue(diagnostic.sourceEvidenceSha256?.matches(Regex("[0-9a-f]{64}")) == true)
+       assertTrue(jdbc.queryForList("SELECT * FROM finance_period_source_reconciliation(?, ?, ?)",
+           UUID.randomUUID(), period, observed.atOffset(ZoneOffset.UTC)).isEmpty())
        assertFalse(diagnostic.canCertifyCompleteClose)
      } finally { connection.rollback() }
    }

@@ -34,8 +34,12 @@ internal fun FinancePeriodReadinessPanel(report: FinancePeriodReadinessDto) {
         }
     }
     if (!report.fullPostedScope) return
+    FinancePeriodChecks(report.checks)
+}
 
-    report.checks.forEach { check ->
+@Composable
+internal fun FinancePeriodChecks(checks: List<FinancePeriodReadinessCheckDto>) {
+    checks.forEach { check ->
         HiltechPanel(Modifier.fillMaxWidth()) {
             val status = when (check.state) {
                 "PASS" -> hiltechText("اجتاز الفحص", "Passed")
@@ -69,5 +73,10 @@ private fun readinessCheckLabel(check: FinancePeriodReadinessCheckDto): String =
         else -> hiltechText("تقييم المخزون في نهاية الفترة", "Period-end inventory valuation")
     }
     "SUBLEDGER_COMPLETENESS" -> hiltechText("اكتمال الدفاتر الفرعية", "Subledger completeness")
+    "PERIOD_END_AP" -> hiltechText("مطابقة الموردين حتى نهاية الفترة", "Period-end supplier reconciliation")
+    "PERIOD_END_AR" -> hiltechText("مطابقة العملاء حتى نهاية الفترة", "Period-end customer reconciliation")
+    "PERIOD_END_TREASURY" -> hiltechText("ترحيل حركات الخزينة المسجلة", "Recorded treasury postings")
+    "PERIOD_END_EMPLOYEE" -> hiltechText("ترحيل تسويات وعهد الموظفين", "Recorded employee settlement postings")
+    "PERIOD_END_PAYROLL" -> hiltechText("ترحيل أحداث الرواتب المسجلة", "Recorded payroll postings")
     else -> hiltechText("اعتماد إقفال الشركة", "Company close certification")
 }

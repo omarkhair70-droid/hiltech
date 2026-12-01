@@ -5,12 +5,35 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneOffset
 import java.util.UUID
+import java.security.MessageDigest
+import java.util.HexFormat
 
 data class FinancePeriodReadinessCheck(val code:String,val state:String,val count:Long?=null)
 data class FinancePeriodReadiness(val organizationId:UUID,val periodId:UUID,val dateStart:String,val dateEnd:String,
     val periodState:String,val observedAt:String,val fullPostedScope:Boolean,
     val journalCount:Long?,val snapshotSha256:String?,val checks:List<FinancePeriodReadinessCheck>,
-    val canCertifyCompleteClose:Boolean=false)
+    val canCertifyCompleteClose:Boolean=false,
+    val sourceEvidenceSha256: String? = null)
+
+private val reconciliationCodes = listOf(
+    "PERIOD_END_AP", "PERIOD_END_AR", "PERIOD_END_EMPLOYEE", "PERIOD_END_PAYROLL", "PERIOD_END_TREASURY",
+)
+private data class FinanceReconciliationEvidence(val code: String, val sources: Long, val exceptions: Long, val digest: String) {
+    fun check() = when {
+        exceptions > 0 -> FinancePeriodReadinessCheck(code, "REVIEW", exceptions)
+        sources > 0 -> FinancePeriodReadinessCheck(code, "PASS", 0)
+        else -> FinancePeriodReadinessCheck(code, "NOT_VERIFIED")
+    }
+}
+
+internal fun financeCloseChecklistDigest(report: FinancePeriodReadiness, priorLedgerDigest: String): String {
+    val canonical = buildList {
+        addAll(listOf(report.organizationId, report.periodId, report.dateStart, report.dateEnd,
+            report.snapshotSha256, report.sourceEvidenceSha256, priorLedgerDigest).map { it.toString() })
+        report.checks.sortedBy { it.code }.forEach { add("${it.code}:${it.state}:${it.count ?: ""}") }
+    }.joinToString("|")
+    return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(canonical.toByteArray(Charsets.UTF_8)))
+}
 
 internal fun financePeriodDiagnosticChecks(ended:Boolean,structural:Boolean,journals:Long,invalid:Long,
     earlierInvalid:Long,gaps:Boolean,earlierOpen:Long,unbalancedCurrencies:Long,missingOpenings:Long,
@@ -63,6 +86,15 @@ internal class FinancePeriodReadinessStore(private val jdbc:JdbcTemplate){
         val ended = LocalDate.ofInstant(at, ZoneOffset.UTC).isAfter(LocalDate.parse(p.end))
         val inventoryCheck = if (ended && !b.priorCoverageHasGaps) inventory.check(b, at)
             else FinancePeriodReadinessCheck("PERIOD_END_INVENTORY", "NOT_VERIFIED")
+        val sourceEvidence = if (ended && !b.priorCoverageHasGaps) {
+            jdbc.query("SELECT * FROM finance_period_source_reconciliation(?, ?, ?)",
+                { rs, _ -> FinanceReconciliationEvidence(rs.getString(1), rs.getLong(2), rs.getLong(3), rs.getString(4)) },
+                org, id, at.atOffset(ZoneOffset.UTC))
+        } else emptyList()
+        check(sourceEvidence.isEmpty() || sourceEvidence.map { it.code } == reconciliationCodes)
+        val reconciliation = if (sourceEvidence.isEmpty()) {
+            reconciliationCodes.map { FinancePeriodReadinessCheck(it, "NOT_VERIFIED") }
+        } else sourceEvidence.map { it.check() }
         val checks=financePeriodDiagnosticChecks(ended,
             row["structurally_balanced"]==true&&row["observed_postings"]==true,journals,invalid,
             (earlier["invalid"] as Number).toLong(),b.priorCoverageHasGaps,(earlier["open_count"] as Number).toLong(),
@@ -70,7 +102,12 @@ internal class FinancePeriodReadinessStore(private val jdbc:JdbcTemplate){
             b.positions.count{!it.equationBalances||it.unclassifiedDebitNet.toBigDecimal().signum()!=0}.toLong(),
             b.cashFlow.count{!it.reconcilesToLedger||it.categories.any{c->c.category=="UNCLASSIFIED"&&
                 (c.debit.toBigDecimal().signum()!=0||c.credit.toBigDecimal().signum()!=0)}}.toLong(),
-            inventoryCheck)
-        return FinancePeriodReadiness(org,id,p.start,p.end,p.state,at.toString(),true,journals,row["snapshot_sha256"].toString(),checks)
+            inventoryCheck) + reconciliation
+        val evidenceDigest = sourceEvidence.takeIf { it.isNotEmpty() }?.let { rows ->
+            val canonical = rows.joinToString("|") { "${it.code}:${it.sources}:${it.exceptions}:${it.digest}" }
+            HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(canonical.toByteArray(Charsets.UTF_8)))
+        }
+        return FinancePeriodReadiness(org,id,p.start,p.end,p.state,at.toString(),true,journals,row["snapshot_sha256"].toString(),checks,
+            sourceEvidenceSha256 = evidenceDigest)
     }
 }

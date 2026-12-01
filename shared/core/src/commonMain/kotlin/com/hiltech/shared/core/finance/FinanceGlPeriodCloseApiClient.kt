@@ -20,6 +20,8 @@ data class FinanceGlPeriodCloseReviewSnapshotDto(
     val sourceVersion: Long,
     val policyKey: String,
     val policyVersion: Int,
+    val checklistSha256: String? = null,
+    val checks: List<FinancePeriodReadinessCheckDto> = emptyList(),
 )
 
 @Serializable
@@ -39,6 +41,9 @@ internal fun FinanceGlPeriodCloseReviewDetailDto.matches(approval: ApprovalReque
         snapshot.periodId == approval.subjectId && snapshot.sourceVersion == approval.subjectVersion &&
         snapshot.policyKey == approval.policyKey && snapshot.policyVersion == approval.policyVersion &&
         snapshot.journalCount >= 0 && snapshot.ledgerSnapshotSha256.matches(Regex("[0-9a-f]{64}")) &&
+        (snapshot.checklistSha256?.let {
+            it.matches(Regex("[0-9a-f]{64}")) && financeCloseChecksMatch(snapshot.checks, snapshot.journalCount, true)
+        } ?: snapshot.checks.isEmpty()) &&
         financeValidCalendarDate(dateStart) && financeValidCalendarDate(dateEnd) && dateStart <= dateEnd
 
 @Serializable
@@ -55,6 +60,7 @@ data class FinanceGlPeriodCloseReceiptDto(
     val periodClosed:Boolean=false,
     val moneyTransferred:Boolean=false,
     val bankReconciled:Boolean=false,
+    val checklistSha256: String? = null,
 )
 
 /**

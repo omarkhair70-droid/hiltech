@@ -44,6 +44,7 @@ data class FinancePeriodCloseReceipt(
     val periodClosed: Boolean = false,
     val moneyTransferred: Boolean = false,
     val bankReconciled: Boolean = false,
+    val checklistSha256: String? = null,
 )
 
 /**
@@ -124,6 +125,7 @@ class FinanceGlPeriodCloseService @org.springframework.beans.factory.annotation.
         }
 
         val snapshot = source.current(org,periodId) ?: stale()
+        val checklist = snapshot.checklistSha256 ?: stale()
         val ref=ApprovalSubjectRef(
             org,FINANCE_GL_PERIOD_CLOSE_SUBJECT,periodId,snapshot.sourceVersion,
         )
@@ -150,7 +152,7 @@ class FinanceGlPeriodCloseService @org.springframework.beans.factory.annotation.
         )
         val fingerprint=IdempotencyKeyContract.fingerprint(
             listOf(org,periodId,snapshot.sourceVersion,
-                snapshot.ledgerSnapshotSha256,snapshot.journalCount,
+                snapshot.ledgerSnapshotSha256,snapshot.journalCount,checklist,
                 approved.approvalRequestId).joinToString("|"),
         )
         val result=idempotency.execute(
@@ -177,13 +179,13 @@ class FinanceGlPeriodCloseService @org.springframework.beans.factory.annotation.
                     id,operation_id,organization_id,period_id,
                     approval_request_id,policy_key,subject_version,
                     snapshot_sha256,journal_count,closed_by_user_id,
-                    closed_at,correlation_id
-                ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)
+                    closed_at,correlation_id,checklist_sha256
+                ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)
                 """.trimIndent(),
                 eventId,operation,org,periodId,
                 approved.approvalRequestId,snapshot.policyKey,
                 snapshot.sourceVersion,snapshot.ledgerSnapshotSha256,
-                snapshot.journalCount,actor,now,correlation,
+                snapshot.journalCount,actor,now,correlation,checklist,
             ) == 1)
             audit.append(AuditEventRecord(
                 actorUserId=actor,action="FINANCE_GL_PERIOD_CLOSED",
@@ -243,7 +245,7 @@ class FinanceGlPeriodCloseService @org.springframework.beans.factory.annotation.
         return jdbc.query(
             """
             SELECT id,approval_request_id,subject_version,
-                   journal_count,snapshot_sha256
+                   journal_count,snapshot_sha256,checklist_sha256
             FROM finance_gl_period_close
             WHERE organization_id=? AND period_id=?
             """.trimIndent(),
@@ -257,6 +259,7 @@ class FinanceGlPeriodCloseService @org.springframework.beans.factory.annotation.
                     approvalRequestId=rs.getObject("approval_request_id",UUID::class.java),
                     periodClosureId=rs.getObject("id",UUID::class.java),
                     periodClosed=true,
+                    checklistSha256=rs.getString("checklist_sha256"),
                 )
             },org,period,
         ).singleOrNull()
@@ -272,6 +275,7 @@ class FinanceGlPeriodCloseService @org.springframework.beans.factory.annotation.
         state=state,approvalRequestId=approvalId,
         periodClosureId=closureId,replayed=replayed,
         periodClosed=closureId!=null,
+        checklistSha256=snap.checklistSha256,
     )
 
     private fun requireAuthority(actor: UUID, org: UUID, keyName: String) {

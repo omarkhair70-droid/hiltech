@@ -33,6 +33,9 @@ private val countedChecks = setOf(
 private val basicChecks = setOf("PERIOD_ENDED", "PERIOD_CONTINUITY")
 private const val INVENTORY_CHECK = "PERIOD_END_INVENTORY"
 private val unverifiedChecks = setOf("SUBLEDGER_COMPLETENESS", "COMPANY_CLOSE_CERTIFICATION")
+private val reconciliationChecks = setOf(
+    "PERIOD_END_AP", "PERIOD_END_AR", "PERIOD_END_TREASURY", "PERIOD_END_EMPLOYEE", "PERIOD_END_PAYROLL",
+)
 private val readinessStates = setOf("PASS", "BLOCKED", "REVIEW")
 private val snapshotDigest = Regex("[0-9a-f]{64}")
 
@@ -56,17 +59,25 @@ internal fun financePeriodReadinessMatches(
 
     val journalCount = report.journalCount ?: return false
     if (journalCount < 0 || report.snapshotSha256?.matches(snapshotDigest) != true) return false
-    val checks = report.checks.associateBy { it.code }
-    if (checks.size != report.checks.size ||
-        checks.keys != countedChecks + basicChecks + unverifiedChecks + INVENTORY_CHECK
-    ) return false
+    return financeCloseChecksMatch(report.checks, journalCount, requireReconciliation = false)
+}
+
+internal fun financeCloseChecksMatch(
+    items: List<FinancePeriodReadinessCheckDto>,
+    journalCount: Long,
+    requireReconciliation: Boolean,
+): Boolean {
+    val checks = items.associateBy { it.code }
+    val base = countedChecks + basicChecks + unverifiedChecks + INVENTORY_CHECK
+    if (checks.size != items.size ||
+        (checks.keys != base + reconciliationChecks && (requireReconciliation || checks.keys != base))) return false
     val activity = checks.getValue("RECORDED_ACTIVITY")
     if (activity.count != journalCount || activity.state != (if (journalCount == 0L) "REVIEW" else "PASS")) return false
-    return report.checks.all { check ->
+    return items.all { check ->
         when (check.code) {
             in countedChecks -> check.count != null && check.count >= 0 && check.state in readinessStates
             in basicChecks -> check.count == null && check.state in setOf("PASS", "BLOCKED")
-            INVENTORY_CHECK -> when (check.state) {
+            INVENTORY_CHECK, in reconciliationChecks -> when (check.state) {
                 "PASS" -> check.count == 0L
                 "BLOCKED", "REVIEW" -> check.count != null && check.count > 0
                 "NOT_VERIFIED" -> check.count == null

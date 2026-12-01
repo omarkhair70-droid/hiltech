@@ -10,4 +10,6 @@ Period-end inventory now replays verified carrying-layer quantities and amounts 
 
 The existing close review now has an assigned-reviewer inbox action on both native hosts. It retrieves period dates and the journal count and fingerprint bound to the pending approval version. It records decisions through the existing Approval Engine. Executing the immutable close remains the independently authorized Finance operator's action.
 
-Other subledger evidence, a checklist bound to the approval beyond the posted journal snapshot, and actual device acceptance remain open. These diagnostics do not certify the company close or enable posting.
+V0164 compares recorded supplier/customer obligations and settlement, treasury, employee and payroll events with the selected and earlier fiscal periods. Missing, mismatched and overallocated recognized sources appear as review exceptions. An empty recorded basis stays unverified. Bank statement coverage, employee and historical opening completeness, company policies, controlled sign-off and device acceptance require separate evidence.
+
+The close subject binds the current and prior ledger snapshots, reconciliation evidence, checklist values, policy version and assigned reviewer authority. A newly prepared approval becomes stale when any of those inputs change. Reviewers can see the checklist associated with the pending request, and the close event retains its checklist fingerprint. The company-close certification status and existing feature gates remain authoritative.

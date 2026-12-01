@@ -9,6 +9,8 @@ import com.hiltech.server.approval.ApprovalSubjectVersionSource
 import org.springframework.core.env.Environment
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.stereotype.Component
+import org.springframework.transaction.annotation.Isolation
+import org.springframework.transaction.annotation.Transactional
 import java.nio.ByteBuffer
 import java.security.MessageDigest
 import java.time.Clock
@@ -26,6 +28,8 @@ data class FinancePeriodCloseSnapshot(
     val sourceVersion: Long,
     val policyKey: String,
     val policyVersion: Int,
+    val checklistSha256: String? = null,
+    val checks: List<FinancePeriodReadinessCheck> = emptyList(),
 )
 
 /**
@@ -48,6 +52,7 @@ class FinanceGlPeriodCloseApprovalSubject(
             current(subject.organizationId, subject.subjectId)
                 ?.sourceVersion == subject.subjectVersion
 
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     fun current(org: UUID, periodId: UUID): FinancePeriodCloseSnapshot? {
         if (!enabled()) return null
         val policyKey = policyKey() ?: return null
@@ -97,9 +102,25 @@ class FinanceGlPeriodCloseApprovalSubject(
             actual.journalCount < 0L ||
             !Regex("^[a-f0-9]{64}$").matches(actual.sha256)) return null
 
+        val balances = FinanceAccountingDeskReadStore(jdbc).balances(org, periodId, true, true, true)
+        val readiness = FinancePeriodReadinessStore(jdbc).read(org, periodId, now, balances) ?: return null
+        if (readiness.snapshotSha256 != actual.sha256 || readiness.checks.any { it.state == "BLOCKED" }) return null
+        val priorDigest = jdbc.queryForObject(
+            """
+            SELECT encode(sha256(convert_to(coalesce(string_agg(
+                i.period_id::text || ':' || i.snapshot_sha256 || ':' || COALESCE(c.id::text, ''),
+                '|' ORDER BY i.period_id), ''), 'UTF8')), 'hex')
+            FROM finance_gl_period_integrity i
+            JOIN finance_gl_period p ON p.organization_id = i.organization_id AND p.id = ?
+            LEFT JOIN finance_gl_period_close c ON c.organization_id = i.organization_id AND c.period_id = i.period_id
+            WHERE i.organization_id = ? AND i.date_end < p.date_start
+            """.trimIndent(), String::class.java, periodId, org,
+        ) ?: return null
+        val checklist = financeCloseChecklistDigest(readiness, priorDigest)
+
         val input = listOf(
-            "FINANCE_GL_PERIOD_CLOSE_APPROVAL_V1",org,periodId,
-            actual.journalCount,actual.sha256,
+            "FINANCE_GL_PERIOD_CLOSE_APPROVAL_V2",org,periodId,
+            actual.journalCount,actual.sha256,checklist,
             policyKey,policy.versionNumber,reviewer.id,reviewer.version,
         ).joinToString("|")
         val bytes = MessageDigest.getInstance("SHA-256")
@@ -112,6 +133,8 @@ class FinanceGlPeriodCloseApprovalSubject(
             ledgerSnapshotSha256 = actual.sha256,
             sourceVersion = version,policyKey = policyKey,
             policyVersion = policy.versionNumber,
+            checklistSha256 = checklist,
+            checks = readiness.checks,
         )
     }
 

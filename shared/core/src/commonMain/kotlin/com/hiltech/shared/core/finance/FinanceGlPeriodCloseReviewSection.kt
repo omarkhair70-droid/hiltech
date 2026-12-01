@@ -97,9 +97,15 @@ internal fun FinanceGlPeriodCloseReviewSection(
             HiltechKeyValue(hiltechText("الفترة المحاسبية", "Accounting period"), "${current.dateStart} – ${current.dateEnd}")
             HiltechKeyValue(hiltechText("عدد القيود المرحلة", "Posted journals"), current.snapshot.journalCount.toString())
             HiltechKeyValue(hiltechText("بصمة الدفتر", "Ledger fingerprint"), current.snapshot.ledgerSnapshotSha256)
+            current.snapshot.checklistSha256?.let { digest ->
+                HiltechKeyValue(hiltechText("بصمة قائمة الفحوصات", "Checklist fingerprint"), digest)
+                FinancePeriodChecks(current.snapshot.checks)
+            }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Checkbox(reviewed, { reviewed = it }, enabled = !busy && pending == null)
-                Text(hiltechText("راجعت الفترة ونسخة الدفتر المعروضة.", "I reviewed this period and ledger snapshot."))
+                Text(if (current.snapshot.checklistSha256 != null)
+                    hiltechText("راجعت الفترة والدفتر ونتائج الفحوصات.", "I reviewed the period, ledger, and checklist results.")
+                else hiltechText("راجعت الفترة ونسخة الدفتر المعروضة.", "I reviewed this period and ledger snapshot."))
             }
             OutlinedTextField(note, { note = it.take(1000) }, Modifier.fillMaxWidth(),
                 enabled = !busy && pending == null,
