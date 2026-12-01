@@ -324,6 +324,7 @@ class MainActivity : ComponentActivity() {
             val supportWarranty = remember(workspaceApi) { com.hiltech.shared.core.service.WarrantyCoverageReadinessApiClient(workspaceApi) }
             val supportTime = remember(workspaceApi) { com.hiltech.shared.core.service.SupportTimeApiClient(workspaceApi) }
             val supportAgenda = remember(workspaceApi) { com.hiltech.shared.core.service.MaintenanceAgendaApiClient(workspaceApi) }
+            val maintenanceSource = remember(workspaceApi) { com.hiltech.shared.core.service.MaintenanceApiClient(workspaceApi) }
             val serviceDelivery = remember(workspaceApi) {
                 com.hiltech.shared.core.service.ServiceDeliveryApiClient(workspaceApi)
             }
@@ -590,6 +591,7 @@ class MainActivity : ComponentActivity() {
                                 warrantyApi = supportWarranty,
                                 timeApi = supportTime,
                                 agendaApi = supportAgenda,
+                                maintenanceApi = maintenanceSource,
                                 identityId = signed.identity.identityId,
                                 organizationId = org.organizationId,
                                 installationId = hiltechApplication.installationId,
