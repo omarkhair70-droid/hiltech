@@ -244,7 +244,7 @@ private fun ContractSlaActionForm(page:ContractSlaTicketDto,disabled:Boolean,sub
 }
 
 @Composable
-private fun SlaTarget(label:String,target:ContractSlaTargetDto) {
+internal fun SlaTarget(label:String,target:ContractSlaTargetDto) {
     HiltechKeyValue(label,slaName(target.state))
     target.deadline?.let { HiltechKeyValue(hiltechText("الموعد", "Deadline"),it) }
     target.completedAt?.let { HiltechKeyValue(hiltechText("تم في", "Completed at"),it) }

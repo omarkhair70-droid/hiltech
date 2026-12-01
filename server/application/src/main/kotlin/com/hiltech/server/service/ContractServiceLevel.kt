@@ -22,6 +22,7 @@ import com.hiltech.server.projects.ProjectAuthorizationPort
 import com.hiltech.server.projects.ProjectSnapshot
 import com.hiltech.server.projects.ProjectsPersistencePort
 import jakarta.servlet.http.HttpServletRequest
+import org.springframework.context.ApplicationEventPublisher
 import org.springframework.dao.DataIntegrityViolationException
 import org.springframework.http.CacheControl
 import org.springframework.http.HttpStatus
@@ -52,6 +53,14 @@ private const val SLA_REVIEWER = "SERVICE_CONTRACT_SLA_REVIEWER"
 private val pauseCodes = setOf("CLIENT_ACCESS","AWAITING_CLIENT_DECISION","EXTERNAL_DEPENDENCY")
 private val proofEvents = setOf("RESPONSE_CONFIRMED","RESOLUTION_CONFIRMED")
 private val escalationEvents = setOf("RESPONSE_ESCALATED","RESOLUTION_ESCALATED")
+
+data class ContractSlaOwnerAttentionChanged(val organizationId: UUID, val ticketId: UUID, val correlationId: String)
+data class ContractSlaInboxAcknowledgement(val operationId: UUID, val expectedVersion: Int, val reason: String)
+data class ContractSlaInboxDetail(
+    val escalationId: UUID, val projectId: UUID, val projectName: String, val ticketId: UUID, val ticketTitle: String,
+    val escalationKind: String, val escalatedAt: String, val acknowledgedAt: String?, val latestVersion: Int,
+    val response: ContractSlaTarget, val resolution: ContractSlaTarget, val canAcknowledge: Boolean,
+)
 
 data class ContractSlaPrepare(
     val operationId: UUID, val termsReference: String, val effectiveFrom: LocalDate, val zone: String,
@@ -203,7 +212,8 @@ class ContractSlaSource(private val jdbc: JdbcTemplate,private val projects: Pro
 @Service
 class ContractSlaService(private val jdbc:JdbcTemplate,private val source:ContractSlaSource,private val docs:ServiceDeliveryRepository,
     private val approvals:ApprovalEngineService,private val approvalStore:ApprovalPersistencePort,private val approvalReads:ApprovalReadService,
-    private val commands:IdempotentCommandExecutor,private val audit:AuditEventWriter,private val clock:Clock) {
+    private val commands:IdempotentCommandExecutor,private val audit:AuditEventWriter,private val clock:Clock,
+    private val events: ApplicationEventPublisher) {
     @Transactional(readOnly=true)
     fun project(actor:UUID,project:UUID):ContractSlaProjectPage {
         val p=manageable(actor,project)
@@ -262,15 +272,57 @@ class ContractSlaService(private val jdbc:JdbcTemplate,private val source:Contra
     @Transactional(readOnly=true)
     fun ticket(actor:UUID,project:UUID,ticket:UUID):ContractSlaTicketPage = snapshot(actor,project,ticket).second
 
+    @Transactional(readOnly = true)
+    fun inboxDetail(actor: UUID, event: UUID): ContractSlaInboxDetail {
+        val entry = inboxEscalation(actor, event)
+        val project = source.project(entry.project)?.takeIf { it.organizationId == entry.org } ?: slaHidden()
+        val (policy, current) = snapshot(actor, entry.project, entry.ticket)
+        if (policy?.owner != actor || current.response == null || current.resolution == null) slaHidden()
+        return ContractSlaInboxDetail(event, entry.project, project.name, entry.ticket, entry.title, entry.kind,
+            entry.recorded.toString(), entry.acknowledged?.toString(), current.latestVersion, current.response, current.resolution,
+            entry.acknowledged == null && "ESCALATION_ACKNOWLEDGED" in current.actions)
+    }
+
     @Transactional
-    fun record(actor:UUID,project:UUID,ticket:UUID,input:ContractSlaEventInput,correlation:String):ContractSlaTicketPage {
+    fun acknowledgeInbox(actor: UUID, event: UUID, input: ContractSlaInboxAcknowledgement, correlation: String): ContractSlaInboxDetail {
+        val entry = inboxEscalation(actor, event)
+        val policy = snapshot(actor, entry.project, entry.ticket).first?.takeIf { it.owner == actor } ?: slaHidden()
+        record(actor, entry.project, entry.ticket, ContractSlaEventInput(input.operationId, policy.subject.subjectId,
+            input.expectedVersion, "ESCALATION_ACKNOWLEDGED", input.reason, null, null), correlation, requiredEscalation = event)
+        return inboxDetail(actor, event)
+    }
+
+    private data class InboxEscalation(val org: UUID, val project: UUID, val ticket: UUID, val title: String, val kind: String,
+        val recorded: Instant, val acknowledged: Instant?)
+    private fun inboxEscalation(actor: UUID, id: UUID): InboxEscalation {
+        val entry = jdbc.query("""
+            SELECT e.organization_id,e.project_id,e.ticket_id,t.title,e.event_type,e.recorded_at,e.acknowledged_at
+            FROM service_sla_owner_escalation e JOIN service_support_ticket t ON t.organization_id=e.organization_id
+                AND t.project_id=e.project_id AND t.id=e.ticket_id
+            WHERE e.id=? AND e.escalation_owner=?
+        """.trimIndent(), { r, _ -> InboxEscalation(r.getObject(1, UUID::class.java), r.getObject(2, UUID::class.java),
+            r.getObject(3, UUID::class.java), r.getString(4), r.getString(5), r.getObject(6, OffsetDateTime::class.java).toInstant(),
+            r.getObject(7, OffsetDateTime::class.java)?.toInstant()) }, id, actor).singleOrNull() ?: slaHidden()
+        if (!source.member(entry.org, actor)) slaHidden()
+        return entry
+    }
+
+    @Transactional
+    fun record(actor:UUID,project:UUID,ticket:UUID,input:ContractSlaEventInput,correlation:String,
+        requiredEscalation: UUID? = null):ContractSlaTicketPage {
         val key=UUID.nameUUIDFromBytes("contract-sla-event:${input.operationId}".encodeToByteArray())
         val reason=input.reason.trim().takeIf { it.length in 1..500 } ?: slaInvalid()
-        write(actor,key,input.operationId,"SERVICE_CONTRACT_SLA_EVENT_RECORDED",listOf(project,ticket,input).joinToString("|"),correlation) {
+        val fingerprint = listOfNotNull(project, ticket, input, requiredEscalation).joinToString("|")
+        write(actor,key,input.operationId,"SERVICE_CONTRACT_SLA_EVENT_RECORDED",fingerprint,correlation) {
             val org=source.project(project)?.organizationId ?: slaHidden()
             val locked=jdbc.query("SELECT id FROM service_support_ticket WHERE organization_id=? AND project_id=? AND id=? FOR UPDATE",
                 {r,_->r.sid("id")},org,project,ticket).singleOrNull()
             if(locked!=ticket) slaHidden()
+            if (requiredEscalation != null) {
+                val claimed = inboxEscalation(actor, requiredEscalation)
+                if (claimed.org != org || claimed.project != project || claimed.ticket != ticket || claimed.acknowledged != null ||
+                    input.action != "ESCALATION_ACKNOWLEDGED") slaStale()
+            }
             val (p,screen)=snapshot(actor,project,ticket)
             if(p==null || p.subject.subjectId!=input.policyId || screen.latestVersion!=input.expectedVersion ||
                 input.action !in screen.actions) slaStale()
@@ -287,6 +339,9 @@ class ContractSlaService(private val jdbc:JdbcTemplate,private val source:Contra
                     reason,evidence_id,recorded_by,recorded_at,occurred_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)
             """.trimIndent(),key,org,project,ticket,input.policyId,input.expectedVersion+1,input.action,reason,input.evidenceId,
                 actor,now.atOffset(ZoneOffset.UTC),whenOccurred.atOffset(ZoneOffset.UTC))
+            if (input.action in escalationEvents || input.action == "ESCALATION_ACKNOWLEDGED") {
+                events.publishEvent(ContractSlaOwnerAttentionChanged(org, ticket, correlation))
+            }
         }
         return snapshot(actor,project,ticket).second
     }
@@ -360,6 +415,11 @@ class ContractSlaController(private val service:ContractSlaService) {
     fun review(http:HttpServletRequest,@PathVariable approval:UUID)=noStore(service.review(actor(http),approval))
     @GetMapping("/v1/projects/{project}/support-tickets/{ticket}/contract-sla")
     fun ticket(http:HttpServletRequest,@PathVariable project:UUID,@PathVariable ticket:UUID)=noStore(service.ticket(actor(http),project,ticket))
+    @GetMapping("/v1/service/sla-escalations/{event}")
+    fun inboxDetail(http: HttpServletRequest, @PathVariable event: UUID) = noStore(service.inboxDetail(actor(http), event))
+    @PostMapping("/v1/service/sla-escalations/{event}/acknowledgements")
+    fun acknowledgeInbox(http: HttpServletRequest, @PathVariable event: UUID, @RequestBody input: ContractSlaInboxAcknowledgement) =
+        noStore(service.acknowledgeInbox(actor(http), event, input, context(http, input.operationId)))
     @PostMapping("/v1/projects/{project}/contract-sla")
     fun prepare(http:HttpServletRequest,@PathVariable project:UUID,@RequestBody input:ContractSlaPrepare)=
         noStore(service.prepare(actor(http),project,input,context(http,input.operationId)))

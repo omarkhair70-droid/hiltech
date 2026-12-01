@@ -234,9 +234,9 @@ hiltech:
     finance-handoff-enabled: ${HILTECH_PAYROLL_FINANCE_HANDOFF_ENABLED:${hiltech.product.internal-operations-enabled}}
     finance-results-enabled: ${HILTECH_PAYROLL_FINANCE_RESULTS_ENABLED:${hiltech.product.internal-operations-enabled}}
     payslips-enabled: ${HILTECH_PAYROLL_PAYSLIPS_ENABLED:${hiltech.product.internal-operations-enabled}}
-    # Final-pay eligibility requires a real approved entitlement scope source.
-    final-pay-review-enabled: ${HILTECH_PAYROLL_FINAL_PAY_REVIEW_ENABLED:false}
-    separation-source-enabled: ${HILTECH_PAYROLL_SEPARATION_SOURCE_ENABLED:false}
+    # The internal product profile exposes final pay. Individual cases still require approved and verified sources.
+    final-pay-review-enabled: ${HILTECH_PAYROLL_FINAL_PAY_REVIEW_ENABLED:${hiltech.product.internal-operations-enabled}}
+    separation-source-enabled: ${HILTECH_PAYROLL_SEPARATION_SOURCE_ENABLED:${hiltech.product.internal-operations-enabled}}
 
   activity:
     cursor-signing-key: ${HILTECH_ACTIVITY_CURSOR_SIGNING_KEY:}

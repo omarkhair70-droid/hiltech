@@ -13,8 +13,27 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import com.hiltech.shared.core.service.ContractSlaTargetDto
 
 class InboxApiClientTest {
+    @Test
+    fun slaAcknowledgementRequiresTheExactOpenEscalation() {
+        val itemId = "11111111-1111-4111-8111-111111111111"
+        val eventId = "22222222-2222-4222-8222-222222222222"
+        val at = "2026-11-30T10:00:00Z"
+        val item = InboxItemDto(itemId, SLA_ESCALATION_SOURCE, eventId, 2, "ACKNOWLEDGE_SLA", "ACTION_REQUIRED",
+            "OPEN", false, true, "SLA_RESPONSE_ESCALATED", createdAt = at, updatedAt = at)
+        val target = ContractSlaTargetDto("OVERDUE", at)
+        val escalation = InboxSlaEscalationDto(eventId, itemId, "Project", itemId, "Request", "RESPONSE_ESCALATED",
+            at, null, 2, target, target, true)
+        assertTrue(escalation.matches(item))
+        assertFalse(escalation.copy(escalationId = itemId).matches(item))
+        assertFalse(escalation.copy(latestVersion = 1).matches(item))
+        assertFalse(escalation.matches(item.copy(actionKey = "DECIDE_APPROVAL")))
+        assertFalse(escalation.matches(item.copy(actionable = false, state = "RESOLVED")))
+        assertTrue(escalation.copy(acknowledgedAt = at, latestVersion = 3, canAcknowledge = false).matches(item))
+    }
+
     @Test
     fun executiveLinkCanOnlyOpenItsExactAssignedApprovalItem() {
         val inboxId = "11111111-1111-4111-8111-111111111111"

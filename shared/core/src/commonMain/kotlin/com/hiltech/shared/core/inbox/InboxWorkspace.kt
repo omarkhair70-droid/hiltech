@@ -292,6 +292,13 @@ fun InboxWorkspace(
                     if (item.actionable) HiltechStateTone.ATTENTION else HiltechStateTone.NEUTRAL,
                 )
                 item.safeSummary?.takeIf(String::isNotBlank)?.let { Text(it) }
+                if (item.sourceType == SLA_ESCALATION_SOURCE) {
+                    InboxSlaEscalation(inbox, item, installationId, newOperationId) {
+                        detail = entry.copy(item = item.copy(actionable = false, state = "RESOLVED"))
+                        items = if (filter == InboxFilter.Attention) items.filterNot { it.inboxItemId == item.inboxItemId }
+                            else items.map { if (it.inboxItemId == item.inboxItemId) it.copy(actionable = false, state = "RESOLVED") else it }
+                    }
+                }
                 entry.approval?.let { approval ->
                     if (approval.subjectType == "PROCUREMENT_PO_CANDIDATE") {
                         if (purchaseReviews == null) Text(hiltechText("مراجعة المشتريات غير متاحة حاليًا في هذه الجلسة. حدّث الاتصال أو راجع مسؤول النظام.",
@@ -478,6 +485,8 @@ fun InboxWorkspace(
 @Composable
 private fun inboxTitle(item: InboxItemDto): String = when (item.safeTitleCode) {
     "APPROVAL_DECISION_REQUIRED" -> hiltechText("طلب موافقة", "Approval request")
+    "SLA_RESPONSE_ESCALATED" -> hiltechText("تصعيد تأخر الرد التعاقدي", "Contractual response escalation")
+    "SLA_RESOLUTION_ESCALATED" -> hiltechText("تصعيد تأخر الحل التعاقدي", "Contractual resolution escalation")
     else -> humanizeInboxCode(item.safeTitleCode)
 }
 
