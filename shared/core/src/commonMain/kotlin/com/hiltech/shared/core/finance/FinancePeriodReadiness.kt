@@ -37,6 +37,7 @@ private val reconciliationChecks = setOf(
     "PERIOD_END_AP", "PERIOD_END_AR", "PERIOD_END_TREASURY", "PERIOD_END_EMPLOYEE", "PERIOD_END_PAYROLL",
 )
 private val treasuryClosingChecks = setOf("PERIOD_END_BANK_BALANCE", "PERIOD_END_CASH_COUNT")
+private val obligationBalanceChecks = setOf("PERIOD_END_AP_CONTROL_ACCOUNT", "PERIOD_END_AR_CONTROL_ACCOUNT")
 private val readinessStates = setOf("PASS", "BLOCKED", "REVIEW")
 private val snapshotDigest = Regex("[0-9a-f]{64}")
 
@@ -71,16 +72,17 @@ internal fun financeCloseChecksMatch(
     val checks = items.associateBy { it.code }
     val base = countedChecks + basicChecks + unverifiedChecks + INVENTORY_CHECK
     val withReconciliation = base + reconciliationChecks
+    val withTreasury = withReconciliation + treasuryClosingChecks
+    val recognized = listOf(withReconciliation, withTreasury, withTreasury + obligationBalanceChecks)
     if (checks.size != items.size ||
-        (checks.keys != withReconciliation + treasuryClosingChecks && checks.keys != withReconciliation &&
-            (requireReconciliation || checks.keys != base))) return false
+        (checks.keys !in recognized && (requireReconciliation || checks.keys != base))) return false
     val activity = checks.getValue("RECORDED_ACTIVITY")
     if (activity.count != journalCount || activity.state != (if (journalCount == 0L) "REVIEW" else "PASS")) return false
     return items.all { check ->
         when (check.code) {
             in countedChecks -> check.count != null && check.count >= 0 && check.state in readinessStates
             in basicChecks -> check.count == null && check.state in setOf("PASS", "BLOCKED")
-            INVENTORY_CHECK, in reconciliationChecks, in treasuryClosingChecks -> when (check.state) {
+            INVENTORY_CHECK, in reconciliationChecks, in treasuryClosingChecks, in obligationBalanceChecks -> when (check.state) {
                 "PASS" -> check.count == 0L
                 "BLOCKED", "REVIEW" -> check.count != null && check.count > 0
                 "NOT_VERIFIED" -> check.count == null

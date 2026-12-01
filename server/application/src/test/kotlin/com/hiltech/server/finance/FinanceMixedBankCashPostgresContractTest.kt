@@ -1607,7 +1607,8 @@ class FinanceMixedBankCashPostgresContractTest {
        assertNull(restricted.journalCount)
        assertNull(restricted.snapshotSha256)
        assertEquals(listOf("FULL_POSTED_SCOPE"),restricted.checks.map{it.code})
-       val diagnostic=checkNotNull(readiness.read(org,period,observed,desk.balances(org,period,true,true,true)))
+       val closingBalances=desk.balances(org,period,true,true,true)
+       val diagnostic=checkNotNull(readiness.read(org,period,observed,closingBalances))
        assertTrue(diagnostic.fullPostedScope)
        assertEquals(16L,diagnostic.journalCount)
        assertEquals("PASS",diagnostic.checks.single{it.code=="POSTED_JOURNAL_INTEGRITY"}.state)
@@ -1622,6 +1623,15 @@ class FinanceMixedBankCashPostgresContractTest {
        assertTrue(diagnostic.sourceEvidenceSha256?.matches(Regex("[0-9a-f]{64}")) == true)
        assertEquals("REVIEW", diagnostic.checks.single { it.code == "PERIOD_END_BANK_BALANCE" }.state)
        assertEquals("REVIEW", diagnostic.checks.single { it.code == "PERIOD_END_CASH_COUNT" }.state)
+       assertEquals("PASS", diagnostic.checks.single { it.code == "PERIOD_END_AR_CONTROL_ACCOUNT" }.state)
+       val receivable=closingBalances.rows.first { it.accountKind=="CUSTOMER_RECEIVABLE" }
+       val mismatchedBalance=closingBalances.copy(rows=closingBalances.rows.map {
+           if (it.accountId==receivable.accountId && it.currency==receivable.currency)
+               it.copy(closingDebit=(it.closingDebit.toBigDecimal()+BigDecimal.ONE).toPlainString())
+           else it
+       })
+       assertEquals("BLOCKED", FinancePeriodObligationBalances(jdbc).read(mismatchedBalance,observed)
+           .single { it.code=="PERIOD_END_AR_CONTROL_ACCOUNT" }.state)
        assertTrue(jdbc.queryForList("SELECT * FROM finance_period_source_reconciliation(?, ?, ?)",
            UUID.randomUUID(), period, observed.atOffset(ZoneOffset.UTC)).isEmpty())
        assertFalse(diagnostic.canCertifyCompleteClose)
