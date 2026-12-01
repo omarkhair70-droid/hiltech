@@ -186,8 +186,15 @@ fun ProjectControlSection(
                     if (creating) {
                         HiltechPanel(Modifier.fillMaxWidth()) {
                             Text(hiltechText("إنشاء مشروع", "Create project"), style = MaterialTheme.typography.titleLarge)
+                            val registeredCustomers = state.list?.customerChoices.orEmpty()
+                                .map { HiltechRecordChoice(it.id, it.displayName, it.code) }
+                            val existingCustomers = state.list?.items.orEmpty()
+                                .map { HiltechRecordChoice(it.clientOrganizationId, it.clientDisplayName) }
+                            if (state.list?.moreCustomerChoices == true) {
+                                Text(hiltechText("يعرض الدليل أول ٥٠٠ عميل مسجل.", "The directory shows the first 500 registered customers."))
+                            }
                             ProjectCreateForm(onCreateProject = onCreateProject,
-                                clientChoices = state.list?.items.orEmpty().map { HiltechRecordChoice(it.clientOrganizationId, it.clientDisplayName) }.distinctBy { it.id },
+                                clientChoices = (registeredCustomers + existingCustomers).distinctBy { it.id },
                                 employeeChoices = employeeChoices, teamChoices = teamChoices)
                         }
                     }

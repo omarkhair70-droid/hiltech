@@ -988,6 +988,10 @@ class ProjectsService(
             )
         }
 
+    fun projectCustomerChoices(actor: UUID, organizationId: UUID): List<ProjectCustomerChoice>? =
+        if (authorization.canManageProjects(actor, organizationId)) persistence.projectCustomerChoices(organizationId)
+        else null
+
     fun projectDetail(
         actorUserId: UUID,
         projectId: UUID,

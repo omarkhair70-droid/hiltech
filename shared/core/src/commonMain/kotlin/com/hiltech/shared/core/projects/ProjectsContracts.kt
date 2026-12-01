@@ -131,9 +131,14 @@ data class ProjectSummaryDto(
 )
 
 @Serializable
+data class ProjectCustomerChoiceDto(val id: String, val displayName: String, val code: String)
+
+@Serializable
 data class ProjectListDto(
     val items: List<ProjectSummaryDto>,
     val correlationId: String,
+    val customerChoices: List<ProjectCustomerChoiceDto>? = null,
+    val moreCustomerChoices: Boolean = false,
 )
 
 @Serializable

@@ -15,6 +15,8 @@ data class OrganizationProjectContext(
     val active: Boolean,
 )
 
+data class ProjectCustomerChoice(val id: UUID, val displayName: String, val code: String)
+
 data class ProjectCodePolicySnapshot(
     val configRevisionId: UUID,
     val scopeType: String,
@@ -42,6 +44,7 @@ data class ResponsibilityChangeResult(
 
 interface ProjectsPersistencePort {
     fun organization(organizationId: UUID): OrganizationProjectContext?
+    fun projectCustomerChoices(organizationId: UUID): List<ProjectCustomerChoice>
     fun activeProjectCodePolicies(
         organizationId: UUID,
         at: Instant,
@@ -200,6 +203,22 @@ interface ProjectsPersistencePort {
 class JdbcProjectsPersistence(
     private val jdbc: JdbcTemplate,
 ) : ProjectsPersistencePort {
+    override fun projectCustomerChoices(organizationId: UUID): List<ProjectCustomerChoice> =
+        jdbc.query(
+            """
+            SELECT c.id, c.display_name, c.organization_code
+            FROM commercial_client_relationship r
+            JOIN organization c ON c.id = r.client_organization_id
+            JOIN organization owner ON owner.id = r.organization_id
+            WHERE r.organization_id = ? AND owner.status = 'ACTIVE' AND owner.organization_type = 'HILTECH'
+              AND c.status = 'ACTIVE' AND c.organization_type = 'CLIENT'
+            ORDER BY c.display_name, c.id
+            LIMIT 501
+            """.trimIndent(),
+            { row, _ -> ProjectCustomerChoice(row.getObject("id", UUID::class.java), row.getString("display_name"), row.getString("organization_code")) },
+            organizationId,
+        )
+
     override fun organization(
         organizationId: UUID,
     ): OrganizationProjectContext? =
