@@ -117,4 +117,13 @@ data class ExecutiveHomeDto(
     val maintenanceWork: ExecutiveSectionDto<ExecutiveServiceWorkItemDto>? = null,
     val payrollWork: ExecutiveSectionDto<ExecutiveStatusRowDto>? = null,
     val commercialWork: ExecutiveSectionDto<ExecutiveStatusRowDto>? = null,
+    val handoverWork: ExecutiveSectionDto<ExecutiveServiceWorkItemDto>? = null,
+)
+
+@Serializable
+internal data class ExecutiveHandoverStatusDto(
+    val organizationId: String, val projectId: String, val projectName: String, val projectVersion: Long,
+    val deliveryState: String, val eventNumber: Int, val eventRecordedAt: String? = null,
+    val packageVersion: Int? = null, val packageCreatedAt: String? = null,
+    val workOrderCount: Int, val documentCount: Int, val openRequirementCount: Int,
 )

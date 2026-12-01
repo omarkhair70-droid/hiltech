@@ -5,6 +5,7 @@ import com.hiltech.server.projects.ProjectSnapshot
 import com.hiltech.server.projects.ProjectsService
 import com.hiltech.server.service.MaintenanceAgendaService
 import com.hiltech.server.service.SupportDeskService
+import com.hiltech.server.service.ServiceDeliveryService
 import org.springframework.core.env.Environment
 import org.springframework.stereotype.Component
 import java.time.Clock
@@ -13,6 +14,7 @@ import java.util.UUID
 
 const val EXECUTIVE_SUPPORT_SOURCE = "INTERNAL_SUPPORT_TICKETS"
 const val EXECUTIVE_MAINTENANCE_SOURCE = "INTERNAL_MAINTENANCE_AGENDA"
+const val EXECUTIVE_HANDOVER_SOURCE = "PROJECT_SERVICE_DELIVERY"
 
 data class ExecutiveServiceWorkItem(
     val id: String,
@@ -31,6 +33,7 @@ class ExecutiveServiceWorkSources(
     private val maintenance: MaintenanceAgendaService,
     private val environment: Environment,
     private val clock: Clock,
+    private val delivery: ServiceDeliveryService? = null,
 ) {
     fun support(actor: UUID, org: UUID): ExecutiveSection<ExecutiveServiceWorkItem>? {
         if (!enabled("support")) return null
@@ -49,6 +52,21 @@ class ExecutiveServiceWorkSources(
             val page = maintenance.read(project.projectId, actor, from, to, 5)
             check(page.projectId == project.projectId.toString() && page.clientVisibility == "INTERNAL_ONLY")
             page.items.map { item(project, it.visitId, it.workOrderTitle, it.reviewState, it.plannedFor) }
+        }
+    }
+
+    fun handover(actor: UUID, org: UUID): ExecutiveSection<ExecutiveServiceWorkItem>? {
+        val source = delivery ?: return null
+        if (!environment.getProperty("hiltech.service.delivery.enabled", Boolean::class.java, true)) return null
+        return window(actor, org, EXECUTIVE_HANDOVER_SOURCE) { project ->
+            val status = source.status(actor, project.projectId)
+            check(status.organizationId == org.toString() && status.projectId == project.projectId.toString())
+            val timestamp = status.eventRecordedAt ?: status.packageCreatedAt
+            if (timestamp == null) emptyList() else listOf(
+                ExecutiveServiceWorkItem(status.projectId, status.projectId, project.projectCode, status.projectName,
+                    status.deliveryState, timestamp, ExecutiveSourceReference("SERVICE_DELIVERY", "HANDOVER_PROJECT",
+                        status.projectId, status.projectVersion, "/v1/projects/${status.projectId}/service-delivery/status"))
+            )
         }
     }
 
@@ -76,7 +94,7 @@ class ExecutiveServiceWorkSources(
         )
         // The Projects query bounds visibility before evaluating this window.
         // A sample of company work can never certify a complete count.
-        val ordered = if (source == EXECUTIVE_SUPPORT_SOURCE) items.sortedByDescending { it.observedEventAt }
+        val ordered = if (source != EXECUTIVE_MAINTENANCE_SOURCE) items.sortedByDescending { it.observedEventAt }
             else items.sortedBy { it.observedEventAt }
         return ExecutiveSection(
             "PARTIAL", ordered.take(12), source, clock.instant().toString(), true,

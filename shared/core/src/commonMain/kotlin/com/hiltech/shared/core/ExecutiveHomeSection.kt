@@ -51,6 +51,8 @@ import com.hiltech.shared.core.executive.EXECUTIVE_PROJECT_SOURCE
 import com.hiltech.shared.core.executive.EXECUTIVE_ASSET_SOURCE
 import com.hiltech.shared.core.executive.EXECUTIVE_SUPPORT_SOURCE
 import com.hiltech.shared.core.executive.EXECUTIVE_MAINTENANCE_SOURCE
+import com.hiltech.shared.core.executive.EXECUTIVE_HANDOVER_SOURCE
+import com.hiltech.shared.core.executive.executiveHandoverState
 import com.hiltech.shared.core.executive.executiveServiceWindowTrusted
 
 /**
@@ -324,6 +326,13 @@ fun ExecutiveHomeSection(
                     onOpenSource, canOpenDestination)
                 HorizontalDivider()
             }
+            home.handoverWork?.let {
+                ExecutiveServiceWindow(it, EXECUTIVE_HANDOVER_SOURCE,
+                    hiltechText("تسليم المشاريع", "Project handovers"),
+                    hiltechText("حالة الحزمة وإصدارها ورد العميل حسب السجل المتاح.", "Package, release and client response from authorized project records."),
+                    onOpenSource, canOpenDestination)
+                HorizontalDivider()
+            }
             home.payrollWork?.let {
                 ExecutiveStatusWindow(it, "FINANCE_PAYROLL_BATCHES",
                     hiltechText("حالة تجهيز دفعات الرواتب", "Payroll batch preparation"))
@@ -338,7 +347,8 @@ fun ExecutiveHomeSection(
             Text(hiltechText("مصادر بانتظار الربط", "Pending sources"), style = MaterialTheme.typography.titleMedium)
             home.pendingDomains.filter {
                 (it.domain != "PAYROLL" || home.payrollWork == null) &&
-                    (it.domain != "SALES" || home.commercialWork == null)
+                    (it.domain != "SALES" || home.commercialWork == null) &&
+                    (it.domain != "HANDOVER" || home.handoverWork == null)
             }.forEach { domain ->
                 Text(
                     domain.domain + " · " + domain.status,
@@ -402,9 +412,10 @@ private fun ExecutiveServiceWindow(
     section.items.forEach { item ->
         ExecutiveSourceCard(
             title = item.title,
-            detail = item.state,
+            detail = if (source == EXECUTIVE_HANDOVER_SOURCE) executiveHandoverState(item.state) else item.state,
             sourceLine = item.projectCode + " · " + item.observedEventAt,
-            actionLabel = hiltechText("افتح المشروع", "Open project"),
+            actionLabel = if (source == EXECUTIVE_HANDOVER_SOURCE) hiltechText("تفاصيل التسليم", "Handover status")
+                else hiltechText("افتح المشروع", "Open project"),
             reference = item.projectReference,
             onOpenSource = onOpenSource,
             canOpenDestination = canOpenDestination,

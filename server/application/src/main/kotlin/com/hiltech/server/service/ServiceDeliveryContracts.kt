@@ -79,6 +79,12 @@ data class ServiceDeliveryWorkspaceDto(
     val warrantyTerms: List<ServiceDeliveryEventDto>,
 )
 
+data class ServiceDeliveryStatus(
+    val organizationId: String, val projectId: String, val projectName: String, val projectVersion: Long,
+    val deliveryState: String, val eventNumber: Int, val eventRecordedAt: String?,
+    val packageVersion: Int?, val packageCreatedAt: String?, val workOrderCount: Int, val documentCount: Int, val openRequirementCount: Int,
+)
+
 data class ServiceDeliveryReviewQueueDto(val organizationId: String, val items: List<ServiceDeliveryProposalDto>, val canPrepare: Boolean, val canReview: Boolean)
 data class ServiceDeliveryEvidencePageDto(
     val organizationId: String, val projectId: String, val proposalId: String?, val evidenceId: String,

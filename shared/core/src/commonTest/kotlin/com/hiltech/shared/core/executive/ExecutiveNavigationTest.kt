@@ -15,6 +15,8 @@ class ExecutiveNavigationTest {
                 to ExecutiveDestination(ExecutiveDestinationKind.APPROVAL_DETAIL, id),
             ExecutiveSourceReferenceDto("PROJECTS", "PROJECT", id, 8, "/v1/projects/$id")
                 to ExecutiveDestination(ExecutiveDestinationKind.PROJECT_DETAIL, id),
+            ExecutiveSourceReferenceDto("SERVICE_DELIVERY", "HANDOVER_PROJECT", id, 8, "/v1/projects/$id/service-delivery/status")
+                to ExecutiveDestination(ExecutiveDestinationKind.HANDOVER_PROJECT, id),
             ExecutiveSourceReferenceDto("PROJECTS", "WORK_ORDER", id, 3, "/v1/projects/$other/health")
                 to ExecutiveDestination(ExecutiveDestinationKind.PROJECT_HEALTH, other),
             ExecutiveSourceReferenceDto("PROJECTS", "MILESTONE", id, 3, "/v1/projects/$other/health")
@@ -58,6 +60,8 @@ class ExecutiveNavigationTest {
             ExecutiveSourceReferenceDto("FINANCE", "ASSET", id, 2, "/v1/assets/$id/availability"),
             ExecutiveSourceReferenceDto("WAREHOUSE", "ASSET", id, 2, "/v1/assets/$id/availability?admin=1"),
             ExecutiveSourceReferenceDto("PROJECTS", "PROJECT", "not-uuid", 3, "/v1/projects/not-uuid"),
+            ExecutiveSourceReferenceDto("SERVICE_DELIVERY", "HANDOVER_PROJECT", id, 3, "/v1/projects/$other/service-delivery/status"),
+            ExecutiveSourceReferenceDto("SERVICE_DELIVERY", "HANDOVER_PROJECT", id, 3, "/v1/projects/$id/service-delivery"),
             ExecutiveSourceReferenceDto("PROJECTS", "PAYROLL_RUN", id, 3, "/v1/projects/$other/health"),
             ExecutiveSourceReferenceDto("PROJECTS", "PAYROLL_RUN", id, 3, "/v1/projects/$other/health/../../payroll"),
             ExecutiveSourceReferenceDto("PROJECTS", "WORK_ORDER", "non-uuid", 3, "/v1/projects/$other/health"),

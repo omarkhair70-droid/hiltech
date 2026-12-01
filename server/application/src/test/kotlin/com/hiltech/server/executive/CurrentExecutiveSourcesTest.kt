@@ -13,6 +13,8 @@ import com.hiltech.server.projects.ProjectSourceType
 import com.hiltech.server.platform.ProductApiException
 import com.hiltech.server.service.InternalSupportTicketDto
 import com.hiltech.server.service.MaintenanceAgendaService
+import com.hiltech.server.service.ServiceDeliveryService
+import com.hiltech.server.service.ServiceDeliveryStatus
 import com.hiltech.server.service.SupportDeskService
 import com.hiltech.server.warehouse.AssetAvailabilityView
 import com.hiltech.server.warehouse.AssetService
@@ -125,6 +127,35 @@ class CurrentExecutiveSourcesTest {
         assertEquals("Approved ticket", result.items.single().title)
         assertEquals(allowed.projectId.toString(), result.items.single().projectReference.sourceId)
         verify(support, never()).tickets(foreign.projectId, actor, 5)
+    }
+
+    @Test
+    fun handoverProjectsKeepTheAuthorizedSourceAndExcludeUndisclosedProjects() {
+        val now = Instant.parse("2026-12-01T06:00:00Z")
+        fun project(code: String, scope: UUID = organization) = ProjectSnapshot(
+            UUID.nameUUIDFromBytes(code.toByteArray()), scope, code, code, UUID.randomUUID(), "Client",
+            ProjectSourceType.INTERNAL, null, ProjectLifecycleState.ACTIVE, null, null, null, 7, 1, now, now, 1,
+        )
+        val allowed = project("ALLOWED")
+        val denied = project("DENIED")
+        val foreign = project("FOREIGN", UUID.randomUUID())
+        val service = Mockito.mock(ServiceDeliveryService::class.java)
+        Mockito.`when`(projects.myProjects(actor, organization, 8)).thenReturn(listOf(allowed, denied, foreign))
+        Mockito.`when`(service.status(actor, allowed.projectId)).thenReturn(ServiceDeliveryStatus(
+            organization.toString(), allowed.projectId.toString(), allowed.name, allowed.version,
+            "CLIENT_ACCEPTED_WITH_RESERVATIONS", 2, now.toString(), 1, now.minusSeconds(3600).toString(), 3, 9, 1,
+        ))
+        Mockito.`when`(service.status(actor, denied.projectId)).thenThrow(
+            ProductApiException("SERVICE_DELIVERY_NOT_FOUND", "Unavailable", HttpStatus.NOT_FOUND),
+        )
+        val source = ExecutiveServiceWorkSources(projects, Mockito.mock(SupportDeskService::class.java),
+            Mockito.mock(MaintenanceAgendaService::class.java), MockEnvironment(), Clock.fixed(now, ZoneOffset.UTC), service)
+        val result = checkNotNull(source.handover(actor, organization))
+        assertEquals("PARTIAL", result.status)
+        assertEquals("SOME_PROJECT_QUEUES_UNAVAILABLE", result.unavailableReason)
+        assertEquals("CLIENT_ACCEPTED_WITH_RESERVATIONS", result.items.single().state)
+        assertEquals("/v1/projects/${allowed.projectId}/service-delivery/status", result.items.single().projectReference.readPath)
+        verify(service, never()).status(actor, foreign.projectId)
     }
 
     @Test

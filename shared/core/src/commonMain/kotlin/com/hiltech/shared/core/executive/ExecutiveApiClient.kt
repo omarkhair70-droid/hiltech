@@ -16,6 +16,20 @@ class ExecutiveApiClient(
         explicitNulls = false
     },
 ) {
+    internal suspend fun handoverStatus(project: String, organization: String, installation: String): ExecutiveHandoverStatusDto {
+        require(canonicalExecutiveUuid(project) != null && canonicalExecutiveUuid(organization) != null)
+        return api.request(HttpMethod.Get, "/v1/projects/$project/service-delivery/status",
+            options = HiltechRequestOptions(installationId = installation),
+            decode = { json.decodeFromString(ExecutiveHandoverStatusDto.serializer(), it) }).also {
+            if (!it.projectId.equals(project, true) || !it.organizationId.equals(organization, true) ||
+                it.projectName.isBlank() || it.projectVersion <= 0 || it.deliveryState !in executiveHandoverStates ||
+                it.eventNumber < 0 || (it.eventNumber == 0) != (it.eventRecordedAt == null) ||
+                (it.packageVersion == null) != (it.packageCreatedAt == null) ||
+                (it.packageVersion ?: 1) <= 0 || minOf(it.workOrderCount, it.documentCount, it.openRequirementCount) < 0
+            ) throw ExecutiveSessionScopeMismatchException()
+        }
+    }
+
     suspend fun home(
         organizationId: String,
         installationId: String,

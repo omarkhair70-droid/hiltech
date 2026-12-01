@@ -125,6 +125,7 @@ data class ExecutiveHomeResponse(
     val maintenanceWork: ExecutiveSection<ExecutiveServiceWorkItem>? = null,
     val payrollWork: ExecutiveSection<ExecutiveStatusRow>? = null,
     val commercialWork: ExecutiveSection<ExecutiveStatusRow>? = null,
+    val handoverWork: ExecutiveSection<ExecutiveServiceWorkItem>? = null,
 )
 
 /** Port is a test seam; production implementation MUST reuse current domain ACL. */
@@ -134,6 +135,7 @@ interface ExecutiveSources {
     fun assetExceptions(actor: UUID, organizationId: UUID): ExecutiveSection<ExecutiveAssetException>
     fun recordedObligations(actor: UUID, organizationId: UUID): ExecutiveSection<ExecutiveFinanceObligation>? = null
     fun supportWork(actor: UUID, organizationId: UUID): ExecutiveSection<ExecutiveServiceWorkItem>? = null
+    fun handoverWork(actor: UUID, organizationId: UUID): ExecutiveSection<ExecutiveServiceWorkItem>? = null
     fun maintenanceWork(actor: UUID, organizationId: UUID): ExecutiveSection<ExecutiveServiceWorkItem>? = null
     fun payrollWork(actor: UUID, organizationId: UUID): ExecutiveSection<ExecutiveStatusRow>? = null
     fun commercialWork(actor: UUID, organizationId: UUID): ExecutiveSection<ExecutiveStatusRow>? = null
@@ -169,6 +171,8 @@ class CurrentExecutiveSources @Autowired constructor(
     private val commercial: CommercialService? = null,
 ) : ExecutiveSources {
     override fun supportWork(actor: UUID, organizationId: UUID) = serviceWork?.support(actor, organizationId)
+
+    override fun handoverWork(actor: UUID, organizationId: UUID) = serviceWork?.handover(actor, organizationId)
 
     override fun maintenanceWork(actor: UUID, organizationId: UUID) = serviceWork?.maintenance(actor, organizationId)
 
@@ -383,6 +387,7 @@ class ExecutiveHomeService(
         }
         val supportWork = optionalWindow(EXECUTIVE_SUPPORT_SOURCE) { sources.supportWork(actor, organizationId) }
         val maintenanceWork = optionalWindow(EXECUTIVE_MAINTENANCE_SOURCE) { sources.maintenanceWork(actor, organizationId) }
+        val handoverWork = optionalWindow(EXECUTIVE_HANDOVER_SOURCE) { sources.handoverWork(actor, organizationId) }
         val payrollWork = optionalWindow(EXECUTIVE_PAYROLL_SOURCE) { sources.payrollWork(actor, organizationId) }
         val commercialWork = optionalWindow(EXECUTIVE_COMMERCIAL_SOURCE) { sources.commercialWork(actor, organizationId) }
 
@@ -404,7 +409,7 @@ class ExecutiveHomeService(
             pendingDomains = buildList {
                 if (payrollWork.status == "UNAVAILABLE") add(ExecutivePendingDomain("PAYROLL"))
                 if (commercialWork.status == "UNAVAILABLE") add(ExecutivePendingDomain("SALES"))
-                add(ExecutivePendingDomain("HANDOVER"))
+                if (handoverWork.status == "UNAVAILABLE") add(ExecutivePendingDomain("HANDOVER"))
                 add(ExecutivePendingDomain("SECURITY_HARDWARE"))
             },
             recordedObligations = obligations,
@@ -412,6 +417,7 @@ class ExecutiveHomeService(
             maintenanceWork = maintenanceWork,
             payrollWork = payrollWork,
             commercialWork = commercialWork,
+            handoverWork = handoverWork,
         )
     }
 

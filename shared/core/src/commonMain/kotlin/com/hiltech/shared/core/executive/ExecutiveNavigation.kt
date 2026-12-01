@@ -12,6 +12,7 @@ enum class ExecutiveDestinationKind {
     APPROVAL_DETAIL,
     PROJECT_DETAIL,
     PROJECT_HEALTH,
+    HANDOVER_PROJECT,
     ASSET_AVAILABILITY,
 }
 
@@ -46,6 +47,12 @@ fun resolveExecutiveDestination(reference: ExecutiveSourceReferenceDto): Executi
         ) {
             return ExecutiveDestination(ExecutiveDestinationKind.PROJECT_HEALTH, match.groupValues[1])
         }
+    }
+
+    if (reference.module == "SERVICE_DELIVERY" && reference.sourceType == "HANDOVER_PROJECT" && expectedId != null &&
+        path == "/v1/projects/$sourceId/service-delivery/status"
+    ) {
+        return ExecutiveDestination(ExecutiveDestinationKind.HANDOVER_PROJECT, sourceId)
     }
 
     if (reference.module == "WAREHOUSE" && reference.sourceType == "ASSET" && expectedId != null &&
