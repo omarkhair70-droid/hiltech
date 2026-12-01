@@ -58,6 +58,38 @@ class ContractServiceCalendarTest {
         assertEquals("OVERDUE", timing.resolution.state)
     }
 
+    @Test
+    fun automaticEscalationWaitsForTheApprovedCalendarAndPause() {
+        val opened = at("2026-11-27T16:00:00Z")
+        val calendar = weekdays.copy(excludedDates = setOf(LocalDate.parse("2026-11-30")))
+        val pause = event(1, "PAUSE_AUTHORIZED", "2026-11-27T16:30:00Z")
+        val paused = listOf(pause)
+        assertEquals(emptyList<Pair<String, Instant>>(),
+            measureContractSla(calendar, opened, at("2026-12-01T12:00:00Z"), 90, 120, paused)
+                .unescalatedMisses(paused))
+        val resumed = paused + event(2, "PAUSE_ENDED", "2026-12-01T09:00:00Z")
+        assertEquals(emptyList<Pair<String, Instant>>(),
+            measureContractSla(calendar, opened, at("2026-12-01T10:00:00Z"), 90, 120, resumed)
+                .unescalatedMisses(resumed))
+        assertEquals(listOf("RESPONSE_ESCALATED" to at("2026-12-01T10:00:00Z")),
+            measureContractSla(calendar, opened, at("2026-12-01T10:01:00Z"), 90, 120, resumed)
+                .unescalatedMisses(resumed))
+    }
+
+    @Test
+    fun automaticEscalationReportsAMissedTargetOnceAndLeavesAnOnTimeTargetAlone() {
+        val from = at("2026-12-01T09:00:00Z")
+        val now = at("2026-12-01T12:00:00Z")
+        val completed = listOf(event(1, "RESPONSE_CONFIRMED", "2026-12-01T09:30:00Z"))
+        val missed = measureContractSla(weekdays, from, now, 30, 60, completed).unescalatedMisses(completed)
+        assertEquals(listOf("RESOLUTION_ESCALATED" to at("2026-12-01T10:00:00Z")), missed)
+        val recorded = completed + SlaEvent(2, "RESOLUTION_ESCALATED", "CONTRACTUAL_TARGET_MISSED", now, null, missed.single().second)
+        val acknowledged = recorded + event(3, "ESCALATION_ACKNOWLEDGED", "2026-12-01T12:01:00Z")
+        assertEquals(emptyList<Pair<String, Instant>>(),
+            measureContractSla(weekdays, from, at("2026-12-01T12:10:00Z"), 30, 60, acknowledged)
+                .unescalatedMisses(acknowledged))
+    }
+
     private fun at(value: String) = Instant.parse(value)
     private fun event(number: Int, type: String, time: String) = SlaEvent(number, type, type, at(time), UUID(0, 1))
 }

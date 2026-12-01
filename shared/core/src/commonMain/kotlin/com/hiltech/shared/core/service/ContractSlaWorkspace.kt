@@ -62,7 +62,9 @@ internal data class ContractSlaPolicyDto(
 )
 @Serializable internal data class ContractSlaTargetDto(val state:String,val deadline:String?=null,val completedAt:String?=null)
 @Serializable internal data class ContractSlaProofDto(val id:String,val label:String)
-@Serializable internal data class ContractSlaEventRowDto(val number:Int,val action:String,val reason:String,val actual:String,val actor:String)
+@Serializable internal data class ContractSlaEventRowDto(
+    val number:Int,val action:String,val reason:String,val actual:String,val actor:String,val automaticDeadline:String?=null,
+)
 @Serializable internal data class ContractSlaTicketDto(
     val ticketId:String,val policy:ContractSlaPolicyDto?=null,val latestVersion:Int,val response:ContractSlaTargetDto?=null,
     val resolution:ContractSlaTargetDto?=null,val escalated:Boolean,val actions:List<String>,
@@ -148,8 +150,11 @@ internal fun ContractSlaWorkspace(client:SupportTimeApiClient,project:String,tic
                 }}) {Text(hiltechText("إعادة محاولة نفس الإجراء", "Retry this action"))} }
             }
             page.history.asReversed().forEach {
-                HiltechKeyValue(slaName(it.action),"${it.actor} · ${it.actual}")
-                Text(it.reason)
+                val deadline = it.automaticDeadline
+                val actor = if (deadline == null) it.actor else hiltechText("مراقبة المهل التعاقدية", "Contract deadline monitor")
+                HiltechKeyValue(slaName(it.action),"$actor · ${it.actual}")
+                if (deadline == null) Text(it.reason)
+                else HiltechKeyValue(hiltechText("الموعد التعاقدي الفائت", "Missed contractual deadline"), deadline)
             }
         }
     }

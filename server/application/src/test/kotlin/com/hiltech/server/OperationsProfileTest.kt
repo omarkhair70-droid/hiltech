@@ -20,8 +20,6 @@ class OperationsProfileTest {
         "hiltech.evidence.storage.enabled",
         "hiltech.finance.bank-statement-intake.manual-entry-enabled",
         "hiltech.finance.gl-period-close.full-ledger-ready.enabled",
-        "hiltech.payroll.final-pay-review-enabled",
-        "hiltech.payroll.separation-source-enabled",
     )
 
     @Test
@@ -72,6 +70,23 @@ class OperationsProfileTest {
             val selected = environment(profile, mapOf("HILTECH_INTERNAL_OPERATIONS_ENABLED" to "false",
                 "HILTECH_FIELD_COMPLETION_ENABLED" to "true"))
             assertEquals(setOf("field.completion"), selected.identityProductCapabilities().operationAvailability.filterValues { it }.keys)
+        }
+    }
+
+    @Test
+    fun finalPaySourceAndReviewFollowInternalAvailabilityAndKeepExplicitStopControls() {
+        val source = "hiltech.payroll.separation-source-enabled"
+        val review = "hiltech.payroll.final-pay-review-enabled"
+        for (profile in listOf(null, "operations")) {
+            val product = environment(profile)
+            assertTrue(product.getRequiredProperty(source, Boolean::class.java))
+            assertTrue(product.getRequiredProperty(review, Boolean::class.java))
+            val disabled = environment(profile, mapOf("HILTECH_INTERNAL_OPERATIONS_ENABLED" to "false"))
+            assertFalse(disabled.getRequiredProperty(source, Boolean::class.java))
+            assertFalse(disabled.getRequiredProperty(review, Boolean::class.java))
+            val isolated = environment(profile, mapOf("HILTECH_PAYROLL_FINAL_PAY_REVIEW_ENABLED" to "false"))
+            assertTrue(isolated.getRequiredProperty(source, Boolean::class.java))
+            assertFalse(isolated.getRequiredProperty(review, Boolean::class.java))
         }
     }
 

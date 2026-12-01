@@ -34,6 +34,7 @@ internal data class InboxSlaEscalationDto(
     val escalationId: String, val projectId: String, val projectName: String, val ticketId: String, val ticketTitle: String,
     val escalationKind: String, val escalatedAt: String, val acknowledgedAt: String? = null, val latestVersion: Int,
     val response: ContractSlaTargetDto, val resolution: ContractSlaTargetDto, val canAcknowledge: Boolean,
+    val automaticDeadline: String? = null,
 )
 
 @Serializable
@@ -113,6 +114,9 @@ internal fun InboxSlaEscalation(
             Text(source.ticketTitle, style = MaterialTheme.typography.titleMedium)
             HiltechKeyValue(hiltechText("المشروع", "Project"), source.projectName)
             HiltechKeyValue(hiltechText("وقت التصعيد", "Escalated at"), source.escalatedAt)
+            source.automaticDeadline?.let {
+                HiltechKeyValue(hiltechText("الموعد التعاقدي الفائت", "Missed contractual deadline"), it)
+            }
             SlaTarget(hiltechText("الرد التعاقدي", "Contractual response"), source.response)
             SlaTarget(hiltechText("الحل التعاقدي", "Contractual resolution"), source.resolution)
             source.acknowledgedAt?.let { HiltechKeyValue(hiltechText("وقت تأكيد الاستلام", "Acknowledged at"), it) }

@@ -60,6 +60,7 @@ data class ContractSlaInboxDetail(
     val escalationId: UUID, val projectId: UUID, val projectName: String, val ticketId: UUID, val ticketTitle: String,
     val escalationKind: String, val escalatedAt: String, val acknowledgedAt: String?, val latestVersion: Int,
     val response: ContractSlaTarget, val resolution: ContractSlaTarget, val canAcknowledge: Boolean,
+    val automaticDeadline: String? = null,
 )
 
 data class ContractSlaPrepare(
@@ -78,7 +79,10 @@ data class ContractSlaEventInput(
     val operationId: UUID, val policyId: UUID, val expectedVersion: Int, val action: String,
     val reason: String, val occurredAt: Instant? = null, val evidenceId: UUID? = null,
 )
-data class ContractSlaEventView(val number: Int, val action: String, val reason: String, val actual: String, val actor: String)
+data class ContractSlaEventView(
+    val number: Int, val action: String, val reason: String, val actual: String, val actor: String,
+    val automaticDeadline: String? = null,
+)
 data class ContractSlaProof(val id: UUID, val label: String)
 data class ContractSlaTarget(val state: String, val deadline: String?, val completedAt: String?)
 data class ContractSlaTicketPage(
@@ -93,9 +97,18 @@ internal data class ContractSlaPolicy(
 ) {
     fun calendar()=ContractServiceCalendar(ZoneId.of(input.zone),input.weekdays,input.opens,input.closes,input.exclusions.toSet())
 }
-internal data class SlaEvent(val number:Int,val type:String,val reason:String,val time:Instant,val actor:UUID)
+internal data class SlaEvent(
+    val number: Int, val type: String, val reason: String, val time: Instant, val actor: UUID?,
+    val automaticDeadline: Instant? = null,
+)
 internal data class SlaTiming(val response: ContractSlaTarget,val resolution: ContractSlaTarget,
     val pauseStart: Instant?,val resolutionAt: Instant?,val escalated:Boolean)
+
+internal fun SlaTiming.unescalatedMisses(events: List<SlaEvent>): List<Pair<String, Instant>> =
+    listOf("RESPONSE_ESCALATED" to response, "RESOLUTION_ESCALATED" to resolution).mapNotNull { (kind, target) ->
+        target.deadline?.takeIf { target.state in setOf("OVERDUE", "BREACHED") && events.none { it.type == kind } }
+            ?.let { kind to Instant.parse(it) }
+    }
 
 internal fun measureContractSla(cal: ContractServiceCalendar, start: Instant, now: Instant, responseMinutes: Int,
                                 resolutionMinutes: Int, events: List<SlaEvent>): SlaTiming {
@@ -272,6 +285,38 @@ class ContractSlaService(private val jdbc:JdbcTemplate,private val source:Contra
     @Transactional(readOnly=true)
     fun ticket(actor:UUID,project:UUID,ticket:UUID):ContractSlaTicketPage = snapshot(actor,project,ticket).second
 
+    @Transactional
+    fun escalateDueTargets(org: UUID, project: UUID, ticket: UUID) {
+        val opened = jdbc.query("""
+            SELECT created_at FROM service_support_ticket
+            WHERE organization_id=? AND project_id=? AND id=? FOR UPDATE SKIP LOCKED
+        """.trimIndent(), { r, _ -> r.getObject(1, OffsetDateTime::class.java).toInstant() }, org, project, ticket)
+            .singleOrNull() ?: return
+        val previous = history(org, project, ticket)
+        val policy = ticketPolicy(org, project, opened, previous) ?: return
+        if (!source.member(org, policy.owner)) return
+        val now = clock.instant()
+        if (now < opened) return
+        val recorded = previous.map { it.second }
+        val timing = measureContractSla(policy.calendar(), opened, now, policy.input.responseMinutes,
+            policy.input.resolutionMinutes, recorded)
+        val missed = timing.unescalatedMisses(recorded)
+        if (missed.isEmpty()) return
+        val correlation = "sla-deadline:$ticket"
+        val timestamp = now.atOffset(ZoneOffset.UTC)
+        for ((index, miss) in missed.withIndex()) {
+            val (kind, deadline) = miss
+            val id = UUID.nameUUIDFromBytes("$correlation:$kind".encodeToByteArray())
+            jdbc.update("""
+                INSERT INTO service_contract_sla_event(id,organization_id,project_id,ticket_id,policy_id,
+                    event_number,event_type,reason,recorded_at,occurred_at,automatic_deadline)
+                VALUES(?,?,?,?,?,?,?,'CONTRACTUAL_TARGET_MISSED',?,?,?)
+            """.trimIndent(), id, org, project, ticket, policy.subject.subjectId,
+                (recorded.lastOrNull()?.number ?: 0) + index + 1, kind, timestamp, timestamp, deadline.atOffset(ZoneOffset.UTC))
+        }
+        events.publishEvent(ContractSlaOwnerAttentionChanged(org, ticket, correlation))
+    }
+
     @Transactional(readOnly = true)
     fun inboxDetail(actor: UUID, event: UUID): ContractSlaInboxDetail {
         val entry = inboxEscalation(actor, event)
@@ -280,7 +325,7 @@ class ContractSlaService(private val jdbc:JdbcTemplate,private val source:Contra
         if (policy?.owner != actor || current.response == null || current.resolution == null) slaHidden()
         return ContractSlaInboxDetail(event, entry.project, project.name, entry.ticket, entry.title, entry.kind,
             entry.recorded.toString(), entry.acknowledged?.toString(), current.latestVersion, current.response, current.resolution,
-            entry.acknowledged == null && "ESCALATION_ACKNOWLEDGED" in current.actions)
+            entry.acknowledged == null && "ESCALATION_ACKNOWLEDGED" in current.actions, entry.automaticDeadline?.toString())
     }
 
     @Transactional
@@ -293,16 +338,17 @@ class ContractSlaService(private val jdbc:JdbcTemplate,private val source:Contra
     }
 
     private data class InboxEscalation(val org: UUID, val project: UUID, val ticket: UUID, val title: String, val kind: String,
-        val recorded: Instant, val acknowledged: Instant?)
+        val recorded: Instant, val acknowledged: Instant?, val automaticDeadline: Instant?)
     private fun inboxEscalation(actor: UUID, id: UUID): InboxEscalation {
         val entry = jdbc.query("""
-            SELECT e.organization_id,e.project_id,e.ticket_id,t.title,e.event_type,e.recorded_at,e.acknowledged_at
+            SELECT e.organization_id,e.project_id,e.ticket_id,t.title,e.event_type,e.recorded_at,e.acknowledged_at,e.automatic_deadline
             FROM service_sla_owner_escalation e JOIN service_support_ticket t ON t.organization_id=e.organization_id
                 AND t.project_id=e.project_id AND t.id=e.ticket_id
             WHERE e.id=? AND e.escalation_owner=?
         """.trimIndent(), { r, _ -> InboxEscalation(r.getObject(1, UUID::class.java), r.getObject(2, UUID::class.java),
             r.getObject(3, UUID::class.java), r.getString(4), r.getString(5), r.getObject(6, OffsetDateTime::class.java).toInstant(),
-            r.getObject(7, OffsetDateTime::class.java)?.toInstant()) }, id, actor).singleOrNull() ?: slaHidden()
+            r.getObject(7, OffsetDateTime::class.java)?.toInstant(), r.getObject(8, OffsetDateTime::class.java)?.toInstant()) },
+            id, actor).singleOrNull() ?: slaHidden()
         if (!source.member(entry.org, actor)) slaHidden()
         return entry
     }
@@ -351,13 +397,8 @@ class ContractSlaService(private val jdbc:JdbcTemplate,private val source:Contra
         val org=p.organizationId
         if(!source.member(org,actor)) slaHidden()
         val opened=openedAt(org,project,ticket)
-        val previous=jdbc.query("""
-            SELECT policy_id,event_number,event_type,reason,occurred_at,recorded_by FROM service_contract_sla_event
-            WHERE organization_id=? AND project_id=? AND ticket_id=? ORDER BY event_number
-        """.trimIndent(),{r,_->r.sid("policy_id") to SlaEvent(r.getInt("event_number"),r.getString("event_type"),r.getString("reason"),
-            r.getObject("occurred_at",OffsetDateTime::class.java).toInstant(),r.sid("recorded_by"))},org,project,ticket)
-        val c=source.contract(org,project)
-        val policy=previous.firstOrNull()?.let { source.one(org,it.first) } ?: c?.let { source.applicable(org,project,it,opened) }
+        val previous=history(org,project,ticket)
+        val policy=ticketPolicy(org,project,opened,previous)
         val manager=source.manages(actor,p)
         if(!manager && policy?.owner!=actor) slaHidden()
         if(policy==null) return null to ContractSlaTicketPage(ticket,null,0,null,null,false,emptyList(),emptyList(),emptyList())
@@ -376,11 +417,24 @@ class ContractSlaService(private val jdbc:JdbcTemplate,private val source:Contra
         val proofs=if(manager && actions.any(proofEvents::contains)) docs.readyDocuments(org,project)
             .filter { it.purpose=="CLIENT_RESPONSE" && it.targetType=="SERVICE_DELIVERY_DOCUMENT" }
             .map { ContractSlaProof(it.id,it.title) } else emptyList()
-        val names=events.map { it.actor }.distinct().associateWith(docs::name)
-        val history=events.map { ContractSlaEventView(it.number,it.type,it.reason,it.time.toString(),names[it.actor].orEmpty()) }
+        val names=events.mapNotNull { it.actor }.distinct().associateWith(docs::name)
+        val history=events.map { ContractSlaEventView(it.number,it.type,it.reason,it.time.toString(),it.actor?.let(names::get).orEmpty(),
+            it.automaticDeadline?.toString()) }
         return policy to ContractSlaTicketPage(ticket,view(policy),events.lastOrNull()?.number ?: 0,timing.response,timing.resolution,
             timing.escalated,actions,proofs,history)
     }
+
+    private fun history(org: UUID, project: UUID, ticket: UUID): List<Pair<UUID, SlaEvent>> = jdbc.query("""
+        SELECT policy_id,event_number,event_type,reason,occurred_at,recorded_by,automatic_deadline FROM service_contract_sla_event
+        WHERE organization_id=? AND project_id=? AND ticket_id=? ORDER BY event_number
+    """.trimIndent(), { r, _ -> r.sid("policy_id") to SlaEvent(r.getInt("event_number"), r.getString("event_type"),
+        r.getString("reason"), r.getObject("occurred_at", OffsetDateTime::class.java).toInstant(),
+        r.getObject("recorded_by", UUID::class.java), r.getObject("automatic_deadline", OffsetDateTime::class.java)?.toInstant())
+    }, org, project, ticket)
+
+    private fun ticketPolicy(org: UUID, project: UUID, opened: Instant, history: List<Pair<UUID, SlaEvent>>) =
+        history.firstOrNull()?.let { source.one(org, it.first) }
+            ?: source.contract(org, project)?.let { source.applicable(org, project, it, opened) }
 
     private fun view(p:ContractSlaPolicy):ContractSlaPolicyView {
         val a=approvals.subjectStatus(p.subject,SLA_REVIEW_POLICY)

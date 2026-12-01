@@ -27,6 +27,7 @@ class InboxApiClientTest {
         val escalation = InboxSlaEscalationDto(eventId, itemId, "Project", itemId, "Request", "RESPONSE_ESCALATED",
             at, null, 2, target, target, true)
         assertTrue(escalation.matches(item))
+        assertTrue(escalation.copy(automaticDeadline = "2026-11-30T09:30:00Z").matches(item))
         assertFalse(escalation.copy(escalationId = itemId).matches(item))
         assertFalse(escalation.copy(latestVersion = 1).matches(item))
         assertFalse(escalation.matches(item.copy(actionKey = "DECIDE_APPROVAL")))
