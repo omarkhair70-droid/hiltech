@@ -1975,7 +1975,14 @@ private fun OffboardingAdminSection(
                 MaterialTheme.typography.titleSmall,
         )
         offboarding.blockers.forEach {
-            Text("• $it")
+            val label = when (it) {
+                "SOURCE_PROJECT_OBLIGATIONS_REMAIN" -> hiltechText("توجد مسؤوليات مشروع مفتوحة.", "Open project responsibilities remain.")
+                "SOURCE_ASSET_OBLIGATIONS_REMAIN" -> hiltechText("توجد أصول أو مواد في عهدة الموظف.", "Assets or issued materials remain in employee custody.")
+                "SOURCE_FINANCE_OBLIGATIONS_REMAIN" -> hiltechText("توجد عهدة مالية أو سلفة غير مسوّاة.", "An employee advance or cash custody balance remains.")
+                "SOURCE_PAYROLL_OBLIGATIONS_REMAIN" -> hiltechText("توجد تسوية رواتب مسجلة لم يكتمل ترحيلها.", "A recorded payroll obligation remains unsettled.")
+                else -> it
+            }
+            Text("• $label")
         }
     }
 

@@ -68,6 +68,8 @@ interface OffboardingPersistencePort {
         caseId: UUID,
     ): List<OffboardingClearanceRecord>
 
+    fun outstandingDomains(organizationId: UUID, employeeId: UUID, at: Instant): Set<OffboardingClearanceType>
+
     fun transitionEmployeeToOffboarding(
         employeeId: UUID,
         expectedVersion: Long,
@@ -116,6 +118,46 @@ interface OffboardingPersistencePort {
 class JdbcOffboardingPersistence(
     private val jdbc: JdbcTemplate,
 ) : OffboardingPersistencePort {
+    override fun outstandingDomains(
+        organizationId: UUID,
+        employeeId: UUID,
+        at: Instant,
+    ): Set<OffboardingClearanceType> = jdbc.query(
+        """
+        WITH subject AS (SELECT CAST(? AS uuid) AS org, CAST(? AS uuid) AS employee, CAST(? AS timestamptz) AS at)
+        SELECT 'PROJECT' FROM subject s WHERE EXISTS (
+            SELECT 1 FROM project_responsibility r JOIN project p ON p.organization_id = r.organization_id AND p.id = r.project_id
+            WHERE r.organization_id = s.org AND r.principal_employee_id = s.employee AND r.state = 'ACTIVE'
+              AND r.effective_from <= s.at AND (r.effective_to IS NULL OR r.effective_to > s.at)
+              AND p.lifecycle_state NOT IN ('DELIVERED','CLOSED')
+        )
+        UNION ALL
+        SELECT 'ASSET' FROM subject s WHERE EXISTS (
+            SELECT 1 FROM asset_custody_projection c JOIN asset a ON a.id = c.asset_id
+            WHERE a.organization_id = s.org AND c.current_custodian_target_type = 'EMPLOYEE'
+              AND c.current_custodian_target_id = s.employee
+        ) OR EXISTS (
+            SELECT 1 FROM stock_issued_ledger l
+            WHERE l.organization_id = s.org AND l.employee_id = s.employee AND l.outstanding_qty > 0
+        )
+        UNION ALL
+        SELECT 'FINANCE' FROM subject s WHERE EXISTS (
+            SELECT 1 FROM finance_employee_custody_balance b
+            WHERE b.organization_id = s.org AND b.employee_id = s.employee AND b.remaining_amount <> 0
+        )
+        UNION ALL
+        SELECT 'PAYROLL' FROM subject s WHERE EXISTS (
+            SELECT 1 FROM finance_payroll_opening_balance b
+            WHERE b.organization_id = s.org AND b.employee_id = s.employee AND b.remaining_to_post <> 0
+        ) OR EXISTS (
+            SELECT 1 FROM finance_payroll_recovery_balance b
+            WHERE b.organization_id = s.org AND b.employee_id = s.employee AND b.remaining_to_post <> 0
+        )
+        """.trimIndent(),
+        { row, _ -> OffboardingClearanceType.valueOf(row.getString(1)) },
+        organizationId, employeeId, at.atOffset(ZoneOffset.UTC),
+    ).toSet()
+
     override fun employee(
         employeeId: UUID,
         forUpdate: Boolean,
