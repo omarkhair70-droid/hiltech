@@ -9,6 +9,8 @@ const val EXECUTIVE_INBOX_SOURCE = "INBOX_WORK_QUEUE"
 const val EXECUTIVE_PROJECT_SOURCE = "PROJECTS_AND_PROJECT_HEALTH"
 const val EXECUTIVE_ASSET_SOURCE = "ASSET_SERVICE_QUEUE"
 const val EXECUTIVE_FINANCE_SOURCE = "FINANCE_RECORDED_OBLIGATIONS"
+const val EXECUTIVE_SUPPORT_SOURCE = "INTERNAL_SUPPORT_TICKETS"
+const val EXECUTIVE_MAINTENANCE_SOURCE = "INTERNAL_MAINTENANCE_AGENDA"
 const val EXECUTIVE_ACTOR_SCOPE = "CURRENT_ACTOR_ACROSS_AUTHORIZED_MEMBERSHIPS"
 
 fun executiveSectionTrusted(section: ExecutiveSectionDto<*>, expectedSource: String): Boolean =
@@ -18,6 +20,16 @@ fun executiveSectionTrusted(section: ExecutiveSectionDto<*>, expectedSource: Str
 fun executiveDecisionsTrusted(home: ExecutiveHomeDto): Boolean =
     home.needsYouScope == EXECUTIVE_ACTOR_SCOPE &&
         executiveSectionTrusted(home.needsYou, EXECUTIVE_INBOX_SOURCE)
+
+internal fun executiveServiceWindowTrusted(
+    section: ExecutiveSectionDto<ExecutiveServiceWorkItemDto>, expectedSource: String,
+): Boolean = executiveSectionTrusted(section, expectedSource) &&
+    section.status == "PARTIAL" && section.partial && section.items.size <= 12 &&
+    section.items.all {
+        canonicalExecutiveUuid(it.id) != null && it.title.isNotBlank() && it.state.isNotBlank() &&
+            it.projectReference.sourceId == it.projectId &&
+            resolveExecutiveDestination(it.projectReference)?.kind == ExecutiveDestinationKind.PROJECT_DETAIL
+    }
 
 private val recordedCurrency = Regex("[A-Z]{3}")
 private val recordedAmount = Regex("[0-9]+(\\.[0-9]+)?")

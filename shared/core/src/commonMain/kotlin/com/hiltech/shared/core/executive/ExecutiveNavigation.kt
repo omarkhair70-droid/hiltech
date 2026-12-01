@@ -77,7 +77,7 @@ fun resolveExecutiveProjectSignalDestination(
     }
 }
 
-private fun canonicalExecutiveUuid(value: String): String? {
+internal fun canonicalExecutiveUuid(value: String): String? {
     val isCanonical = Regex(
         "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
     ).matches(value)

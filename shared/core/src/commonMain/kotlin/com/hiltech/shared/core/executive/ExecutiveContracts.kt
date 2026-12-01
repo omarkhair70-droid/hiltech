@@ -88,6 +88,17 @@ data class ExecutiveFinanceObligationDto(
 )
 
 @Serializable
+data class ExecutiveServiceWorkItemDto(
+    val id: String,
+    val projectId: String,
+    val projectCode: String,
+    val title: String,
+    val state: String,
+    val observedEventAt: String,
+    val projectReference: ExecutiveSourceReferenceDto,
+)
+
+@Serializable
 data class ExecutiveHomeDto(
     val viewerIdentityId: String,
     val organizationId: String,
@@ -99,4 +110,6 @@ data class ExecutiveHomeDto(
     val assetExceptions: ExecutiveSectionDto<ExecutiveAssetExceptionDto>,
     val pendingDomains: List<ExecutivePendingDomainDto>,
     val recordedObligations: ExecutiveSectionDto<ExecutiveFinanceObligationDto>? = null,
+    val supportWork: ExecutiveSectionDto<ExecutiveServiceWorkItemDto>? = null,
+    val maintenanceWork: ExecutiveSectionDto<ExecutiveServiceWorkItemDto>? = null,
 )

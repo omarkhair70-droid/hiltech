@@ -5,7 +5,13 @@ import com.hiltech.server.finance.FinanceDeskExposure
 import com.hiltech.server.finance.FinanceDeskExposureTotal
 import com.hiltech.server.inbox.InboxService
 import com.hiltech.server.projects.ProjectsService
+import com.hiltech.server.projects.ProjectLifecycleState
+import com.hiltech.server.projects.ProjectSnapshot
+import com.hiltech.server.projects.ProjectSourceType
 import com.hiltech.server.platform.ProductApiException
+import com.hiltech.server.service.InternalSupportTicketDto
+import com.hiltech.server.service.MaintenanceAgendaService
+import com.hiltech.server.service.SupportDeskService
 import com.hiltech.server.warehouse.AssetAvailabilityView
 import com.hiltech.server.warehouse.AssetService
 import com.hiltech.server.warehouse.AssetServiceQueueEntry
@@ -20,6 +26,10 @@ import org.mockito.Mockito.never
 import org.mockito.Mockito.times
 import org.mockito.Mockito.verify
 import org.springframework.http.HttpStatus
+import org.springframework.mock.env.MockEnvironment
+import java.time.Clock
+import java.time.Instant
+import java.time.ZoneOffset
 import java.util.UUID
 
 class CurrentExecutiveSourcesTest {
@@ -78,6 +88,40 @@ class CurrentExecutiveSourcesTest {
         assertEquals(listOf("AP" to "EGP", "AR" to "USD"), result.items.map { it.kind to it.currency })
         assertEquals("1200.00", result.items.first().knownOutstanding)
         assertEquals(2L, result.items.first().openWithoutDueDate)
+    }
+
+    @Test
+    fun supportWindowUsesProjectManagerAuthorizationAndSkipsForeignProjects() {
+        val now = Instant.parse("2026-12-01T05:00:00Z")
+        fun project(code: String, scope: UUID = organization) = ProjectSnapshot(
+            UUID.nameUUIDFromBytes(code.toByteArray()), scope, code, code, UUID.randomUUID(), "Client",
+            ProjectSourceType.INTERNAL, null, ProjectLifecycleState.ACTIVE, null, null, null,
+            1, 1, now, now, 1,
+        )
+        val allowed = project("ALLOWED")
+        val denied = project("DENIED")
+        val foreign = project("FOREIGN", UUID.randomUUID())
+        val support = Mockito.mock(SupportDeskService::class.java)
+        val maintenance = Mockito.mock(MaintenanceAgendaService::class.java)
+        Mockito.`when`(projects.myProjects(actor, organization, 8)).thenReturn(listOf(allowed, denied, foreign))
+        Mockito.`when`(support.tickets(allowed.projectId, actor, 5)).thenReturn(listOf(InternalSupportTicketDto(
+            UUID.randomUUID().toString(), allowed.projectId.toString(), allowed.clientOrganizationId.toString(),
+            "Approved ticket", "Private description", "CRITICAL", "HIGH", "OPEN",
+            coverageState = "NOT_EVALUATED", slaState = "NOT_CONFIGURED", clientVisibility = "INTERNAL_ONLY",
+            openedByUserId = actor.toString(), createdAt = now.toString(), duplicateReplay = false,
+        )))
+        Mockito.`when`(support.tickets(denied.projectId, actor, 5)).thenThrow(
+            ProductApiException("SUPPORT_PROJECT_NOT_FOUND", "Unavailable", HttpStatus.NOT_FOUND),
+        )
+        val result = checkNotNull(ExecutiveServiceWorkSources(
+            projects, support, maintenance, MockEnvironment().withProperty("hiltech.phase11.support.enabled", "true"),
+            Clock.fixed(now, ZoneOffset.UTC),
+        ).support(actor, organization))
+        assertEquals("PARTIAL", result.status)
+        assertEquals("SOME_PROJECT_QUEUES_UNAVAILABLE", result.unavailableReason)
+        assertEquals("Approved ticket", result.items.single().title)
+        assertEquals(allowed.projectId.toString(), result.items.single().projectReference.sourceId)
+        verify(support, never()).tickets(foreign.projectId, actor, 5)
     }
 
     @Test

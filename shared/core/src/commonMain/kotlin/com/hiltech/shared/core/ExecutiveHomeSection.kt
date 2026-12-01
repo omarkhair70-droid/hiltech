@@ -35,6 +35,7 @@ import com.hiltech.shared.core.executive.ExecutivePulseItem
 import com.hiltech.shared.core.executive.ExecutiveDestination
 import com.hiltech.shared.core.executive.ExecutiveHomeDto
 import com.hiltech.shared.core.executive.ExecutiveSectionDto
+import com.hiltech.shared.core.executive.ExecutiveServiceWorkItemDto
 import com.hiltech.shared.core.executive.ExecutiveSourceReferenceDto
 import com.hiltech.shared.core.executive.resolveExecutiveDestination
 import com.hiltech.shared.core.executive.resolveExecutiveProjectSignalDestination
@@ -47,6 +48,9 @@ import com.hiltech.shared.core.executive.executiveSectionTrusted
 import com.hiltech.shared.core.executive.executiveDecisionsTrusted
 import com.hiltech.shared.core.executive.EXECUTIVE_PROJECT_SOURCE
 import com.hiltech.shared.core.executive.EXECUTIVE_ASSET_SOURCE
+import com.hiltech.shared.core.executive.EXECUTIVE_SUPPORT_SOURCE
+import com.hiltech.shared.core.executive.EXECUTIVE_MAINTENANCE_SOURCE
+import com.hiltech.shared.core.executive.executiveServiceWindowTrusted
 
 /**
  * Native Windows + Android executive surface. Stateless by design:
@@ -305,11 +309,22 @@ fun ExecutiveHomeSection(
                 HorizontalDivider()
             }
 
-            Text("مصادر لم يتم تفعيلها بعد", style = MaterialTheme.typography.titleMedium)
-            Text(
-                "تظهر كشوف المرتبات والمبيعات والتزامات الصيانة عند اعتماد مصادرها وصلاحياتها.",
-                style = MaterialTheme.typography.bodyMedium,
-            )
+            home.supportWork?.let {
+                ExecutiveServiceWindow(it, EXECUTIVE_SUPPORT_SOURCE,
+                    hiltechText("أحدث بلاغات الدعم", "Recent support tickets"),
+                    hiltechText("المشاريع التي تديرها وتسمح صلاحيتك بقراءة بلاغاتها.", "Tickets you can read in projects you manage."),
+                    onOpenSource, canOpenDestination)
+                HorizontalDivider()
+            }
+            home.maintenanceWork?.let {
+                ExecutiveServiceWindow(it, EXECUTIVE_MAINTENANCE_SOURCE,
+                    hiltechText("أجندة زيارات الصيانة", "Maintenance agenda"),
+                    hiltechText("نافذة جزئية للزيارات الداخلية المخططة خلال سبعة أيام.", "A partial view of internally planned visits for the next seven days."),
+                    onOpenSource, canOpenDestination)
+                HorizontalDivider()
+            }
+
+            Text(hiltechText("مصادر بانتظار الربط", "Pending sources"), style = MaterialTheme.typography.titleMedium)
             home.pendingDomains.forEach { domain ->
                 Text(
                     domain.domain + " · " + domain.status,
@@ -334,6 +349,29 @@ fun ExecutiveHomeSection(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun ExecutiveServiceWindow(
+    section: ExecutiveSectionDto<ExecutiveServiceWorkItemDto>, source: String, title: String,
+    description: String, onOpenSource: (ExecutiveDestination) -> Unit,
+    canOpenDestination: (ExecutiveDestination) -> Boolean,
+) {
+    val trusted = executiveServiceWindowTrusted(section, source)
+    ExecutiveSectionHeader(title, section, description, trusted)
+    if (!trusted) return
+    if (section.items.isEmpty()) EmptyExecutiveSection()
+    section.items.forEach { item ->
+        ExecutiveSourceCard(
+            title = item.title,
+            detail = item.state,
+            sourceLine = item.projectCode + " · " + item.observedEventAt,
+            actionLabel = hiltechText("افتح المشروع", "Open project"),
+            reference = item.projectReference,
+            onOpenSource = onOpenSource,
+            canOpenDestination = canOpenDestination,
+        )
     }
 }
 

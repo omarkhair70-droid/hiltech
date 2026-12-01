@@ -163,11 +163,11 @@ class JdbcSupportDeskStore(private val jdbc: JdbcTemplate) {
             id, projectId,
         ).singleOrNull()
 
-    fun tickets(projectId: UUID): List<InternalSupportTicketDto> =
+    fun tickets(projectId: UUID, limit: Int = 200): List<InternalSupportTicketDto> =
         jdbc.query(
-            "SELECT id FROM service_support_ticket WHERE project_id = ? ORDER BY created_at DESC LIMIT 200",
+            "SELECT id FROM service_support_ticket WHERE project_id = ? ORDER BY created_at DESC,id DESC LIMIT ?",
             { rs, _ -> rs.getObject("id", UUID::class.java) },
-            projectId,
+            projectId, limit.coerceIn(1, 200),
         ).mapNotNull { ticket(it, projectId) }
 
     fun addInternalNote(
@@ -226,9 +226,9 @@ class SupportDeskService(
     private val clock: Clock,
 ) {
     @Transactional(readOnly = true)
-    fun tickets(projectId: UUID, actor: UUID): List<InternalSupportTicketDto> {
+    fun tickets(projectId: UUID, actor: UUID, limit: Int = 200): List<InternalSupportTicketDto> {
         managedProject(projectId, actor)
-        return store.tickets(projectId)
+        return store.tickets(projectId, limit)
     }
 
     @Transactional(readOnly = true)

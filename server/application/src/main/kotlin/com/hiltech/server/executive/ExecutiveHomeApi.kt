@@ -115,6 +115,8 @@ data class ExecutiveHomeResponse(
     val assetExceptions: ExecutiveSection<ExecutiveAssetException>,
     val pendingDomains: List<ExecutivePendingDomain>,
     val recordedObligations: ExecutiveSection<ExecutiveFinanceObligation>? = null,
+    val supportWork: ExecutiveSection<ExecutiveServiceWorkItem>? = null,
+    val maintenanceWork: ExecutiveSection<ExecutiveServiceWorkItem>? = null,
 )
 
 /** Port is a test seam; production implementation MUST reuse current domain ACL. */
@@ -123,6 +125,8 @@ interface ExecutiveSources {
     fun projects(actor: UUID, organizationId: UUID): ExecutiveSection<ExecutiveProject>
     fun assetExceptions(actor: UUID, organizationId: UUID): ExecutiveSection<ExecutiveAssetException>
     fun recordedObligations(actor: UUID, organizationId: UUID): ExecutiveSection<ExecutiveFinanceObligation>? = null
+    fun supportWork(actor: UUID, organizationId: UUID): ExecutiveSection<ExecutiveServiceWorkItem>? = null
+    fun maintenanceWork(actor: UUID, organizationId: UUID): ExecutiveSection<ExecutiveServiceWorkItem>? = null
 }
 
 /**
@@ -150,7 +154,12 @@ class CurrentExecutiveSources @Autowired constructor(
     private val warehouses: WarehouseReadService,
     private val assetService: AssetService,
     private val finance: FinanceAccountingDeskService? = null,
+    private val serviceWork: ExecutiveServiceWorkSources? = null,
 ) : ExecutiveSources {
+    override fun supportWork(actor: UUID, organizationId: UUID) = serviceWork?.support(actor, organizationId)
+
+    override fun maintenanceWork(actor: UUID, organizationId: UUID) = serviceWork?.maintenance(actor, organizationId)
+
     override fun recordedObligations(actor: UUID, organizationId: UUID): ExecutiveSection<ExecutiveFinanceObligation>? {
         val desk = finance ?: return null
         val payables = desk.exposure(actor, organizationId, "AP", 0)
@@ -341,6 +350,8 @@ class ExecutiveHomeService(
                 unavailableReason = "SOURCE_READ_FAILED_OR_NOT_AUTHORIZED",
             )
         }
+        val supportWork = serviceWindow(EXECUTIVE_SUPPORT_SOURCE) { sources.supportWork(actor, organizationId) }
+        val maintenanceWork = serviceWindow(EXECUTIVE_MAINTENANCE_SOURCE) { sources.maintenanceWork(actor, organizationId) }
 
         // A membership may be revoked while the source queries run. Never
         // deliver a successful cross-domain snapshot if that has happened.
@@ -360,12 +371,22 @@ class ExecutiveHomeService(
             pendingDomains = listOf(
                 ExecutivePendingDomain("PAYROLL"),
                 ExecutivePendingDomain("SALES"),
-                ExecutivePendingDomain("HANDOVER_SUPPORT_MAINTENANCE"),
+                ExecutivePendingDomain("HANDOVER"),
                 ExecutivePendingDomain("SECURITY_HARDWARE"),
             ),
             recordedObligations = obligations,
+            supportWork = supportWork,
+            maintenanceWork = maintenanceWork,
         )
     }
+
+    private fun serviceWindow(source: String, read: () -> ExecutiveSection<ExecutiveServiceWorkItem>?) =
+        safely(source) {
+            read() ?: ExecutiveSection(
+                "UNAVAILABLE", emptyList(), source, null, false,
+                unavailableReason = "SOURCE_DISABLED_OR_NOT_AUTHORIZED",
+            )
+        }
 
     private fun requireCurrentOrganizationAccess(actor: UUID, organizationId: UUID) {
         if (!access.isCurrentMember(actor, organizationId)) {
