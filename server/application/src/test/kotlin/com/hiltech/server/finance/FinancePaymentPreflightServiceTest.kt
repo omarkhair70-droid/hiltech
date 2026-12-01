@@ -21,12 +21,12 @@ class FinancePaymentPreflightServiceTest {
     private val org = UUID.randomUUID()
     private val now = Instant.parse("2026-11-23T11:00:00Z")
 
-    private fun service(enabled: Boolean = false): FinancePaymentPreflightService {
+    private fun service(enabled: Boolean = false, desk: FinanceAccountingDeskService? = null): FinancePaymentPreflightService {
         val env = StandardEnvironment()
         env.propertySources.addFirst(MapPropertySource("test",
             mapOf("hiltech.finance.payment-preflight.enabled" to enabled)))
         return FinancePaymentPreflightService(
-            payable, Clock.fixed(now, ZoneOffset.UTC), env,
+            payable, Clock.fixed(now, ZoneOffset.UTC), env, desk,
         )
     }
 
@@ -66,13 +66,31 @@ class FinancePaymentPreflightServiceTest {
         assertEquals(source.sourceSha256, row.sourceSha256)
         assertFalse(row.actionablePaymentInstruction)
         assertFalse(row.paymentExecutionAvailable)
-        assertTrue(row.blockingReasons.contains("ACCOUNTING_RECOGNITION_NOT_AUTHORIZED_OR_BOOKED"))
+        assertTrue(row.blockingReasons.contains("POSTED_PAYABLE_SCOPE_UNAVAILABLE"))
         assertTrue(row.blockingReasons.contains("EXACT_BENEFICIARY_BANK_AND_SIGNATORY_UNVERIFIED"))
         assertFalse(report.approvalEnabled)
         assertFalse(report.bankExecutionEnabled)
         assertNull(report.paymentResultsObserved)
         assertNull(report.matchedBankStatements)
         Mockito.verify(payable).candidates(actor, org)
+    }
+
+    @Test fun partiallyAllocatedPostedPayableRetainsActualOutstandingWithoutPaymentExecution() {
+        val desk = Mockito.mock(FinanceAccountingDeskService::class.java)
+        val current = candidate()
+        val unposted = candidate()
+        val posting = FinancePostedSupplierBalance(
+            current.id, UUID.randomUUID(), current.currency, current.amount, "100.00", "100.50", "PARTIALLY_ALLOCATED",
+        )
+        Mockito.`when`(payable.candidates(actor, org)).thenReturn(listOf(current, unposted))
+        Mockito.`when`(desk.postedSupplierBalances(actor, org, listOf(current.id, unposted.id)))
+            .thenReturn(mapOf(current.id to posting))
+        val rows = service(true, desk).report(actor, org).rows
+        assertEquals(posting, rows.first().postedBalance)
+        assertEquals("PARTIALLY_ALLOCATED", rows.first().accountingSourceState)
+        assertFalse(rows.first().paymentExecutionAvailable)
+        assertFalse(rows.first().blockingReasons.contains("ACCOUNTING_RECOGNITION_NOT_AUTHORIZED_OR_BOOKED"))
+        assertTrue(rows.last().blockingReasons.contains("ACCOUNTING_RECOGNITION_NOT_AUTHORIZED_OR_BOOKED"))
     }
 
     @Test fun changedSourceAddsExplicitBlockerAndNoPayment() {
@@ -98,7 +116,7 @@ class FinancePaymentPreflightServiceTest {
         )
         Mockito.`when`(payable.candidates(actor, org)).thenReturn(list)
         val pulse = service(true).pulse(actor, org)
-        assertEquals("UNPOSTED_REVIEW_CANDIDATES_ONLY_NO_ACTUAL_FINANCIAL_POSITION",
+        assertEquals("REVIEW_CANDIDATES_NO_ACTUAL_FINANCIAL_POSITION",
             pulse.dataSemantics)
         assertEquals(3, pulse.sourceItems)
         assertEquals(2, pulse.groupsByCurrency.size)

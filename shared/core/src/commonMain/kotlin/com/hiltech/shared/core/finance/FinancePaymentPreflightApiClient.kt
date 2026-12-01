@@ -21,6 +21,18 @@ data class FinancePaymentPreflightRowDto(
     val blockingReasons: List<String>,
     val actionablePaymentInstruction: Boolean = false,
     val paymentExecutionAvailable: Boolean = false,
+    val postedBalance: FinancePostedSupplierBalanceDto? = null,
+)
+
+@Serializable
+data class FinancePostedSupplierBalanceDto(
+    val payableCandidateId: String,
+    val journalId: String,
+    val currency: String,
+    val grossAmount: String,
+    val allocatedAmount: String,
+    val outstandingAmount: String? = null,
+    val accountingState: String,
 )
 
 @Serializable
@@ -35,6 +47,7 @@ data class FinancePaymentPreflightReportDto(
     val matchedBankStatements: Int? = null,
     val paymentResultsObserved: Int? = null,
     val paymentResultEvidenceSource: String,
+    val possibleUnreturnedSources: Boolean = false,
 )
 
 @Serializable

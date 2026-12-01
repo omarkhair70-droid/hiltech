@@ -43,6 +43,7 @@ import kotlinx.coroutines.CancellationException
 class FinanceEvidenceReadApis(api: HiltechApiClient) {
     val apEvidence = FinanceApLedgerEvidenceReportApiClient(api)
     val supplierInvoices = SupplierInvoiceFinanceApiClient(api)
+    val paymentReadiness = FinancePaymentPreflightApiClient(api)
     val bankIntake = FinanceBankStatementIntakeApiClient(api)
     val reconciliation = FinanceBankReconciliationSignoffApiClient(api)
     val allocation = FinanceCashAllocationApiClient(api)
@@ -461,6 +462,11 @@ fun financeEvidenceReadNativeWorkspace(
             if(area==FinanceReviewArea.Financing&&financingAvailable&&financingEvidence!=null&&pickFinancingDocument!=null){
                 FinanceFinancingReceiptSection(identityId,organizationId,installationId,apis.financing,financingEvidence,pickFinancingDocument,newOperationId)
             }
+            if (area == FinanceReviewArea.SupplierPayments) {
+                androidx.compose.runtime.key(identityId, organizationId, installationId) {
+                    FinancePaymentPreflightSection(apis.paymentReadiness, organizationId, installationId)
+                }
+            }
             if (reviewPreparationEnabled && area == FinanceReviewArea.Prepare) {
                 FinanceReviewPreparationSection(
                     identityId = identityId,
@@ -607,5 +613,9 @@ fun financeEvidenceReadNativeWorkspace(
 )
 
 private enum class FinanceReviewArea(val ar: String, val en: String) {
-    Prepare("تجهيز ومراجعة", "Prepare & review"), Financing("استلام التمويل","Financing receipts"), Ledger("دفتر الموردين", "Supplier ledger"), Trace("تتبّع السجلات", "Trace records"),
+    Prepare("تجهيز ومراجعة", "Prepare & review"),
+    Financing("استلام التمويل", "Financing receipts"),
+    Ledger("دفتر الموردين", "Supplier ledger"),
+    SupplierPayments("جاهزية صرف الموردين", "Supplier payment readiness"),
+    Trace("تتبّع السجلات", "Trace records"),
 }

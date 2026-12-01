@@ -102,6 +102,11 @@ data class FinanceDeskExposure(
     val isBankBalance: Boolean = false,
 )
 
+data class FinancePostedSupplierBalance(
+    val payableCandidateId: UUID, val journalId: UUID, val currency: String, val grossAmount: String,
+    val allocatedAmount: String, val outstandingAmount: String?, val accountingState: String,
+)
+
 private const val PAGE_SIZE = 50
 private val assetKinds=setOf("INVENTORY_ASSET","FIXED_ASSET","TAX_RECOVERABLE","OTHER_ASSET",
     "CUSTOMER_RECEIVABLE","BANK_ASSET","CASH_ASSET","EMPLOYEE_ADVANCE_ASSET","EMPLOYEE_IMPREST_ASSET")
@@ -443,6 +448,21 @@ internal class FinanceAccountingDeskReadStore(private val jdbc: JdbcTemplate) {
     }
     private data class Coverage(val start:String,val end:String,val count:Int,val first:String,val gaps:Boolean)
 
+    fun supplierBalances(org: UUID, candidates: List<UUID>): Map<UUID, FinancePostedSupplierBalance> {
+        if (candidates.isEmpty()) return emptyMap()
+        val placeholders = candidates.joinToString(",") { "?" }
+        return jdbc.query("""
+            SELECT j.payable_candidate_id,j.id,b.currency,b.gross_amount,b.allocated_amount,b.outstanding_amount,b.accounting_state
+            FROM finance_ap_posted_journal j JOIN finance_ap_ar_source_balance b
+                ON b.organization_id=j.organization_id AND b.journal_id=j.id AND b.source_kind='AP'
+            WHERE j.organization_id=? AND j.payable_candidate_id IN ($placeholders)
+        """.trimIndent(), { row, _ -> FinancePostedSupplierBalance(
+            row.getObject(1, UUID::class.java), row.getObject(2, UUID::class.java), row.getString(3).trim(),
+            row.getBigDecimal(4).toPlainString(), row.getBigDecimal(5).toPlainString(),
+            row.getBigDecimal(6)?.toPlainString(), row.getString(7),
+        ) }, org, *candidates.toTypedArray()).associateBy { it.payableCandidateId }
+    }
+
     fun exposure(org: UUID, kind: String, day: LocalDate, offset: Int): FinanceDeskExposure {
         require(kind in setOf("AP","AR"))
         val totals = jdbc.query("""
@@ -561,6 +581,13 @@ class FinanceAccountingDeskService @org.springframework.beans.factory.annotation
         if (offset !in 0..1_000_000 || kind !in setOf("AP","AR")) financeDeskUnavailable()
         authorize(actor,org,false)
         return store.exposure(org,kind,LocalDate.ofInstant(clock.instant(),ZoneOffset.UTC),offset)
+    }
+
+    @Transactional(readOnly = true)
+    fun postedSupplierBalances(actor: UUID, org: UUID, candidates: List<UUID>): Map<UUID, FinancePostedSupplierBalance> {
+        require(candidates.size <= 100)
+        authorize(actor, org, false)
+        return store.supplierBalances(org, candidates.distinct())
     }
 }
 

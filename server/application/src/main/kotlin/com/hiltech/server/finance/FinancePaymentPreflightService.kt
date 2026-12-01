@@ -3,6 +3,7 @@
 import com.hiltech.server.platform.HiltechRequestContext
 import com.hiltech.server.platform.ProductApiException
 import jakarta.servlet.http.HttpServletRequest
+import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.core.env.Environment
 import org.springframework.http.HttpStatus
 import org.springframework.stereotype.Service
@@ -16,7 +17,7 @@ import java.util.UUID
 /**
  * Source-derived preview only. A real payment instruction requires an
  * accountant-recognized liability, verified beneficiary, company-approved
- * exact amount/source and versioned bank signing mandate. None exist yet.
+ * exact amount/source and versioned bank signing mandate.
  *
  * No payment instruction command, payment batch, bank account, provider
  * endpoint, retry or automatic transfer can be reached through these views.
@@ -34,6 +35,7 @@ data class FinancePaymentPreflightRow(
     val blockingReasons: List<String>,
     val actionablePaymentInstruction: Boolean = false,
     val paymentExecutionAvailable: Boolean = false,
+    val postedBalance: FinancePostedSupplierBalance? = null,
 )
 
 data class FinancePaymentPreflightReport(
@@ -64,7 +66,7 @@ data class FinanceCandidatePulseByCurrency(
 data class FinanceCandidatePulse(
     val organizationId: UUID,
     val observedAt: String,
-    val dataSemantics: String = "UNPOSTED_REVIEW_CANDIDATES_ONLY_NO_ACTUAL_FINANCIAL_POSITION",
+    val dataSemantics: String = "REVIEW_CANDIDATES_NO_ACTUAL_FINANCIAL_POSITION",
     val sourceItems: Int,
     val sourceQueryLimit: Int = 100,
     val possibleUnreturnedSources: Boolean = false,
@@ -75,20 +77,31 @@ data class FinanceCandidatePulse(
 
 /** Only Finance source reviewers can read, via existing Phase 8A authority. */
 @Service
-class FinancePaymentPreflightService(
+class FinancePaymentPreflightService @Autowired constructor(
     private val sources: FinancePayableCandidateService,
     private val clock: Clock,
     private val environment: Environment,
+    private val accounting: FinanceAccountingDeskService? = null,
 ) {
     fun report(actor: UUID, org: UUID): FinancePaymentPreflightReport {
         configured()
         // Delegates auth to exactly the same current-authority verifier as P8A.
         // This must happen BEFORE any source data is returned.
         val candidates = sources.candidates(actor, org)
+        val postings = try {
+            accounting?.postedSupplierBalances(actor, org, candidates.map { it.id })
+        } catch (denied: ProductApiException) {
+            if (denied.status != HttpStatus.NOT_FOUND) throw denied
+            null
+        }
         return FinancePaymentPreflightReport(
             organizationId = org,
             observedAt = clock.instant().toString(),
-            rows = candidates.map(::preflight),
+            rows = candidates.map { candidate ->
+                val posted = postings?.get(candidate.id)
+                check(posted == null || (posted.payableCandidateId == candidate.id && posted.currency == candidate.currency))
+                preflight(candidate, posted, postings != null)
+            },
             possibleUnreturnedSources = candidates.size >= 100,
         )
     }
@@ -130,7 +143,9 @@ class FinancePaymentPreflightService(
             )
     }
 
-    internal fun preflight(source: SupplierPayableCandidateView): FinancePaymentPreflightRow =
+    internal fun preflight(
+        source: SupplierPayableCandidateView, balance: FinancePostedSupplierBalance?, balanceScopeAvailable: Boolean,
+    ): FinancePaymentPreflightRow =
         FinancePaymentPreflightRow(
             sourcePayableCandidateId = source.id,
             supplierOrganizationId = source.supplierOrganizationId,
@@ -139,19 +154,21 @@ class FinancePaymentPreflightService(
             amount = source.amount,
             currency = source.currency,
             sourceSha256 = source.sourceSha256,
-            accountingSourceState = source.state,
+            accountingSourceState = balance?.accountingState ?: source.state,
             sourceCurrent = source.sourceCurrent,
             blockingReasons = buildList {
                 if (!source.sourceCurrent) add("SUPPLIER_SOURCE_CHANGED_NEEDS_NEW_MATCH")
                 if (source.state != "ACCOUNTING_REVIEW_REQUIRED") {
                     add("SOURCE_ACCOUNTING_STATE_UNSUPPORTED")
                 }
-                add("ACCOUNTING_RECOGNITION_NOT_AUTHORIZED_OR_BOOKED")
+                if (!balanceScopeAvailable) add("POSTED_PAYABLE_SCOPE_UNAVAILABLE")
+                else if (balance == null) add("ACCOUNTING_RECOGNITION_NOT_AUTHORIZED_OR_BOOKED")
                 add("COMPANY_PAYMENT_APPROVAL_POLICY_UNAVAILABLE")
                 add("EXACT_BENEFICIARY_BANK_AND_SIGNATORY_UNVERIFIED")
                 add("PAYMENT_EXECUTION_PROVIDER_NOT_VALIDATED")
                 add("EXTERNAL_RESULT_AND_RECONCILIATION_NOT_IMPLEMENTED")
             },
+            postedBalance = balance,
         )
 }
 
