@@ -3,6 +3,7 @@ package com.hiltech.shared.core.approval
 import com.hiltech.shared.core.network.HiltechApiClient
 import com.hiltech.shared.core.network.HiltechRequestOptions
 import com.hiltech.shared.core.projects.ProjectProgressCertificateDto
+import com.hiltech.shared.core.projects.ProjectVariationDto
 import com.hiltech.shared.core.service.ContractSlaPolicyDto
 import com.hiltech.shared.core.service.PreventiveScheduleDto
 import io.ktor.http.HttpMethod
@@ -16,6 +17,13 @@ class ApprovalApiClient(
             explicitNulls = false
         },
 ) {
+    internal suspend fun variationReview(approvalId: String, installation: String): ProjectVariationDto {
+        require(APPROVAL_ID_PATTERN.matches(approvalId))
+        return api.request(HttpMethod.Get, "/v1/contract-variation-reviews/$approvalId",
+            options = HiltechRequestOptions(installationId = installation),
+            decode = { json.decodeFromString(ProjectVariationDto.serializer(), it) })
+    }
+
     internal suspend fun preventiveReview(approvalId: String, installation: String): PreventiveScheduleDto {
         require(APPROVAL_ID_PATTERN.matches(approvalId))
         return api.request(HttpMethod.Get, "/v1/preventive-schedule-reviews/$approvalId",

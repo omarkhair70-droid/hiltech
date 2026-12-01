@@ -256,8 +256,12 @@ class CommercialService(
                 """SELECT id,quote_code,version_number,currency,total_price,state,validity_date
                    FROM commercial_quote_version WHERE opportunity_id=? ORDER BY version_number DESC""",id),
             "contracts" to jdbc.queryForList(
-                """SELECT id,quote_version_id,contract_code,state,effective_date,end_date
-                   FROM commercial_contract WHERE opportunity_id=? ORDER BY created_at DESC""",id),
+                """SELECT c.id,c.quote_version_id,c.contract_code,c.state,c.effective_date,c.end_date,q.currency,
+                          q.total_price AS original_awarded_value,v.issued_variation_count,v.signed_contract_value_change,
+                          CASE WHEN c.state='SIGNED' THEN q.total_price + COALESCE(v.signed_contract_value_change,0) END AS current_signed_value
+                   FROM commercial_contract c JOIN commercial_quote_version q ON q.id=c.quote_version_id AND q.organization_id=c.organization_id
+                   LEFT JOIN commercial_project_issued_variation_value v ON v.contract_id=c.id AND v.organization_id=c.organization_id AND v.currency=q.currency
+                   WHERE c.opportunity_id=? ORDER BY c.created_at DESC""",id),
             "clientPurchaseOrders" to jdbc.queryForList(
                 """SELECT id,contract_id,client_po_number,issued_on,verified
                    FROM commercial_client_po WHERE opportunity_id=? ORDER BY created_at DESC""",id),

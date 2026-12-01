@@ -220,6 +220,8 @@ private fun ProjectPlanningWorkspace(
                         newOperationId = { newOperation().operationId })
                     ProjectProgressCertificateSection(planning, organizationId, current.project.projectId, installationId,
                         newOperationId = { newOperation().operationId })
+                    if (current.canEditPlan) ProjectVariationsSection(planning, current.project.projectId, installationId,
+                        newOperationId = { newOperation().operationId }, refreshPlan = { revision++ })
                 }
             }
         }

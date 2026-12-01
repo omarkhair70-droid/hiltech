@@ -54,6 +54,22 @@ class PlanningApiClient(
             decode={json.decodeFromString(ProjectProgressCertificateDto.serializer(),it)},
         )
 
+    internal suspend fun variations(project: String, installation: String): VariationsPageDto =
+        api.request(HttpMethod.Get, "/v1/projects/${requireId(project)}/contract-variations",
+            options = HiltechRequestOptions(installationId = installation),
+            decode = { json.decodeFromString(VariationsPageDto.serializer(), it) })
+
+    internal suspend fun prepareVariation(project: String, input: PrepareVariationDto, installation: String): ProjectVariationDto =
+        variationCommand(project, "", input.operationId, json.encodeToString(PrepareVariationDto.serializer(), input), installation)
+
+    internal suspend fun recordVariation(project: String, id: String, input: RecordVariationDto, installation: String): ProjectVariationDto =
+        variationCommand(project, "/${requireId(id)}/client-decision", input.operationId, json.encodeToString(RecordVariationDto.serializer(), input), installation)
+
+    private suspend fun variationCommand(project: String, suffix: String, operation: String, body: String, installation: String): ProjectVariationDto =
+        api.request(HttpMethod.Post, "/v1/projects/${requireId(project)}/contract-variations$suffix",
+            options = HiltechRequestOptions(installationId = installation, idempotencyKey = requireId(operation)),
+            requestBody = body, decode = { json.decodeFromString(ProjectVariationDto.serializer(), it) })
+
     internal suspend fun recordMeasurement(projectId: String, request: ProjectMeasurementCommandDto, installationId: String):
         ProjectMeasurementReceiptDto = api.request(
         method = HttpMethod.Post,

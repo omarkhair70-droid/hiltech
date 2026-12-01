@@ -178,7 +178,7 @@ class CompanyAdministrationApiClientTest {
                 HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
         })
         val api = client(http)
-        assertEquals(30, companyReviewWorkflows.size)
+        assertEquals(31, companyReviewWorkflows.size)
         for (workflow in companyReviewWorkflows) {
             assertEquals(workflow, api.reviewSetup(organization, workflow, installation).affectedWorkflows.single())
         }

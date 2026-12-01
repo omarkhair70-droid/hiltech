@@ -199,6 +199,11 @@ data class CommercialContractSummaryDto(
     @SerialName("quote_version_id") val quoteVersionId: String,
     @SerialName("contract_code") val contractCode: String,
     val state: String,
+    val currency: String? = null,
+    @SerialName("original_awarded_value") val originalAwardedValue: JsonPrimitive? = null,
+    @SerialName("issued_variation_count") val issuedVariationCount: Long? = null,
+    @SerialName("signed_contract_value_change") val signedContractValueChange: JsonPrimitive? = null,
+    @SerialName("current_signed_value") val currentSignedValue: JsonPrimitive? = null,
 )
 
 @Serializable

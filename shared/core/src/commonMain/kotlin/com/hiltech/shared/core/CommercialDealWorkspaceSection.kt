@@ -643,6 +643,18 @@ private fun CommercialAwardPanel(
     deal.handoff.firstOrNull()?.let {
         Text("Project created: "+it.projectId)
         Text("Awarded quote: "+it.quoteVersionId)
+        deal.contracts.singleOrNull { contract -> contract.id == it.contractId }?.let { contract ->
+            val currency = contract.currency.orEmpty()
+            contract.originalAwardedValue?.let { amount ->
+                HiltechKeyValue(hiltechText("قيمة العقد الأصلية", "Original awarded value"), "${amount.content} $currency")
+            }
+            contract.signedContractValueChange?.let { amount ->
+                HiltechKeyValue(hiltechText("قيمة أوامر التغيير الصادرة", "Issued variation value"), "${amount.content} $currency")
+            }
+            contract.currentSignedValue?.let { amount ->
+                HiltechKeyValue(hiltechText("قيمة العقد الحالية", "Current signed value"), "${amount.content} $currency")
+            }
+        }
         return
     }
     if (!canAward) {
