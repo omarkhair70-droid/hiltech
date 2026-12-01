@@ -1,4 +1,4 @@
-package com.hiltech.server.projects
+package com.hiltech.server.work
 
 import com.hiltech.server.audit.AuditEventRecord
 import com.hiltech.server.audit.AuditEventWriter
@@ -8,8 +8,9 @@ import com.hiltech.server.platform.IdempotentCommandExecutor
 import com.hiltech.server.platform.IdempotentCommandOutcome
 import com.hiltech.server.platform.IdempotentCommandSpec
 import com.hiltech.server.platform.ProductApiException
-import com.hiltech.server.work.WorkOrderLifecycle
-import com.hiltech.server.work.WorkPersistencePort
+import com.hiltech.server.projects.ProjectAuthorizationPort
+import com.hiltech.server.projects.ProjectSnapshot
+import com.hiltech.server.projects.ProjectsPersistencePort
 import jakarta.servlet.http.HttpServletRequest
 import org.springframework.dao.DataIntegrityViolationException
 import org.springframework.http.HttpStatus
