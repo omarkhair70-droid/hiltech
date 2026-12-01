@@ -56,6 +56,35 @@ class SupportTimeApiClient(
     private val api: HiltechApiClient,
     private val json: Json = Json { ignoreUnknownKeys = true; explicitNulls = false },
 ) {
+    internal suspend fun slaProject(project:String,installation:String):ContractSlaProjectPageDto {
+        requireId(project)
+        return api.request(HttpMethod.Get,"/v1/projects/$project/contract-sla",
+            options=HiltechRequestOptions(installationId=installation),
+            decode={json.decodeFromString(ContractSlaProjectPageDto.serializer(),it)})
+    }
+
+    internal suspend fun slaPrepare(project:String,input:ContractSlaPrepareDto,installation:String):ContractSlaPolicyDto {
+        requireId(project);requireId(input.operationId)
+        return api.request(HttpMethod.Post,"/v1/projects/$project/contract-sla",
+            options=HiltechRequestOptions(installationId=installation,idempotencyKey=input.operationId),
+            requestBody=json.encodeToString(ContractSlaPrepareDto.serializer(),input),
+            decode={json.decodeFromString(ContractSlaPolicyDto.serializer(),it)})
+    }
+
+    internal suspend fun slaTicket(project:String,ticket:String,installation:String):ContractSlaTicketDto {
+        requireId(project);requireId(ticket)
+        return api.request(HttpMethod.Get,"/v1/projects/$project/support-tickets/$ticket/contract-sla",
+            options=HiltechRequestOptions(installationId=installation),
+            decode={json.decodeFromString(ContractSlaTicketDto.serializer(),it)})
+    }
+
+    internal suspend fun slaRecord(project:String,ticket:String,input:ContractSlaEventDto,installation:String):ContractSlaTicketDto {
+        requireId(project);requireId(ticket);requireId(input.operationId)
+        return api.request(HttpMethod.Post,"/v1/projects/$project/support-tickets/$ticket/contract-sla",
+            options=HiltechRequestOptions(installationId=installation,idempotencyKey=input.operationId),
+            requestBody=json.encodeToString(ContractSlaEventDto.serializer(),input),
+            decode={json.decodeFromString(ContractSlaTicketDto.serializer(),it)})
+    }
     suspend fun observation(projectId: String, ticketId: String, installationId: String):
         SupportTimeObservationDto {
         requireId(projectId); requireId(ticketId)

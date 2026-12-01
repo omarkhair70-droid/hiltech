@@ -1,0 +1,63 @@
+package com.hiltech.server.service
+
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Test
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.util.UUID
+
+class ContractServiceCalendarTest {
+    private val weekdays = ContractServiceCalendar(ZoneId.of("UTC"), 31, 9 * 60, 17 * 60, emptySet())
+
+    @Test
+    fun deadlineCarriesRemainingTimeIntoNextContractualDay() {
+        val calendar = weekdays.copy(excludedDates = setOf(LocalDate.parse("2026-11-30")))
+        assertEquals(at("2026-12-01T10:00:00Z"), calendar.deadline(at("2026-11-27T16:00:00Z"), 120, emptyList()))
+    }
+
+    @Test
+    fun deadlineUsesLocalClockAcrossDaylightSavingGap() {
+        val calendar = ContractServiceCalendar(ZoneId.of("Europe/Berlin"), 64, 60, 300, emptySet())
+        assertEquals(at("2026-03-29T02:00:00Z"), calendar.deadline(at("2026-03-29T00:00:00Z"), 120, emptyList()))
+    }
+
+    @Test
+    fun overlappingPauseIntervalsExcludeOnlyTheirUnion() {
+        val from = at("2026-12-01T09:00:00Z")
+        val pauses = listOf(
+            ServicePause(at("2026-12-01T10:30:00Z"), at("2026-12-01T12:00:00Z")),
+            ServicePause(at("2026-12-01T10:00:00Z"), at("2026-12-01T11:00:00Z")),
+        )
+        assertEquals(at("2026-12-01T13:00:00Z"), weekdays.deadline(from, 120, pauses))
+    }
+
+    @Test
+    fun reopeningKeepsContractualDeadlineAndRetainsTheResponse() {
+        val from = at("2026-12-01T09:00:00Z")
+        val now = at("2026-12-01T12:00:00Z")
+        val timing = measureContractSla(weekdays, from, now, 30, 60, listOf(
+            event(1, "RESPONSE_CONFIRMED", "2026-12-01T09:20:00Z"),
+            event(2, "RESOLUTION_CONFIRMED", "2026-12-01T09:40:00Z"),
+            event(3, "SERVICE_REOPENED", "2026-12-01T11:00:00Z"),
+        ))
+        assertEquals("MET", timing.response.state)
+        assertEquals("OVERDUE", timing.resolution.state)
+        assertEquals("2026-12-01T10:00:00Z", timing.resolution.deadline)
+    }
+
+    @Test
+    fun escalationAcknowledgmentDoesNotCloseBreachedTarget() {
+        val timing = measureContractSla(weekdays, at("2026-12-01T09:00:00Z"), at("2026-12-01T13:00:00Z"), 30, 120, listOf(
+            event(1, "RESPONSE_ESCALATED", "2026-12-01T10:00:00Z"),
+            event(2, "ESCALATION_ACKNOWLEDGED", "2026-12-01T11:00:00Z"),
+            event(3, "RESPONSE_CONFIRMED", "2026-12-01T09:45:00Z"),
+        ))
+        assertEquals(false, timing.escalated)
+        assertEquals("BREACHED", timing.response.state)
+        assertEquals("OVERDUE", timing.resolution.state)
+    }
+
+    private fun at(value: String) = Instant.parse(value)
+    private fun event(number: Int, type: String, time: String) = SlaEvent(number, type, type, at(time), UUID(0, 1))
+}

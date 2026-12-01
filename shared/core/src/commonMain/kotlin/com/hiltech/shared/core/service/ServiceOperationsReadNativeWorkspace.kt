@@ -380,6 +380,7 @@ fun serviceOperationsReadNativeWorkspace(
                             "TICKETS" to hiltechText("البلاغات", "Tickets"),
                             "COVERAGE" to hiltechText("استحقاق الضمان", "Warranty coverage"),
                             "TIME" to hiltechText("التوقيت الداخلي", "Internal timing"),
+                            "SLA" to hiltechText("مستويات الخدمة", "Service levels"),
                             "AGENDA" to hiltechText("مقترحات الزيارات", "Visit agenda"),
                         )) {
                             OutlinedButton(
@@ -437,6 +438,9 @@ fun serviceOperationsReadNativeWorkspace(
                                     onRecord = { _, _, _ -> },
                                     readOnly = true,
                                 )
+                                "SLA" -> androidx.compose.runtime.key(identityId,organizationId,projectId,selectedTicketId) {
+                                    ContractSlaWorkspace(timeApi,projectId,selectedTicketId,installationId,newOperationId)
+                                }
                                 "AGENDA" -> {
                                     openedVisit?.let { item ->
                                         HiltechPanel(Modifier.fillMaxWidth()) {

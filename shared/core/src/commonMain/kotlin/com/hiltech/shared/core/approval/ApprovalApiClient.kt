@@ -3,6 +3,7 @@ package com.hiltech.shared.core.approval
 import com.hiltech.shared.core.network.HiltechApiClient
 import com.hiltech.shared.core.network.HiltechRequestOptions
 import com.hiltech.shared.core.projects.ProjectProgressCertificateDto
+import com.hiltech.shared.core.service.ContractSlaPolicyDto
 import io.ktor.http.HttpMethod
 import kotlinx.serialization.json.Json
 
@@ -14,6 +15,12 @@ class ApprovalApiClient(
             explicitNulls = false
         },
 ) {
+    internal suspend fun slaReview(approvalId:String,installation:String):ContractSlaPolicyDto {
+        require(APPROVAL_ID_PATTERN.matches(approvalId))
+        return api.request(HttpMethod.Get,"/v1/contract-sla-reviews/$approvalId",
+            options=HiltechRequestOptions(installationId=installation),
+            decode={json.decodeFromString(ContractSlaPolicyDto.serializer(),it)})
+    }
     internal suspend fun progressReview(approvalId: String, installation: String): ProjectProgressCertificateDto {
         require(APPROVAL_ID_PATTERN.matches(approvalId))
         return api.request(
