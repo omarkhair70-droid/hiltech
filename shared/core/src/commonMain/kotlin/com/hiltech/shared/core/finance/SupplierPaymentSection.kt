@@ -43,6 +43,7 @@ internal const val SUPPLIER_PAYMENT_REVIEW = "FINANCE_SUPPLIER_PAYMENT"
     val state: String, val version: Int, val actions: List<String>,
     val bankDebits: List<SupplierPaymentAllocationDto> = emptyList(), val events: List<SupplierPaymentEventDto> = emptyList(),
     val voidedAllocationAmount: String = "0", val voidReversalPostedAmount: String = "0",
+    val payableCorrectionHeld: Boolean = false,
 )
 @Serializable internal data class SupplierPaymentPageDto(
     val organizationId: String, val canPrepare: Boolean, val bankAccounts: List<SupplierPaymentBankDto>,
@@ -122,9 +123,10 @@ private fun SupplierPaymentRegister(
                     SupplierPaymentTerms(row)
                     HiltechKeyValue(hiltechText("تمت مطابقته بالبنك", "Confirmed bank amount"), "${row.confirmedAmount} ${row.currency}")
                     HiltechKeyValue(hiltechText("تم ترحيله", "Posted to ledger"), "${row.postedAmount} ${row.currency}")
-                    if (row.state == "ALLOCATION_CORRECTION_REQUIRED") {
-                        HiltechKeyValue(hiltechText("تخصيصات أُلغيت", "Voided allocations"), "${row.voidedAllocationAmount} ${row.currency}")
-                        HiltechKeyValue(hiltechText("عكس القيود المرحّل", "Posted GL reversals"), "${row.voidReversalPostedAmount} ${row.currency}")
+                    if (row.payableCorrectionHeld || row.state == "ALLOCATION_CORRECTION_REQUIRED") {
+                        Text(hiltechText("هناك تصحيح غير محسوم على هذه الذمة.", "An unresolved correction affects this payable."))
+                        HiltechKeyValue(hiltechText("تخصيصات هذه التعليمة التي أُلغيت", "Voided allocations on this instruction"), "${row.voidedAllocationAmount} ${row.currency}")
+                        HiltechKeyValue(hiltechText("عكس قيود هذه التعليمة المرحّل", "Posted GL reversals on this instruction"), "${row.voidReversalPostedAmount} ${row.currency}")
                         Text(hiltechText("إلغاء التخصيص لا يثبت رد البنك للمبلغ. يلزم التحقق من حركة البنك قبل أي صرف جديد.",
                             "Voiding an allocation does not prove a bank refund. Verify bank evidence before another payment."))
                     }

@@ -64,6 +64,7 @@ data class SupplierPaymentDto(
     val state: String, val version: Int, val actions: List<String>,
     val bankDebits: List<SupplierPaymentAllocation> = emptyList(), val events: List<SupplierPaymentEventDto> = emptyList(),
     val voidedAllocationAmount: String = "0", val voidReversalPostedAmount: String = "0",
+    val payableCorrectionHeld: Boolean = false,
 )
 data class SupplierPaymentPage(
     val organizationId: UUID, val canPrepare: Boolean, val bankAccounts: List<SupplierPaymentBank>, val instructions: List<SupplierPaymentDto>,
@@ -251,7 +252,7 @@ class FinanceSupplierPaymentService(
         """.trimIndent(), { r, _ -> SupplierPaymentEventDto(r.getInt(1), r.getString(2), r.getString(3), r.getString(4)) }, org, id)
         val recognized = BigDecimal(row.data.confirmedAmount)
         val posted = BigDecimal(row.data.postedAmount)
-        val correctionRequired = BigDecimal(row.data.voidedAllocationAmount).signum() > 0
+        val correctionRequired = source.correctionRequired(org, row.data.journalId)
         val canContinue = row.handedOff && !row.closed && recognized < row.amount && !correctionRequired
         val actions = buildList {
             if (!row.closed && !row.handedOff && prep) add("CANCELLED")
@@ -281,7 +282,7 @@ class FinanceSupplierPaymentService(
             row.handedOff -> "HANDED_OFF"
             else -> review?.name ?: "UNAVAILABLE"
         }
-        return row.data.copy(state = state, actions = actions, bankDebits = bank, events = events)
+        return row.data.copy(state = state, actions = actions, bankDebits = bank, events = events, payableCorrectionHeld = correctionRequired)
     }
 
     private fun write(actor: UUID, target: UUID, op: UUID, action: String, stamp: String, correlation: String, block: () -> Unit) {

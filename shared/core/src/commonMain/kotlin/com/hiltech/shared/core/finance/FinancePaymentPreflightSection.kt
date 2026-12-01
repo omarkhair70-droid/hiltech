@@ -41,7 +41,7 @@ fun FinancePaymentPreflightSection(
                 report.sourceType == "P7_MATCHED_SUPPLIER_INVOICE_TO_P8A_REVIEW_CANDIDATE" &&
                 report.rows.size <= 100)
             check(!report.bankExecutionEnabled && report.rows.none { it.paymentExecutionAvailable })
-            check(report.rows.none { it.actionablePaymentInstruction && (!report.paymentInstructionEnabled || it.postedBalance == null) })
+            check(report.rows.none { it.actionablePaymentInstruction && (!report.paymentInstructionEnabled || it.postedBalance == null || it.blockingReasons.isNotEmpty()) })
             result = report
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -92,6 +92,10 @@ fun FinancePaymentPreflightSection(
                             style = MaterialTheme.typography.bodySmall)
                     }
                     if (!row.sourceCurrent) Text(hiltechText("مصدر الفاتورة تغيّر ويحتاج مراجعة.", "The source invoice changed and needs review."))
+                    if ("PAYMENT_ALLOCATION_CORRECTION_REVIEW_REQUIRED" in row.blockingReasons) Text(hiltechText(
+                        "الصرف معلّق لحين مراجعة تصحيح التخصيص السابق والتحقق من حركة البنك.",
+                        "Payment is held pending review of the prior allocation correction and bank evidence.",
+                    ), color = MaterialTheme.colorScheme.error)
                 }
             }
         }
