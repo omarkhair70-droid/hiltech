@@ -1,5 +1,6 @@
 package com.hiltech.server.executive
 
+import com.hiltech.server.finance.FinanceAccountingDeskService
 import com.hiltech.server.inbox.InboxService
 import com.hiltech.server.platform.HiltechRequestContext
 import com.hiltech.server.platform.ProductApiException
@@ -93,6 +94,15 @@ data class ExecutivePendingDomain(
     val status: String = "AWAITING_AUTHORIZED_SOURCE_CONTRACT",
 )
 
+data class ExecutiveFinanceObligation(
+    val kind: String,
+    val currency: String,
+    val knownOutstanding: String,
+    val knownOverdue: String,
+    val exceptionCount: Long,
+    val openWithoutDueDate: Long,
+)
+
 data class ExecutiveHomeResponse(
     val viewerIdentityId: String,
     val organizationId: String,
@@ -103,6 +113,7 @@ data class ExecutiveHomeResponse(
     val projects: ExecutiveSection<ExecutiveProject>,
     val assetExceptions: ExecutiveSection<ExecutiveAssetException>,
     val pendingDomains: List<ExecutivePendingDomain>,
+    val recordedObligations: ExecutiveSection<ExecutiveFinanceObligation>? = null,
 )
 
 /** Port is a test seam; production implementation MUST reuse current domain ACL. */
@@ -110,6 +121,7 @@ interface ExecutiveSources {
     fun needsYou(actor: UUID, correlationId: String): ExecutiveSection<ExecutiveDecision>
     fun projects(actor: UUID, organizationId: UUID): ExecutiveSection<ExecutiveProject>
     fun assetExceptions(actor: UUID, organizationId: UUID): ExecutiveSection<ExecutiveAssetException>
+    fun recordedObligations(actor: UUID, organizationId: UUID): ExecutiveSection<ExecutiveFinanceObligation>? = null
 }
 
 /**
@@ -136,7 +148,26 @@ class CurrentExecutiveSources(
     private val projectHealth: ReviewProgressHealthService,
     private val warehouses: WarehouseReadService,
     private val assetService: AssetService,
+    private val finance: FinanceAccountingDeskService? = null,
 ) : ExecutiveSources {
+    override fun recordedObligations(actor: UUID, organizationId: UUID): ExecutiveSection<ExecutiveFinanceObligation>? {
+        val desk = finance ?: return null
+        val payables = desk.exposure(actor, organizationId, "AP", 0)
+        val receivables = desk.exposure(actor, organizationId, "AR", 0)
+        check(payables.organizationId == organizationId && receivables.organizationId == organizationId &&
+            payables.kind == "AP" && receivables.kind == "AR" && payables.asOfDate == receivables.asOfDate &&
+            !payables.isBankBalance && !receivables.isBankBalance)
+        val rows = listOf(payables, receivables).flatMap { exposure ->
+            exposure.totals.map { total ->
+                ExecutiveFinanceObligation(exposure.kind, total.currency, total.knownOutstanding, total.knownOverdue,
+                    total.exceptionCount, total.openWithoutDueDate)
+            }
+        }
+        val partial = rows.any { it.exceptionCount > 0 }
+        return ExecutiveSection(if (partial) "PARTIAL" else "CURRENT", rows,
+            "FINANCE_RECORDED_OBLIGATIONS", payables.asOfDate, partial)
+    }
+
     override fun needsYou(actor: UUID, correlationId: String): ExecutiveSection<ExecutiveDecision> {
         // WorkQueue revalidates current approval authority and ability to decide.
         val page = inbox.workQueue(actor, null, 20, correlationId)
@@ -303,6 +334,12 @@ class ExecutiveHomeService(
         val decisions = safely("INBOX_WORK_QUEUE") { sources.needsYou(actor, correlationId) }
         val projectHealth = safely("PROJECTS_AND_PROJECT_HEALTH") { sources.projects(actor, organizationId) }
         val assetQueue = safely("ASSET_SERVICE_QUEUE") { sources.assetExceptions(actor, organizationId) }
+        val obligations = safely("FINANCE_RECORDED_OBLIGATIONS") {
+            sources.recordedObligations(actor, organizationId) ?: ExecutiveSection(
+                "UNAVAILABLE", emptyList(), "FINANCE_RECORDED_OBLIGATIONS", null, false,
+                unavailableReason = "SOURCE_READ_FAILED_OR_NOT_AUTHORIZED",
+            )
+        }
 
         // A membership may be revoked while the source queries run. Never
         // deliver a successful cross-domain snapshot if that has happened.
@@ -320,12 +357,12 @@ class ExecutiveHomeService(
             projects = projectHealth,
             assetExceptions = assetQueue,
             pendingDomains = listOf(
-                ExecutivePendingDomain("FINANCE"),
                 ExecutivePendingDomain("PAYROLL"),
                 ExecutivePendingDomain("SALES"),
                 ExecutivePendingDomain("HANDOVER_SUPPORT_MAINTENANCE"),
                 ExecutivePendingDomain("SECURITY_HARDWARE"),
             ),
+            recordedObligations = obligations,
         )
     }
 

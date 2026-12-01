@@ -78,6 +78,16 @@ data class ExecutivePendingDomainDto(
 )
 
 @Serializable
+data class ExecutiveFinanceObligationDto(
+    val kind: String,
+    val currency: String,
+    val knownOutstanding: String,
+    val knownOverdue: String,
+    val exceptionCount: Long,
+    val openWithoutDueDate: Long,
+)
+
+@Serializable
 data class ExecutiveHomeDto(
     val viewerIdentityId: String,
     val organizationId: String,
@@ -88,4 +98,5 @@ data class ExecutiveHomeDto(
     val projects: ExecutiveSectionDto<ExecutiveProjectDto>,
     val assetExceptions: ExecutiveSectionDto<ExecutiveAssetExceptionDto>,
     val pendingDomains: List<ExecutivePendingDomainDto>,
+    val recordedObligations: ExecutiveSectionDto<ExecutiveFinanceObligationDto>? = null,
 )

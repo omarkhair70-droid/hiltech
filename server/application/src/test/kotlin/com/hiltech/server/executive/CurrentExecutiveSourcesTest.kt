@@ -1,5 +1,8 @@
 package com.hiltech.server.executive
 
+import com.hiltech.server.finance.FinanceAccountingDeskService
+import com.hiltech.server.finance.FinanceDeskExposure
+import com.hiltech.server.finance.FinanceDeskExposureTotal
 import com.hiltech.server.inbox.InboxService
 import com.hiltech.server.projects.ProjectsService
 import com.hiltech.server.platform.ProductApiException
@@ -59,6 +62,23 @@ class CurrentExecutiveSourcesTest {
     }
 
     private fun subject() = CurrentExecutiveSources(inbox, projects, health, warehouses, assets)
+
+    @Test
+    fun obligationsUseBothAuthorizedFinanceSourceTotalsWithoutMergingCurrencies() {
+        val finance = Mockito.mock(FinanceAccountingDeskService::class.java)
+        fun exposure(kind: String, currency: String, exceptions: Long) = FinanceDeskExposure(
+            organization, kind, "2026-11-23", 0, true,
+            listOf(FinanceDeskExposureTotal(currency, "1200.00", "42.00", 2, exceptions, 100)), emptyList(),
+        )
+        Mockito.`when`(finance.exposure(actor, organization, "AP", 0)).thenReturn(exposure("AP", "EGP", 0))
+        Mockito.`when`(finance.exposure(actor, organization, "AR", 0)).thenReturn(exposure("AR", "USD", 1))
+        val result = checkNotNull(CurrentExecutiveSources(inbox, projects, health, warehouses, assets, finance)
+            .recordedObligations(actor, organization))
+        assertEquals("PARTIAL", result.status)
+        assertEquals(listOf("AP" to "EGP", "AR" to "USD"), result.items.map { it.kind to it.currency })
+        assertEquals("1200.00", result.items.first().knownOutstanding)
+        assertEquals(2L, result.items.first().openWithoutDueDate)
+    }
 
     @Test
     fun hardWindowStopsAdditionalWarehouseQueriesAndDeclaresPartial() {
