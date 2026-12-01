@@ -1624,9 +1624,9 @@ class FinanceMixedBankCashPostgresContractTest {
        assertEquals("REVIEW", diagnostic.checks.single { it.code == "PERIOD_END_BANK_BALANCE" }.state)
        assertEquals("REVIEW", diagnostic.checks.single { it.code == "PERIOD_END_CASH_COUNT" }.state)
        assertEquals("PASS", diagnostic.checks.single { it.code == "PERIOD_END_AR_CONTROL_ACCOUNT" }.state)
-       val receivable=closingBalances.rows.first { it.accountKind=="CUSTOMER_RECEIVABLE" }
+       val receivableBalance=closingBalances.rows.first { it.accountKind=="CUSTOMER_RECEIVABLE" }
        val mismatchedBalance=closingBalances.copy(rows=closingBalances.rows.map {
-           if (it.accountId==receivable.accountId && it.currency==receivable.currency)
+           if (it.accountId==receivableBalance.accountId && it.currency==receivableBalance.currency)
                it.copy(closingDebit=(it.closingDebit.toBigDecimal()+BigDecimal.ONE).toPlainString())
            else it
        })
