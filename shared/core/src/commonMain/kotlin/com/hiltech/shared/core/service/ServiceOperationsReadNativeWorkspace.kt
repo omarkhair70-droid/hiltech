@@ -33,10 +33,8 @@ import kotlinx.coroutines.CancellationException
 
 /**
  * Internal service native workbench:
- * tickets, warranty readiness, observed internal response time and proposed
- * maintenance agenda. No ticket edits, client sends, contractual SLA decisions,
- * service billing, approved warranty claims or visit dispatch.
- * Private note recording uses the original project-scoped Support Desk API.
+ * Project-scoped support records, contractual service levels and preventive
+ * schedules. Field visits and technical review retain their Work sources.
  *
  * Each actual view is rendered by its Phase11 source-owned Compose Section;
  * the native host merely selects the scoped original API and bounded pane.
@@ -381,6 +379,7 @@ fun serviceOperationsReadNativeWorkspace(
                             "COVERAGE" to hiltechText("استحقاق الضمان", "Warranty coverage"),
                             "TIME" to hiltechText("التوقيت الداخلي", "Internal timing"),
                             "SLA" to hiltechText("مستويات الخدمة", "Service levels"),
+                            "PREVENTIVE" to hiltechText("الصيانة الوقائية", "Preventive maintenance"),
                             "AGENDA" to hiltechText("مقترحات الزيارات", "Visit agenda"),
                         )) {
                             OutlinedButton(
@@ -440,6 +439,9 @@ fun serviceOperationsReadNativeWorkspace(
                                 )
                                 "SLA" -> androidx.compose.runtime.key(identityId,organizationId,projectId,selectedTicketId) {
                                     ContractSlaWorkspace(timeApi,projectId,selectedTicketId,installationId,newOperationId)
+                                }
+                                "PREVENTIVE" -> androidx.compose.runtime.key(identityId, organizationId, projectId) {
+                                    PreventiveScheduleWorkspace(timeApi, maintenanceApi, projectId, installationId, newOperationId)
                                 }
                                 "AGENDA" -> {
                                     openedVisit?.let { item ->

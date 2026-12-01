@@ -56,6 +56,42 @@ class SupportTimeApiClient(
     private val api: HiltechApiClient,
     private val json: Json = Json { ignoreUnknownKeys = true; explicitNulls = false },
 ) {
+    internal suspend fun preventiveSchedules(project: String, installation: String): PreventiveProjectDto {
+        requireId(project)
+        return api.request(HttpMethod.Get, "/v1/projects/$project/preventive-schedules",
+            options = HiltechRequestOptions(installationId = installation),
+            decode = { json.decodeFromString(PreventiveProjectDto.serializer(), it) })
+    }
+
+    internal suspend fun preventiveSchedule(project: String, id: String, installation: String): PreventiveScheduleDto {
+        requireId(project); requireId(id)
+        return api.request(HttpMethod.Get, "/v1/projects/$project/preventive-schedules/$id",
+            options = HiltechRequestOptions(installationId = installation),
+            decode = { json.decodeFromString(PreventiveScheduleDto.serializer(), it) })
+    }
+
+    internal suspend fun preparePreventive(project: String, input: PreventivePrepareDto, installation: String): PreventiveScheduleDto =
+        preventiveCommand(project, "", input.operationId, json.encodeToString(PreventivePrepareDto.serializer(), input), installation)
+
+    internal suspend fun activatePreventive(project: String, id: String, input: PreventiveActivateDto, installation: String): PreventiveScheduleDto {
+        requireId(id)
+        return preventiveCommand(project, "/$id/activate", input.operationId, json.encodeToString(PreventiveActivateDto.serializer(), input), installation)
+    }
+
+    internal suspend fun attachPreventive(project: String, id: String, date: String, input: PreventiveAttachDto, installation: String): PreventiveScheduleDto {
+        requireId(id)
+        require(Regex("""\d{4}-\d{2}-\d{2}""").matches(date))
+        return preventiveCommand(project, "/$id/occurrences/$date/visit", input.operationId,
+            json.encodeToString(PreventiveAttachDto.serializer(), input), installation)
+    }
+
+    private suspend fun preventiveCommand(project: String, suffix: String, operation: String, body: String, installation: String): PreventiveScheduleDto {
+        requireId(project); requireId(operation)
+        return api.request(HttpMethod.Post, "/v1/projects/$project/preventive-schedules$suffix",
+            options = HiltechRequestOptions(installationId = installation, idempotencyKey = operation), requestBody = body,
+            decode = { json.decodeFromString(PreventiveScheduleDto.serializer(), it) })
+    }
+
     internal suspend fun slaProject(project:String,installation:String):ContractSlaProjectPageDto {
         requireId(project)
         return api.request(HttpMethod.Get,"/v1/projects/$project/contract-sla",

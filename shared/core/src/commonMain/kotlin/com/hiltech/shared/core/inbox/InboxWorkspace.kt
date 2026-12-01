@@ -53,6 +53,8 @@ import com.hiltech.shared.core.projects.ProjectProgressCertificateReview
 import com.hiltech.shared.core.projects.PROJECT_PROGRESS_REVIEW
 import com.hiltech.shared.core.service.ContractSlaReview
 import com.hiltech.shared.core.service.CONTRACT_SLA_REVIEW
+import com.hiltech.shared.core.service.PREVENTIVE_REVIEW
+import com.hiltech.shared.core.service.PreventiveScheduleReview
 import com.hiltech.shared.core.finance.StockConsumptionReviewSection
 import com.hiltech.shared.core.finance.StocktakeJournalReviewSection
 import com.hiltech.shared.core.finance.FinancingReviewCompletedDto
@@ -292,6 +294,12 @@ fun InboxWorkspace(
                             detail=entry.copy(item=item.copy(actionable=false,state="RESOLVED"),approval=approval.copy(state=state))
                             items=if(filter==InboxFilter.Attention)items.filterNot{it.inboxItemId==item.inboxItemId}
                                 else items.map{if(it.inboxItemId==item.inboxItemId)it.copy(actionable=false,state="RESOLVED")else it}
+                        }
+                    } else if (approval.subjectType == PREVENTIVE_REVIEW && item.actionable) {
+                        PreventiveScheduleReview(approvals, approval, installationId, newOperationId, onReauthenticate) { state ->
+                            detail = entry.copy(item = item.copy(actionable = false, state = "RESOLVED"), approval = approval.copy(state = state))
+                            items = if (filter == InboxFilter.Attention) items.filterNot { it.inboxItemId == item.inboxItemId }
+                                else items.map { if (it.inboxItemId == item.inboxItemId) it.copy(actionable = false, state = "RESOLVED") else it }
                         }
                     } else if (approval.subjectType == CONTRACT_SLA_REVIEW && item.actionable) {
                         ContractSlaReview(approvals,approval,installationId,newOperationId,onReauthenticate) { state ->

@@ -4,6 +4,7 @@ import com.hiltech.shared.core.network.HiltechApiClient
 import com.hiltech.shared.core.network.HiltechRequestOptions
 import com.hiltech.shared.core.projects.ProjectProgressCertificateDto
 import com.hiltech.shared.core.service.ContractSlaPolicyDto
+import com.hiltech.shared.core.service.PreventiveScheduleDto
 import io.ktor.http.HttpMethod
 import kotlinx.serialization.json.Json
 
@@ -15,6 +16,13 @@ class ApprovalApiClient(
             explicitNulls = false
         },
 ) {
+    internal suspend fun preventiveReview(approvalId: String, installation: String): PreventiveScheduleDto {
+        require(APPROVAL_ID_PATTERN.matches(approvalId))
+        return api.request(HttpMethod.Get, "/v1/preventive-schedule-reviews/$approvalId",
+            options = HiltechRequestOptions(installationId = installation),
+            decode = { json.decodeFromString(PreventiveScheduleDto.serializer(), it) })
+    }
+
     internal suspend fun slaReview(approvalId:String,installation:String):ContractSlaPolicyDto {
         require(APPROVAL_ID_PATTERN.matches(approvalId))
         return api.request(HttpMethod.Get,"/v1/contract-sla-reviews/$approvalId",
