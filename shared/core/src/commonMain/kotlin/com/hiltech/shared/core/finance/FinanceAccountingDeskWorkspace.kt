@@ -202,7 +202,10 @@ private fun FinanceAccountingDesk(client:FinanceAccountingDeskApiClient,org:Stri
                                 HiltechKeyValue(line.accountName+" · "+line.accountCode,
                                     (if(line.side=="DEBIT") hiltechText("مدين: ","Debit: ") else hiltechText("دائن: ","Credit: "))+line.amount+" "+journal.currency)
                             }
-                            Text(journal.id,style=MaterialTheme.typography.labelSmall)
+                            HiltechKeyValue(hiltechText("رقم القيد", "Journal ID"), journal.id)
+                            journal.sourceId?.let { HiltechKeyValue(hiltechText("مرجع سجل المصدر", "Source record ID"), it) }
+                            journal.relatedAccountingRecordId?.let { HiltechKeyValue(hiltechText("معرّف السجل المحاسبي المرتبط", "Linked accounting record ID"), it) }
+                            journal.approvalId?.let { HiltechKeyValue(hiltechText("مرجع الاعتماد", "Approval ID"), it) }
                         }
                     }
                 }

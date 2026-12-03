@@ -28,6 +28,13 @@ class FinanceAccountingDeskApiClientTest {
                 FinanceDeskJournalLineDto(2,"SALES","Revenue","CREDIT","150")))),
         listOf("AP","AR","AP_REVERSAL"),false,listOf(FinanceDeskCurrencyTotalDto("EGP","150","150",true)))
 
+    @Test
+    fun acceptsExactSourceReferencesAndRejectsMalformedOnExistingReports() {
+        val posted = report.journals.single().copy(sourceId = account, relatedAccountingRecordId = journal, approvalId = period)
+        assertTrue(financeDeskLedgerMatches(report.copy(journals = listOf(posted)), org, period, 0))
+        assertFalse(financeDeskLedgerMatches(report.copy(journals = listOf(posted.copy(sourceId = "unverified"))), org, period, 0))
+    }
+
     private val selectedPeriod = FinanceDeskPeriodDto(period, "2026-10-01", "2026-10-31", "OPEN")
     private val restricted = FinancePeriodReadinessDto(
         org, period, selectedPeriod.dateStart, selectedPeriod.dateEnd, "OPEN", "2026-11-03T12:00:00Z",

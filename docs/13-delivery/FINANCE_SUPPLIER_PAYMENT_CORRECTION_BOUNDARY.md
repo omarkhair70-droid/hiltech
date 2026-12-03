@@ -1,7 +1,23 @@
-# Supplier payment correction boundary — draft
+# Supplier payment returns and matching corrections
 
-V0173 records approved manual instructions and matches debit allocations. The V0174 projection preserves the voided allocation evidence and its separately posted BANK_VOID GL reversal, scoped to the original instruction and payable. A void is not a verified external bank return. A payment instruction with a voided allocation is shown as requiring correction review rather than silently falling back to an ordinary unpaid state. The database serializes with the same AP journal lock and prevents new payment instructions and non-cancellation events on that payable while this discrepancy remains. Handoff also requires a still-approved company bank account.
+V0173 records approved payment instructions and confirms matched bank debits.
+V0174 preserves the source allocation and the separately posted BANK_VOID
+ledger reversal. An allocation void requires correction review. New payment
+instructions on the affected payable remain on hold while the discrepancy
+remains. Handoff requires an approved company bank account.
 
-The shared native UI distinguishes voided allocation and posted reversal totals. No money is moved by this change. The hold is deliberately fail-closed: a verified bank-credit return, partial return allocation, independent resolution/release contract and exact company lifecycle acceptance are still outstanding. No automatic retry or refund is inferred from an allocation void.
+V0184 records verified full or partial supplier payment returns against an
+actual bank credit, the original payment journal and the original payable.
+An independent approval precedes recording. Posting adds the exact bank and
+payable journal lines and reopens the affected portion of the payable.
 
-The preflight tests now assert the V0173 authorized scope blocker and add positive/negative scope, balance and correction gating. CI verification is required on the exact new HEAD.
+V0190 corrects an approved return match by appending a separate entry linked
+to the original return. The correction rechecks the bank evidence, available
+unreserved payable, uncorrected return amount and open posting period. Bank
+and payable balances, close evidence and the journal register reflect both
+entries. The original bank evidence remains available for reconciliation.
+
+The covered paths record evidence and accounting entries. Supplier refunds
+owed to HILTECH and reversal of posted supplier credit notes have separate
+source and accounting requirements. Company signing authority and the
+operational journey require acceptance in the intended environment.

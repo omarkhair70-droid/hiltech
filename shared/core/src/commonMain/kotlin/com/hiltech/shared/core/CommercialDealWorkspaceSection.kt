@@ -4,6 +4,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
 import com.hiltech.shared.core.design.*
 import com.hiltech.shared.core.commercial.ClientQuoteDto
@@ -108,14 +110,11 @@ sealed interface CommercialDealAction {
     data class ConvertToProject(val opportunityId: String, val contractId: String,
                                 val clientPoId: String) : CommercialDealAction
 }
-private enum class CommercialStage(val label: String) {
-    DISCOVERY("01 Discover"),
-    SCOPE("02 Scope"),
-    COST("03 Cost / BOQ"),
-    QUOTE("04 Quote"),
-    AWARD("05 Award"),
+private enum class CommercialStage {
+    DISCOVERY, SCOPE, COST, QUOTE, AWARD,
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun CommercialDealWorkspaceSection(
     state: CommercialDealWorkspaceState,
@@ -130,7 +129,7 @@ fun CommercialDealWorkspaceSection(
     onOpenLinkedOpportunity: ((String) -> Unit)? = null,
 ) {
     if (!state.enabled) {
-        Text("Commercial operations are locked until company authorization is configured.")
+        Text(hiltechText("مساحة المبيعات غير متاحة لحسابك.", "The commercial workspace is unavailable for your account."))
         return
     }
     val detail = state.deal
@@ -138,11 +137,12 @@ fun CommercialDealWorkspaceSection(
         modifier = Modifier.verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(hiltechText("مساحة المبيعات والتعاقد", "Commercial / Deal workspace"), style = MaterialTheme.typography.titleMedium)
-            OutlinedButton(onClick = onRefresh) { Text(hiltechText("تحديث", "Refresh")) }
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(hiltechText("المبيعات والتعاقد", "Sales and contracts"), style = MaterialTheme.typography.titleMedium)
+            OutlinedButton(enabled = !state.loading, onClick = onRefresh) { Text(hiltechText("تحديث", "Refresh")) }
         }
-        state.errorCode?.let { Text("Action blocked: $it", color = MaterialTheme.colorScheme.error) }
+        if (state.errorCode != null) Text(hiltechText("تعذر تحميل سجل المبيعات. حدّث الصفحة للمحاولة مرة أخرى.",
+            "Could not load commercial records. Refresh to try again."), color = MaterialTheme.colorScheme.error)
         if (state.loading) Text(hiltechText("جارٍ تحميل سجل المبيعات…", "Loading authoritative commercial history…"))
         if (detail == null) {
             Text(hiltechText("اختر فرصة للاطلاع على سجلها.", "Select an opportunity to review its source-bound history."))
@@ -157,15 +157,23 @@ fun CommercialDealWorkspaceSection(
                 }
             }
             var stage by remember(op.id) { mutableStateOf(CommercialStage.DISCOVERY) }
-            Row(
-                modifier = Modifier.horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 CommercialStage.entries.forEach { candidate ->
                     OutlinedButton(
                         enabled = candidate != stage,
                         onClick = { stage = candidate },
-                    ) { Text(candidate.label) }
+                    ) {
+                        Text(when (candidate) {
+                            CommercialStage.DISCOVERY -> hiltechText("التأهيل", "Qualification")
+                            CommercialStage.SCOPE -> hiltechText("النطاق", "Scope")
+                            CommercialStage.COST -> hiltechText("الكميات والتكلفة", "Quantities and cost")
+                            CommercialStage.QUOTE -> hiltechText("العروض", "Quotes")
+                            CommercialStage.AWARD -> hiltechText("العقود", "Contracts")
+                        })
+                    }
                 }
             }
             HorizontalDivider()

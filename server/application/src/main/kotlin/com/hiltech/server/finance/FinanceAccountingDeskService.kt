@@ -34,6 +34,7 @@ data class FinanceDeskJournalLine(val number: Int, val accountCode: String, val 
     val side: String, val amount: String)
 data class FinanceDeskJournal(
     val id: UUID, val kind: String, val postedAt: String, val currency: String, val lines: List<FinanceDeskJournalLine>,
+    val sourceId: UUID?, val relatedAccountingRecordId: UUID?, val approvalId: UUID?,
 )
 data class FinanceDeskLedger(
     val organizationId: UUID, val periodId: UUID, val offset: Int, val hasMore: Boolean,
@@ -235,45 +236,53 @@ internal class FinanceAccountingDeskReadStore(private val jdbc: JdbcTemplate) {
         ),
         posted_lines AS (
             SELECT 'AP' AS kind,j.id AS journal_id,j.posted_at,j.currency,
-                l.line_number,l.gl_account_id,l.side,l.amount,s.current_period
+                l.line_number,l.gl_account_id,l.side,l.amount,s.current_period,
+                j.payable_candidate_id AS source_id,NULL::uuid AS related_accounting_record_id,j.journal_posting_approval_id AS approval_id
             FROM period_scope s JOIN finance_ap_posted_journal j
                 ON j.organization_id=s.org AND j.fiscal_period_id=s.period
             JOIN finance_ap_posted_journal_line l ON l.journal_id=j.id AND l.organization_id=s.org
             UNION ALL
-            SELECT 'AR',j.id,j.posted_at,j.currency,l.line_number,l.gl_account_id,l.side,l.amount,s.current_period
+            SELECT 'AR',j.id,j.posted_at,j.currency,l.line_number,l.gl_account_id,l.side,l.amount,s.current_period,
+                j.issued_invoice_id,NULL::uuid,j.posting_approval_id
             FROM period_scope s JOIN finance_ar_posted_journal j
                 ON j.organization_id=s.org AND j.fiscal_period_id=s.period
             JOIN finance_ar_posted_journal_line l ON l.journal_id=j.id AND l.organization_id=s.org
             UNION ALL
-            SELECT 'AP_REVERSAL',j.id,j.posted_at,j.currency,l.line_number,l.gl_account_id,l.side,l.amount,s.current_period
+            SELECT 'AP_REVERSAL',j.id,j.posted_at,j.currency,l.line_number,l.gl_account_id,l.side,l.amount,s.current_period,
+                j.proposal_id,j.original_journal_id,j.approval_request_id
             FROM period_scope s JOIN finance_ap_journal_reversal j
                 ON j.organization_id=s.org AND j.target_period_id=s.period
             JOIN finance_ap_journal_reversal_line l ON l.reversal_id=j.id AND l.organization_id=s.org
             UNION ALL
-            SELECT 'SUPPLIER_CREDIT',j.id,j.posted_at,j.currency,l.line_number,l.gl_account_id,l.side,l.amount,s.current_period
+            SELECT 'SUPPLIER_CREDIT',j.id,j.posted_at,j.currency,l.line_number,l.gl_account_id,l.side,l.amount,s.current_period,
+                j.note_id,j.payable_journal_id,j.approval_request_id
             FROM period_scope s JOIN finance_supplier_credit_posted j ON j.organization_id=s.org AND j.period_id=s.period
             JOIN finance_supplier_credit_posted_line l ON l.organization_id=s.org AND l.journal_id=j.id
             UNION ALL
             SELECT CASE WHEN j.correction_of IS NULL THEN 'SUPPLIER_PAYMENT_RETURN' ELSE 'SUPPLIER_PAYMENT_RETURN_CORRECTION' END,
-                j.id,j.posted_at,j.currency,l.line_number,l.gl_account_id,l.side,l.amount,s.current_period
+                j.id,j.posted_at,j.currency,l.line_number,l.gl_account_id,l.side,l.amount,s.current_period,
+                j.bank_statement_line_id,coalesce(j.correction_of,j.original_payment_journal_id),j.approval_request_id
             FROM period_scope s JOIN finance_supplier_payment_return_posted j ON j.organization_id=s.org AND j.period_id=s.period
             JOIN finance_supplier_payment_return_line l ON l.organization_id=s.org AND l.journal_id=j.id
             ${if(includeSettlements) """
             UNION ALL
-            SELECT j.source_type,j.id,j.posted_at,j.currency,l.line_number,l.gl_account_id,l.side,l.amount,s.current_period
+            SELECT j.source_type,j.id,j.posted_at,j.currency,l.line_number,l.gl_account_id,l.side,l.amount,s.current_period,
+                j.source_id,coalesce(j.original_settlement_id,j.source_journal_id),j.source_approval_id
             FROM period_scope s JOIN finance_settlement_gl_journal j ON j.organization_id=s.org AND j.period_id=s.period
             JOIN finance_settlement_gl_journal_line l ON l.organization_id=s.org AND l.journal_id=j.id
             ${if(includeEmployee) "" else "WHERE j.source_type IN('BANK_ALLOCATION','CASH_VOUCHER','BANK_VOID','FINANCING_RECEIPT','FINANCING_REPAYMENT','STOCK_CONSUMPTION','STOCKTAKE_ADJUSTMENT')"}
             """ else ""}
             ${if(includePayroll) """
             UNION ALL
-            SELECT j.entry_type,j.id,j.posted_at,j.currency,l.line_number,l.gl_account_id,l.side,l.amount,s.current_period
+            SELECT j.entry_type,j.id,j.posted_at,j.currency,l.line_number,l.gl_account_id,l.side,l.amount,s.current_period,
+                coalesce(j.source_event_id,j.release_id),j.original_journal_id,NULL::uuid
             FROM period_scope s JOIN finance_payroll_gl_journal j ON j.organization_id=s.org AND j.period_id=s.period
             JOIN finance_payroll_gl_journal_line l ON l.organization_id=s.org AND l.journal_id=j.id
             """ else ""}
             ${if(includeOpening) """
             UNION ALL
-            SELECT 'OPENING_BALANCE',j.id,j.posted_at,j.currency,l.line_number,l.gl_account_id,l.side,l.amount,false
+            SELECT 'OPENING_BALANCE',j.id,j.posted_at,j.currency,l.line_number,l.gl_account_id,l.side,l.amount,false,
+                NULL::uuid,NULL::uuid,NULL::uuid
             FROM period_scope s JOIN finance_gl_opening_journal j ON j.organization_id=s.org AND j.period_id=s.period
             JOIN finance_gl_opening_journal_line l ON l.organization_id=s.org AND l.journal_id=j.id
             """ else ""}
@@ -302,7 +311,7 @@ internal class FinanceAccountingDeskReadStore(private val jdbc: JdbcTemplate) {
                 SELECT l.*,DENSE_RANK() OVER(ORDER BY posted_at DESC,kind,journal_id) AS journal_rank
                 FROM posted_lines l
             )
-            SELECT l.kind,l.journal_id,l.posted_at,l.currency,l.line_number,
+            SELECT l.kind,l.journal_id,l.posted_at,l.currency,l.line_number,l.source_id,l.related_accounting_record_id,l.approval_id,
                 a.account_code,a.account_name,l.side,l.amount
             FROM ranked l JOIN finance_gl_account a ON a.id=l.gl_account_id
             JOIN scope s ON a.organization_id=s.org
@@ -313,7 +322,9 @@ internal class FinanceAccountingDeskReadStore(private val jdbc: JdbcTemplate) {
                 r.getObject("posted_at",OffsetDateTime::class.java).toInstant().toString(),
                 r.getString("currency").trim(),listOf(FinanceDeskJournalLine(r.getInt("line_number"),
                     r.getString("account_code"),r.getString("account_name"),r.getString("side"),
-                    r.getBigDecimal("amount").toPlainString())))
+                    r.getBigDecimal("amount").toPlainString())),
+                r.getObject("source_id",UUID::class.java),r.getObject("related_accounting_record_id",UUID::class.java),
+                r.getObject("approval_id",UUID::class.java))
         },org,period,offset,offset+PAGE_SIZE+1)
             .groupBy { it.kind to it.id }.values.map { parts ->
                 parts.first().copy(lines=parts.flatMap { it.lines })
@@ -620,14 +631,14 @@ class FinanceAccountingDeskController(private val desk: FinanceAccountingDeskSer
             .body(desk.currentStockValuation(actor(http),orgId,offset))
 
     @GetMapping("/v1/finance/organizations/{orgId}/accounting-desk/periods")
-    fun periods(http: HttpServletRequest,@PathVariable orgId: UUID) = desk.periods(actor(http),orgId)
+    fun periods(http: HttpServletRequest,@PathVariable orgId: UUID) = noStore(desk.periods(actor(http),orgId))
 
     @GetMapping("/v1/finance/organizations/{orgId}/accounting-desk/ledger")
     fun ledger(http: HttpServletRequest,@PathVariable orgId: UUID,@RequestParam periodId: UUID,
         @RequestParam(defaultValue="0") offset: Int,@RequestParam(defaultValue="false") includeSettlements:Boolean,
         @RequestParam(defaultValue="false") includeEmployee:Boolean,@RequestParam(defaultValue="false") includePayroll:Boolean,
         @RequestParam(defaultValue="false") includeOpening:Boolean) =
-        desk.ledger(actor(http),orgId,periodId,offset,includeSettlements,includeEmployee,includePayroll,includeOpening)
+        noStore(desk.ledger(actor(http),orgId,periodId,offset,includeSettlements,includeEmployee,includePayroll,includeOpening))
 
     @GetMapping("/v1/finance/organizations/{orgId}/accounting-desk/balances")
     fun balances(http:HttpServletRequest,@PathVariable orgId:UUID,@RequestParam periodId:UUID,
@@ -637,7 +648,10 @@ class FinanceAccountingDeskController(private val desk: FinanceAccountingDeskSer
 
     @GetMapping("/v1/finance/organizations/{orgId}/accounting-desk/exposure/{kind}")
     fun exposure(http: HttpServletRequest,@PathVariable orgId: UUID,@PathVariable kind: String,
-        @RequestParam(defaultValue="0") offset: Int) = desk.exposure(actor(http),orgId,kind,offset)
+        @RequestParam(defaultValue="0") offset: Int) = noStore(desk.exposure(actor(http),orgId,kind,offset))
+
+    private fun <T> noStore(body:T) =
+        org.springframework.http.ResponseEntity.ok().cacheControl(org.springframework.http.CacheControl.noStore()).body(body)
 
     private fun actor(http: HttpServletRequest): UUID = HiltechRequestContext.current(http).identityId
         ?.let { runCatching { UUID.fromString(it) }.getOrNull() }

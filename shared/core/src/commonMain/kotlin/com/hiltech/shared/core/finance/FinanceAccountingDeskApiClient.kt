@@ -14,7 +14,7 @@ import kotlinx.serialization.json.Json
 @Serializable data class FinanceDeskJournalLineDto(val number:Int,val accountCode:String,val accountName:String,
     val side:String,val amount:String)
 @Serializable data class FinanceDeskJournalDto(val id:String,val kind:String,val postedAt:String,val currency:String,
-    val lines:List<FinanceDeskJournalLineDto>)
+    val lines:List<FinanceDeskJournalLineDto>,val sourceId:String?=null,val relatedAccountingRecordId:String?=null,val approvalId:String?=null)
 @Serializable data class FinanceDeskLedgerDto(val organizationId:String,val periodId:String,val offset:Int,val hasMore:Boolean,
     val movements:List<FinanceDeskMovementDto>,val journals:List<FinanceDeskJournalDto>,
     val includedSources:List<String>,val isCompanyWideTrialBalance:Boolean,
@@ -91,6 +91,7 @@ internal fun financeDeskLedgerMatches(report:FinanceDeskLedgerDto,org:String,per
         report.currencyTotals.all { currency(it.currency) && amount(it.debit) && amount(it.credit) } &&
         report.journals.size<=50 && report.journals.map { it.kind to it.id.lowercase() }.distinct().size==report.journals.size &&
         report.journals.all { j -> financeLookupIdIsUuid(j.id) && j.kind in report.includedSources && currency(j.currency) &&
+            listOfNotNull(j.sourceId,j.relatedAccountingRecordId,j.approvalId).all(::financeLookupIdIsUuid) &&
             j.lines.isNotEmpty() && j.lines.size<=(if(j.kind=="PAYROLL_ACCRUAL")66 else 32) && j.lines.map { it.number }.distinct().size==j.lines.size &&
             j.lines.all { it.number in 1..(if(j.kind=="PAYROLL_ACCRUAL")66 else 32) && it.side in setOf("DEBIT","CREDIT") && amount(it.amount) } }
 

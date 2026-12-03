@@ -14,13 +14,21 @@ Use JDK 21, the installed Android SDK and a Windows host. Set the two HTTPS endp
 
 The MSI includes its connection settings. An environment variable already set for the Windows process takes precedence over the packaged value. The Android APK includes the same endpoints and uses the local debug signer, suitable for staging and developer devices. Updates to an existing Android installation require its signing certificate. Public distribution requires the release signing keys.
 
-## Configure the operations profile
+## Configure internal operation availability
 
-Set `SPRING_PROFILES_ACTIVE=operations` in the HILTECH API environment. The runtime profile provides defaults for assigned AssetTag lookup, personal issued stock, material usage reporting, completion and Executive Home. The authenticated server capabilities determine the corresponding native entry points. The server APIs still enforce current organization, role, assignment and transaction checks.
+The current `application.yml` owns the shared `HILTECH_INTERNAL_OPERATIONS_ENABLED`
+default and the individual operation switches. The `operations` profile can
+remain on existing installations. Its compatibility setting uses the same
+internal default. Native entry points follow authenticated server capabilities.
 
-Omit existing per-feature overrides to inherit the profile defaults. An explicit `HILTECH_FIELD_*_ENABLED=false` remains effective and can be used for rollback of an individual workflow. Keep database, OIDC, OpenFGA and evidence settings in the private HILTECH API environment. The product profile needs no `SPRING_APPLICATION_JSON`.
-
-For Executive Home, issued stock, material usage reporting, assigned AssetTag lookup, and engineering tests, updated clients read availability from the authenticated session bootstrap. Set those capabilities on the server and reopen the client session after deployment. Clients use their existing build configuration against servers that predate the capability response.
+Omit legacy per-operation overrides when the intended capability should
+inherit the shared default. Explicit overrides, including incident kill
+switches, keep their configured value. The isolated staging template keeps
+its own rollout controls. Each operating capability still requires current
+organization authority, approved policy and configured dependencies.
+Full-ledger certification and optional provider activation have independent
+requirements. Inject database, OIDC, OpenFGA and evidence settings through
+the private HILTECH API environment.
 
 ## Employee account setup
 
