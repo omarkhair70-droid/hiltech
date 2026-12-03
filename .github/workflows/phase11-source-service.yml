@@ -11,6 +11,8 @@ on:
       - "server/application/src/test/kotlin/com/hiltech/server/service/**"
       - "shared/core/src/commonMain/kotlin/com/hiltech/shared/core/service/**"
       - "shared/core/src/commonTest/kotlin/com/hiltech/shared/core/service/**"
+      - "shared/core/src/commonMain/kotlin/com/hiltech/shared/core/CommercialDealWorkspaceSection.kt"
+      - "apps/desktopApp/src/test/kotlin/com/hiltech/desktop/evidence/CommercialRenewalRenderEvidence.kt"
       - "scripts/ci/phase11-*.sql"
   workflow_dispatch:
 
@@ -121,7 +123,7 @@ jobs:
 
       - name: Build shared Compose and desktop
         run: |
-          ./gradlew :shared:core:desktopTest :apps:desktopApp:compileKotlin \
+          ./gradlew :shared:core:desktopTest :apps:desktopApp:renderCommercialRenewalEvidence \
             --no-configuration-cache --console=plain
 
       - name: Build Android debug APK from current shared source

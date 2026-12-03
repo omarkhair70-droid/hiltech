@@ -189,3 +189,11 @@ tasks.register<JavaExec>("renderPhase5WarehouseEvidence") {
     classpath = testRuntimeClasspath
     mainClass.set("com.hiltech.desktop.evidence.Phase5WarehouseRenderEvidenceKt")
 }
+
+tasks.register<JavaExec>("renderCommercialRenewalEvidence") {
+    group = "verification"
+    description = "Renders and exercises the Commercial renewal form in Arabic and English."
+    dependsOn(tasks.named("testClasses"))
+    classpath = testRuntimeClasspath
+    mainClass.set("com.hiltech.desktop.evidence.CommercialRenewalRenderEvidenceKt")
+}

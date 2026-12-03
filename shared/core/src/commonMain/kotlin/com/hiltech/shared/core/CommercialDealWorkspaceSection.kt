@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.widthIn
 import com.hiltech.shared.core.design.*
 import com.hiltech.shared.core.commercial.ClientQuoteDto
 import com.hiltech.shared.core.commercial.CommercialQuoteDispatchDto
@@ -14,6 +15,7 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.material3.Button
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -26,6 +28,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.hiltech.shared.core.commercial.CommercialDealDetailDto
 import com.hiltech.shared.core.commercial.CommercialPrivateCostLineDto
@@ -149,7 +153,17 @@ fun CommercialDealWorkspaceSection(
         } else {
             val op = detail.opportunity
             Text(op.title, style = MaterialTheme.typography.titleLarge)
-            Text(op.state + "  ·  " + op.source + "  ·  " + hiltechText("مراجعة ", "Revision ") + op.version)
+            val source = when (op.source) {
+                "DIRECT" -> hiltechText("مباشرة", "Direct")
+                "REFERRAL" -> hiltechText("إحالة", "Referral")
+                "RFQ" -> hiltechText("طلب تسعير", "Request for quotation")
+                "RFP" -> hiltechText("طلب تقديم عروض", "Request for proposal")
+                "TENDER" -> hiltechText("مناقصة", "Tender")
+                "OTHER" -> hiltechText("مصدر آخر", "Other source")
+                else -> hiltechText("المصدر غير معروف", "Source unavailable")
+            }
+            Text(commercialOpportunityState(op.state) + "  ·  " + source + "  ·  " + hiltechText("مراجعة ", "Revision ") + op.version,
+                style = MaterialTheme.typography.bodyMedium)
             detail.renewedFrom.singleOrNull()?.let { original ->
                 HiltechKeyValue(hiltechText("العقد السابق", "Previous contract"), original.contractCode)
                 if (onOpenLinkedOpportunity != null) OutlinedButton(enabled = !state.loading, onClick = { onOpenLinkedOpportunity(original.id) }) {
@@ -162,18 +176,17 @@ fun CommercialDealWorkspaceSection(
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 CommercialStage.entries.forEach { candidate ->
-                    OutlinedButton(
-                        enabled = candidate != stage,
+                    FilterChip(
+                        selected = candidate == stage,
                         onClick = { stage = candidate },
-                    ) {
-                        Text(when (candidate) {
+                        label = { Text(when (candidate) {
                             CommercialStage.DISCOVERY -> hiltechText("التأهيل", "Qualification")
                             CommercialStage.SCOPE -> hiltechText("النطاق", "Scope")
                             CommercialStage.COST -> hiltechText("الكميات والتكلفة", "Quantities and cost")
                             CommercialStage.QUOTE -> hiltechText("العروض", "Quotes")
                             CommercialStage.AWARD -> hiltechText("العقود", "Contracts")
-                        })
-                    }
+                        }) },
+                    )
                 }
             }
             HorizontalDivider()
@@ -193,8 +206,8 @@ fun CommercialDealWorkspaceSection(
                     state.customerQuote, state.quoteBusy, onPreviewQuote, onExportQuote, state.dispatchHistory, onRecordDispatch, state.emailHistory, onSendEmail, state.defaultPaymentTerms, state.defaultDeliveryTerms, state.whatsappHistory, onSendWhatsapp, state.deliveryCapabilities, state.historyUnavailable,
                 )
                 CommercialStage.AWARD -> {
-                    CommercialAwardPanel(detail, state.canAward, state.canCreateProject, onAction)
                     CommercialRenewalPanel(detail, state.canWrite, state.loading, onCreateRenewal, onOpenLinkedOpportunity)
+                    CommercialAwardPanel(detail, state.canAward, state.canCreateProject, onAction)
                 }
             }
         }
@@ -208,20 +221,15 @@ private fun CommercialRenewalPanel(
 ) {
     if (deal.renewalSources.isEmpty() && deal.renewals.isEmpty()) return
     val choices = deal.renewalSources.filter { it.canStart }
-    HiltechPanel(Modifier.fillMaxWidth()) {
+    HiltechPanel(Modifier.widthIn(max = 680.dp).fillMaxWidth()) {
         Text(hiltechText("تجديد عقود الخدمة", "Service contract renewals"), style = MaterialTheme.typography.titleMedium)
         deal.renewals.forEach { linked ->
-            HiltechKeyValue(hiltechText("العقد السابق", "Previous contract"), linked.contractCode)
-            if (onOpen != null) OutlinedButton(enabled = !loading, onClick = { onOpen(linked.id) }) { Text(linked.title) }
-            else Text(linked.title)
-            Text(when (linked.state) {
-                "OPEN" -> hiltechText("مفتوحة", "Open")
-                "QUALIFIED" -> hiltechText("مؤهلة", "Qualified")
-                "AWARDED" -> hiltechText("تم الترسية", "Awarded")
-                "LOST" -> hiltechText("لم تتم الترسية", "Lost")
-                "WITHDRAWN" -> hiltechText("مسحوبة", "Withdrawn")
-                else -> linked.state
-            })
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (onOpen != null) OutlinedButton(enabled = !loading, onClick = { onOpen(linked.id) }) { Text(linked.title) }
+                else Text(linked.title, style = MaterialTheme.typography.titleSmall)
+                Text(linked.contractCode + "  ·  " + commercialOpportunityState(linked.state),
+                    style = MaterialTheme.typography.bodySmall)
+            }
         }
         if (choices.isNotEmpty() && onCreate != null) {
             var editing by remember(deal.opportunity.id) { mutableStateOf(false) }
@@ -235,8 +243,12 @@ private fun CommercialRenewalPanel(
                 HiltechRecordPicker(hiltechText("العقد السابق", "Previous contract"), selected,
                     choices.map { HiltechRecordChoice(it.contractId, it.contractCode, it.endDate.orEmpty()) },
                     onChange = { selected = it }, allowKnownReference = false, enabled = canWrite)
-                OutlinedTextField(title, { title = it.take(240) }, Modifier.fillMaxWidth(), enabled = canWrite, singleLine = true,
-                    label = { Text(hiltechText("اسم فرصة التجديد", "Renewal opportunity title")) })
+                val titleLabel = hiltechText("اسم فرصة التجديد", "Renewal opportunity title")
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(titleLabel, style = MaterialTheme.typography.labelMedium)
+                    OutlinedTextField(title, { title = it.take(240) },
+                        Modifier.fillMaxWidth().semantics { contentDescription = titleLabel }, enabled = canWrite, singleLine = true)
+                }
                 HiltechDateField(hiltechText("تاريخ القرار المتوقع", "Expected decision date"), date, { date = it },
                     optional = true, enabled = canWrite)
                 Button(enabled = canWrite && !loading && title.isNotBlank() && choices.any { it.contractId == selected },
@@ -246,6 +258,16 @@ private fun CommercialRenewalPanel(
             }
         }
     }
+}
+
+@Composable
+private fun commercialOpportunityState(state: String): String = when (state) {
+    "OPEN" -> hiltechText("مفتوحة", "Open")
+    "QUALIFIED" -> hiltechText("مؤهلة", "Qualified")
+    "AWARDED" -> hiltechText("تمت الترسية", "Awarded")
+    "LOST" -> hiltechText("لم تتم الترسية", "Lost")
+    "WITHDRAWN" -> hiltechText("مسحوبة", "Withdrawn")
+    else -> hiltechText("الحالة غير متاحة", "State unavailable")
 }
 
 @Composable
@@ -722,7 +744,8 @@ private fun CommercialAwardPanel(
         return
     }
     if (!canAward) {
-        Text("Company Sales Award authority required. No implicit Project admin privilege.")
+        Text(hiltechText("الترسية وتحويل العقد إلى مشروع يتطلبان صلاحية الترسية.",
+            "Awarding and converting the contract require Sales Award access."))
         return
     }
     var quoteId by remember(op.id) { mutableStateOf("") }
