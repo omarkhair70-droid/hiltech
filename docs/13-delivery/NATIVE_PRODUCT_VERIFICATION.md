@@ -120,6 +120,21 @@ The shared tests verify route selection, revoked and duplicate routes, personal
 profile scope and assignment source states. Device rendering and authenticated
 role acceptance remain separate from these source checks.
 
+## People offboarding clearance
+
+People reads payroll obligations from the current released run in each payroll
+period. A positive entitlement remains open until the exact payroll instruction
+reconciles to independently matched and posted net payments. Missing posting,
+pending bank-result review and a returned payment keep or reopen the blocker.
+Existing opening and recovery balances also remain in scope. Source obligations
+prevent recording a normal clearance; the existing authorized exception still
+requires its own reason and leaves the financial records intact.
+
+The shared native workspace shows the outstanding obligation on its clearance
+card and binds an exception to the specific clearance selected by the operator.
+The Desktop render fixture uses that same component with synthetic cases at
+desktop and phone widths in Arabic and English.
+
 ## Internal support notes
 
 The native support desk opens the selected source ticket and loads its private

@@ -13,6 +13,8 @@ import com.hiltech.server.documents.EvidenceStorageAccessPort
 import com.hiltech.server.documents.storage.EvidenceObjectStoragePort
 import com.hiltech.server.payroll.PayrollFinanceOutcome
 import com.hiltech.server.payroll.PayrollRunPublicationPort
+import com.hiltech.server.people.JdbcOffboardingPersistence
+import com.hiltech.server.people.OffboardingClearanceType
 import com.hiltech.server.platform.ProductApiException
 import com.hiltech.server.platform.command.JdbcIdempotentCommandExecutor
 import com.hiltech.server.security.AuthorizationProjectionIntentWriter
@@ -64,6 +66,12 @@ object FinancePayrollResultPostgresScenario {
                 policy(jdbc, org, FINANCE_PAYROLL_RESULT_POLICY, FINANCE_PAYROLL_RESULT_REVIEWER, preparer, reviewer, at, true)
                 val repo = FinancePayrollDisbursementRepository(jdbc)
                 val instruction = repo.instruction(org, repo.expected(org, run).single().financeInstructionId)!!
+                val offboarding = JdbcOffboardingPersistence(jdbc)
+                fun payrollOutstanding() = OffboardingClearanceType.PAYROLL in
+                    offboarding.outstandingDomains(org, instruction.employeeId, clock.instant())
+                assertTrue(payrollOutstanding(), "A prepared instruction is still owed during offboarding")
+                assertFalse(OffboardingClearanceType.PAYROLL in
+                    offboarding.outstandingDomains(UUID.randomUUID(), instruction.employeeId, clock.instant()))
                 val debit = bank(jdbc, org, preparer, reviewer, importer, instruction.amount, instruction.currency, FinanceBankFlow.DEBIT, at)
                 val credit = bank(jdbc, org, preparer, reviewer, importer, instruction.amount, instruction.currency, FinanceBankFlow.CREDIT, at)
                 // Deferred bank source guards are executed; they are never disabled or replaced.
@@ -252,12 +260,14 @@ object FinancePayrollResultPostgresScenario {
                     Boolean::class.java, org, debit.intake) == true)
                 val firstEvent = repo.latest(org, instruction.id)!!
                 assertEquals(1L,instructionReview()["unposted_count"])
+                assertTrue(payrollOutstanding(), "A reviewed bank match still requires its posted payroll journal")
                 assertEquals(0,BigDecimal.ZERO.compareTo(instructionReview()["posted_payments"] as BigDecimal))
                 rejectedPayroll{postPayroll("PAYROLL_PAYMENT",firstEvent.id,null,liabilityGl,creditBankGl)}
                 val firstGl=postPayroll("PAYROLL_PAYMENT",firstEvent.id,null,liabilityGl,debitBankGl)
                 assertEquals(0L,instructionReview()["unposted_count"])
                 assertEquals(0,instruction.amount.compareTo(instructionReview()["posted_payments"] as BigDecimal))
                 assertEquals(0L,instructionReview()["pending_count"])
+                assertFalse(payrollOutstanding(), "The exact independently matched and posted payment clears the source blocker")
                 rejectedPayroll{postPayroll("PAYROLL_PAYMENT",firstEvent.id,null,liabilityGl,debitBankGl)}
 
                 if(settledCorrection!=null){
@@ -460,6 +470,7 @@ object FinancePayrollResultPostgresScenario {
                 assertEquals("RETURNED", service.run(preparer, org, run).instructions.single().outcome)
                 val returnedEvent=repo.latest(org,instruction.id)!!
                 postPayroll("PAYROLL_RETURN",returnedEvent.id,secondGl,creditBankGl,liabilityGl)
+                assertTrue(payrollOutstanding(), "An independently posted bank return reopens the obligation")
                 assertEquals(0,instruction.amount.compareTo(instructionReview()["posted_returns"] as BigDecimal))
                 assertEquals(0,instruction.amount.compareTo(instructionReview()["posted_payments"] as BigDecimal))
                 assertEquals(1L,instructionReview()["void_count"])

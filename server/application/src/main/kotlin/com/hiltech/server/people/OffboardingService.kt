@@ -1132,6 +1132,17 @@ class OffboardingService(
 
                 val now = clock.instant()
 
+                if (command.clearanceType != OffboardingClearanceType.HR &&
+                    command.resolution != OffboardingClearanceState.EXCEPTION_ACCEPTED &&
+                    command.clearanceType in persistence.outstandingDomains(case.organizationId, case.employeeId, now)
+                ) {
+                    throw offboardingError(
+                        code = "OFFBOARDING_SOURCE_OBLIGATIONS_REMAIN",
+                        message = "Resolve the outstanding obligations in their owning workspace before confirming clearance.",
+                        status = HttpStatus.CONFLICT,
+                    )
+                }
+
                 if (
                     !persistence.resolveClearance(
                         caseId =

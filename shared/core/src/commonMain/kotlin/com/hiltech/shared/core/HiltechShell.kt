@@ -8,6 +8,8 @@ import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
@@ -1662,8 +1664,9 @@ private fun employeeStateLabel(state: String): String = when (state) {
 }
 
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun OffboardingAdminSection(
+fun OffboardingAdminSection(
     employee: EmployeeDetailDto,
     offboarding: OffboardingCaseDto?,
     onStart:
@@ -1797,193 +1800,105 @@ private fun OffboardingAdminSection(
             employee.employeeState ==
             "FORMER"
         ) {
-            Text(
-                "Former employee. Historical People records remain preserved.",
-            )
+            Text(hiltechText("موظف سابق", "Former employee"))
         } else {
-            Text(
-                "No offboarding case is available for this employee.",
-            )
+            Text(hiltechText("لا توجد حالة إنهاء خدمة لهذا الموظف.", "No offboarding case is available for this employee."))
         }
         return
     }
 
-    Text(
-        offboarding.employeeDisplayName +
-            " · " +
-            offboarding.state +
-            " · last working " +
-            hiltechDateText(offboarding.lastWorkingDate),
-    )
-    Text(
-        "Reason: " +
-            offboarding.reasonCategoryCode,
-    )
-    offboarding.note?.let {
-        Text("Note: $it")
+    val isOpen = offboarding.state == "OPEN"
+    HiltechPanel(Modifier.fillMaxWidth()) {
+        Text(offboarding.employeeDisplayName, style = MaterialTheme.typography.titleMedium)
+        HiltechStateTag(
+            if (isOpen) hiltechText("قيد الإخلاء", "Clearance in progress") else hiltechText("مكتمل", "Completed"),
+            if (isOpen) HiltechStateTone.ATTENTION else HiltechStateTone.CURRENT,
+        )
+        Text(hiltechText("آخر يوم عمل", "Last working date") + " · " + hiltechDateText(offboarding.lastWorkingDate))
+        Text(hiltechText("سبب إنهاء الخدمة", "Reason category") + " · " + offboarding.reasonCategoryCode)
+        offboarding.note?.let { Text(it) }
     }
 
-    Text(
-        "Project / Asset / Finance / Payroll clearances are coordination records here; " +
-            "their business transactions remain in their own HILTECH modules.",
-    )
-
-    Text(
-        "Access facts: memberships " +
-            offboarding.accessFacts
-                .activeOrganizationMemberships +
-            " · sessions " +
-            offboarding.accessFacts
-                .activeSessions +
-            " · current assignment " +
-            if (
-                offboarding.accessFacts
-                    .currentWorkforceAssignmentPresent
-            ) {
-                "yes"
-            } else {
-                "no"
-            },
-    )
-
-    if (
-        !offboarding.accessFacts.clear &&
-        offboarding.state == "OPEN"
-    ) {
-        Button(
-            onClick = {
-                onRevokeAccess(
-                    offboarding.caseId,
-                    offboarding.caseVersion,
-                )
-            },
-        ) {
-            Text("Revoke HILTECH access")
-        }
-    } else if (
-        offboarding.accessFacts.clear
-    ) {
-        Text("ACCESS · system verified CLEAR")
-    }
-
-    var exceptionReason by
-        remember(offboarding.caseId) {
-            mutableStateOf("")
-        }
-
-    offboarding.clearances
-        .forEach {
-            clearance ->
-            Text(
-                clearance.type +
-                    " · " +
-                    clearance.state +
-                    " · source " +
-                    clearance.source,
-            )
-
-            if (
-                offboarding.state == "OPEN" &&
-                clearance.type != "ACCESS" &&
-                clearance.state == "PENDING"
-            ) {
-                Row(
-                    horizontalArrangement =
-                        Arrangement.spacedBy(8.dp),
-                ) {
-                    Button(
-                        onClick = {
-                            onResolveClearance(
-                                offboarding.caseId,
-                                offboarding.caseVersion,
-                                clearance.type,
-                                "CLEAR",
-                                null,
-                            )
-                        },
-                    ) {
-                        Text("Clear")
-                    }
-                    OutlinedButton(
-                        onClick = {
-                            onResolveClearance(
-                                offboarding.caseId,
-                                offboarding.caseVersion,
-                                clearance.type,
-                                "NOT_APPLICABLE",
-                                null,
-                            )
-                        },
-                    ) {
-                        Text("Not applicable")
-                    }
+    HiltechPanel(Modifier.fillMaxWidth()) {
+        Text(hiltechText("صلاحيات الوصول", "System access"), style = MaterialTheme.typography.titleSmall)
+        if (offboarding.accessFacts.clear) {
+            HiltechStateTag(hiltechText("تم التحقق من إلغاء الوصول", "Access revocation verified"), HiltechStateTone.CURRENT)
+        } else {
+            Text(hiltechText("العضويات النشطة", "Active memberships") + " · " + offboarding.accessFacts.activeOrganizationMemberships)
+            Text(hiltechText("الجلسات النشطة", "Active sessions") + " · " + offboarding.accessFacts.activeSessions)
+            if (offboarding.accessFacts.currentWorkforceAssignmentPresent) {
+                Text(hiltechText("يوجد تكليف وظيفي قائم", "A workforce assignment is active"))
+            }
+            if (isOpen) {
+                Button(onClick = { onRevokeAccess(offboarding.caseId, offboarding.caseVersion) }) {
+                    Text(hiltechText("إلغاء الوصول إلى هيلتك", "Revoke HILTECH access"))
                 }
             }
         }
+    }
 
-    if (
-        offboarding.state == "OPEN" &&
-        offboarding.clearances.any {
-            it.type != "ACCESS" &&
-                it.state == "PENDING"
-        }
-    ) {
-        OutlinedTextField(
-            value = exceptionReason,
-            onValueChange = {
-                exceptionReason = it
-            },
-            label = {
-                Text(
-                    "Exception reason (for the selected pending clearance)",
-                )
-            },
-        )
-        val firstPending =
-            offboarding.clearances
-                .firstOrNull {
-                    it.type != "ACCESS" &&
-                        it.state == "PENDING"
-                }
-        if (firstPending != null) {
-            OutlinedButton(
-                onClick = {
-                    onResolveClearance(
-                        offboarding.caseId,
-                        offboarding.caseVersion,
-                        firstPending.type,
-                        "EXCEPTION_ACCEPTED",
-                        exceptionReason
-                            .trim(),
-                    )
+    var exceptionType by remember(offboarding.caseId, offboarding.caseVersion) { mutableStateOf<String?>(null) }
+    var exceptionReason by remember(offboarding.caseId, offboarding.caseVersion, exceptionType) { mutableStateOf("") }
+    for (clearance in offboarding.clearances.filter { it.type != "ACCESS" }) {
+        val title = offboardingClearanceLabel(clearance.type)
+        val sourceBlocker = "SOURCE_${clearance.type}_OBLIGATIONS_REMAIN".takeIf { it in offboarding.blockers }
+        HiltechPanel(Modifier.fillMaxWidth()) {
+            Text(title, style = MaterialTheme.typography.titleSmall)
+            HiltechStateTag(
+                when (clearance.state) {
+                    "CLEAR" -> hiltechText("تم الإخلاء", "Cleared")
+                    "NOT_APPLICABLE" -> hiltechText("لا ينطبق", "Not applicable")
+                    "EXCEPTION_ACCEPTED" -> hiltechText("استثناء مقبول", "Exception accepted")
+                    else -> hiltechText("بانتظار المراجعة", "Pending review")
                 },
-                enabled =
-                    exceptionReason.isNotBlank(),
-            ) {
-                Text(
-                    "Accept exception for " +
-                        firstPending.type,
-                )
+                when {
+                    sourceBlocker != null -> HiltechStateTone.BLOCKED
+                    clearance.state == "CLEAR" -> HiltechStateTone.CURRENT
+                    clearance.state == "NOT_APPLICABLE" -> HiltechStateTone.NEUTRAL
+                    else -> HiltechStateTone.ATTENTION
+                },
+            )
+            clearance.reason?.let { Text(it) }
+            if (sourceBlocker != null) Text(offboardingBlockerLabel(sourceBlocker), color = MaterialTheme.colorScheme.error)
+            if (isOpen && clearance.state == "PENDING") {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (sourceBlocker == null) {
+                        Button(onClick = { onResolveClearance(offboarding.caseId, offboarding.caseVersion, clearance.type, "CLEAR", null) }) {
+                            Text(hiltechText("تأكيد الإخلاء", "Confirm clearance"))
+                        }
+                        OutlinedButton(onClick = { onResolveClearance(offboarding.caseId, offboarding.caseVersion, clearance.type, "NOT_APPLICABLE", null) }) {
+                            Text(hiltechText("لا ينطبق", "Not applicable"))
+                        }
+                    }
+                    if (exceptionType != clearance.type) OutlinedButton(onClick = { exceptionType = clearance.type }) {
+                        Text(hiltechText("تسجيل استثناء", "Record exception"))
+                    }
+                }
+                if (exceptionType == clearance.type) {
+                    OutlinedTextField(
+                        value = exceptionReason,
+                        onValueChange = { exceptionReason = it },
+                        label = { Text(hiltechText("سبب الاستثناء", "Exception reason")) },
+                        modifier = Modifier.fillMaxWidth(),
+                        isError = exceptionReason.trim().length > 500,
+                    )
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = { onResolveClearance(offboarding.caseId, offboarding.caseVersion, clearance.type,
+                                "EXCEPTION_ACCEPTED", exceptionReason.trim()) },
+                            enabled = exceptionReason.trim().length in 1..500,
+                        ) { Text(hiltechText("اعتماد استثناء $title", "Accept exception for $title")) }
+                        OutlinedButton(onClick = { exceptionType = null }) { Text(hiltechText("إلغاء", "Cancel")) }
+                    }
+                }
             }
         }
     }
 
-    if (offboarding.blockers.isNotEmpty()) {
-        Text(
-            "Completion blockers",
-            style =
-                MaterialTheme.typography.titleSmall,
-        )
-        offboarding.blockers.forEach {
-            val label = when (it) {
-                "SOURCE_PROJECT_OBLIGATIONS_REMAIN" -> hiltechText("توجد مسؤوليات مشروع مفتوحة.", "Open project responsibilities remain.")
-                "SOURCE_ASSET_OBLIGATIONS_REMAIN" -> hiltechText("توجد أصول أو مواد في عهدة الموظف.", "Assets or issued materials remain in employee custody.")
-                "SOURCE_FINANCE_OBLIGATIONS_REMAIN" -> hiltechText("توجد عهدة مالية أو سلفة غير مسوّاة.", "An employee advance or cash custody balance remains.")
-                "SOURCE_PAYROLL_OBLIGATIONS_REMAIN" -> hiltechText("توجد تسوية رواتب مسجلة لم يكتمل ترحيلها.", "A recorded payroll obligation remains unsettled.")
-                else -> it
-            }
-            Text("• $label")
-        }
+    val completionBlockers = offboarding.blockers.filterNot { it.startsWith("SOURCE_") || it.startsWith("CLEARANCE_") }
+    if (isOpen && completionBlockers.isNotEmpty()) {
+        Text(hiltechText("متطلبات الإنهاء", "Completion requirements"), style = MaterialTheme.typography.titleSmall)
+        completionBlockers.forEach { Text(offboardingBlockerLabel(it)) }
     }
 
     val employmentVersion =
@@ -2009,22 +1924,37 @@ private fun OffboardingAdminSection(
                 offboarding.state ==
                 "COMPLETED"
             ) {
-                "Offboarding completed"
+                hiltechText("اكتملت إجراءات إنهاء الخدمة", "Offboarding completed")
             } else {
-                "Complete offboarding"
+                hiltechText("إتمام إنهاء الخدمة", "Complete offboarding")
             },
         )
     }
 
-    if (
-        offboarding.state == "COMPLETED"
-    ) {
-        Text(
-            "Employee is FORMER. Employment and assignment history remain preserved.",
-        )
-    }
 }
 
+@Composable
+private fun offboardingClearanceLabel(type: String): String = when (type) {
+    "HR" -> hiltechText("الموارد البشرية", "People")
+    "PROJECT" -> hiltechText("المشاريع", "Projects")
+    "ASSET" -> hiltechText("الأصول والعهد", "Assets and custody")
+    "FINANCE" -> hiltechText("المالية", "Finance")
+    "PAYROLL" -> hiltechText("الرواتب", "Payroll")
+    else -> type
+}
+
+@Composable
+private fun offboardingBlockerLabel(blocker: String): String = when (blocker) {
+    "LAST_WORKING_DATE_NOT_REACHED" -> hiltechText("لم يأتِ آخر يوم عمل بعد.", "The last working date has not arrived.")
+    "ACTIVE_EMPLOYMENT_REQUIRED" -> hiltechText("يلزم سجل توظيف نشط.", "An active employment record is required.")
+    "EMPLOYEE_NOT_OFFBOARDING" -> hiltechText("الموظف ليس قيد إنهاء الخدمة.", "The employee is not in offboarding.")
+    "ACCESS_NOT_CLEAR" -> hiltechText("يلزم إلغاء صلاحيات الوصول لإتمام الإخلاء.", "Revoke system access to complete offboarding.")
+    "SOURCE_PROJECT_OBLIGATIONS_REMAIN" -> hiltechText("توجد مسؤوليات مشروع مفتوحة.", "Open project responsibilities remain.")
+    "SOURCE_ASSET_OBLIGATIONS_REMAIN" -> hiltechText("توجد أصول أو مواد في عهدة الموظف.", "Assets or issued materials remain in employee custody.")
+    "SOURCE_FINANCE_OBLIGATIONS_REMAIN" -> hiltechText("توجد عهدة مالية أو سلفة غير مسوّاة.", "An employee advance or cash custody balance remains.")
+    "SOURCE_PAYROLL_OBLIGATIONS_REMAIN" -> hiltechText("توجد مستحقات أو تسويات رواتب مفتوحة.", "Payroll obligations remain unsettled.")
+    else -> blocker
+}
 
 @Composable
 private fun WorkforceAssignmentChangeSection(

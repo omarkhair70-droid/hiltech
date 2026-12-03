@@ -152,6 +152,31 @@ class JdbcOffboardingPersistence(
         ) OR EXISTS (
             SELECT 1 FROM finance_payroll_recovery_balance b
             WHERE b.organization_id = s.org AND b.employee_id = s.employee AND b.remaining_to_post <> 0
+        ) OR EXISTS (
+            SELECT 1 FROM payroll_run_employee_line line
+            JOIN payroll_run_version run ON run.id = line.run_version_id AND run.organization_id = s.org
+            JOIN payroll_run_release released ON released.organization_id = run.organization_id
+              AND released.run_version_id = run.id AND released.run_source_fingerprint = run.source_fingerprint
+            LEFT JOIN finance_payroll_instruction_entitlement due ON due.organization_id = run.organization_id
+              AND due.run_version_id = run.id AND due.employee_id = line.employee_id AND due.currency = line.currency
+            LEFT JOIN finance_payroll_instruction instruction ON instruction.organization_id = run.organization_id
+              AND instruction.run_version_id = run.id AND instruction.employee_id = line.employee_id
+              AND instruction.currency = line.currency AND instruction.amount = due.amount
+              AND instruction.source_fingerprint = run.source_fingerprint
+            LEFT JOIN finance_payroll_instruction_review review ON review.organization_id = instruction.organization_id
+              AND review.instruction_id = instruction.id
+            WHERE line.employee_id = s.employee AND line.net > 0
+              AND NOT EXISTS (
+                SELECT 1 FROM payroll_run_version replacement
+                JOIN payroll_run_release newer ON newer.organization_id = replacement.organization_id
+                  AND newer.run_version_id = replacement.id AND newer.run_source_fingerprint = replacement.source_fingerprint
+                WHERE replacement.organization_id = run.organization_id
+                  AND replacement.payroll_period_id = run.payroll_period_id AND replacement.generation > run.generation
+              )
+              AND (due.amount IS NULL OR (due.amount > 0 AND (
+                review.instruction_id IS NULL OR review.pending_count <> 0 OR review.unposted_count <> 0
+                OR review.posted_payments - review.posted_returns <> due.amount
+              )))
         )
         """.trimIndent(),
         { row, _ -> OffboardingClearanceType.valueOf(row.getString(1)) },
