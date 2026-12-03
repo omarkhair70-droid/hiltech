@@ -83,6 +83,8 @@ services:
       OPENFGA_DATASTORE_URI: ${HILTECH_OPENFGA_DATABASE_URI:?Set private OpenFGA DB URI}
       OPENFGA_LOG_FORMAT: json
       OPENFGA_PLAYGROUND_ENABLED: "false"
+      OPENFGA_AUTHN_METHOD: preshared
+      OPENFGA_AUTHN_PRESHARED_KEYS: ${HILTECH_FGA_PRESHARED_KEY:?Set the private OpenFGA bearer key}
     expose: ["8080"]
     networks: [private]
 
