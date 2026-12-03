@@ -19,6 +19,7 @@ import com.hiltech.shared.core.people.EmployeeDetailDto
 import com.hiltech.shared.core.people.OffboardingAccessFactsDto
 import com.hiltech.shared.core.people.OffboardingCaseDto
 import com.hiltech.shared.core.people.OffboardingClearanceDto
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import org.jetbrains.skia.EncodedImageFormat
 import java.nio.file.Files
@@ -63,11 +64,18 @@ fun main() = runBlocking {
             }
         }
         try {
-            capture(scene, directory.resolve("$name.png"))
+            val top = directory.resolve("$name.png")
+            capture(scene, top)
             if (narrow) {
                 check(scroll.maxValue in 1 until Int.MAX_VALUE)
                 scroll.scrollTo(scroll.maxValue)
-                capture(scene, directory.resolve("$name-payroll.png"))
+                val lower = directory.resolve("$name-payroll.png")
+                for (attempt in 1..8) {
+                    delay(20)
+                    capture(scene, lower)
+                    if (Files.mismatch(top, lower) != -1L) break
+                }
+                check(Files.mismatch(top, lower) != -1L) { "Offboarding viewport did not scroll for ${language.code}" }
             }
         } finally {
             scene.close()

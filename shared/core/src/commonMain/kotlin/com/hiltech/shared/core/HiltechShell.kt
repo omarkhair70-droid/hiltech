@@ -7,6 +7,7 @@ import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -15,6 +16,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
@@ -1839,59 +1841,66 @@ fun OffboardingAdminSection(
 
     var exceptionType by remember(offboarding.caseId, offboarding.caseVersion) { mutableStateOf<String?>(null) }
     var exceptionReason by remember(offboarding.caseId, offboarding.caseVersion, exceptionType) { mutableStateOf("") }
-    for (clearance in offboarding.clearances.filter { it.type != "ACCESS" }) {
-        val title = offboardingClearanceLabel(clearance.type)
-        val sourceBlocker = "SOURCE_${clearance.type}_OBLIGATIONS_REMAIN".takeIf { it in offboarding.blockers }
-        HiltechPanel(Modifier.fillMaxWidth()) {
-            Text(title, style = MaterialTheme.typography.titleSmall)
-            HiltechStateTag(
-                when (clearance.state) {
-                    "CLEAR" -> hiltechText("تم الإخلاء", "Cleared")
-                    "NOT_APPLICABLE" -> hiltechText("لا ينطبق", "Not applicable")
-                    "EXCEPTION_ACCEPTED" -> hiltechText("استثناء مقبول", "Exception accepted")
-                    else -> hiltechText("بانتظار المراجعة", "Pending review")
-                },
-                when {
-                    sourceBlocker != null -> HiltechStateTone.BLOCKED
-                    clearance.state == "CLEAR" -> HiltechStateTone.CURRENT
-                    clearance.state == "NOT_APPLICABLE" -> HiltechStateTone.NEUTRAL
-                    else -> HiltechStateTone.ATTENTION
-                },
-            )
-            clearance.reason?.let { Text(it) }
-            if (sourceBlocker != null) Text(offboardingBlockerLabel(sourceBlocker), color = MaterialTheme.colorScheme.error)
-            if (isOpen && clearance.state == "PENDING") {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (sourceBlocker == null) {
-                        Button(onClick = { onResolveClearance(offboarding.caseId, offboarding.caseVersion, clearance.type, "CLEAR", null) }) {
-                            Text(hiltechText("تأكيد الإخلاء", "Confirm clearance"))
-                        }
-                        OutlinedButton(onClick = { onResolveClearance(offboarding.caseId, offboarding.caseVersion, clearance.type, "NOT_APPLICABLE", null) }) {
-                            Text(hiltechText("لا ينطبق", "Not applicable"))
-                        }
-                    }
-                    if (exceptionType != clearance.type) OutlinedButton(onClick = { exceptionType = clearance.type }) {
-                        Text(hiltechText("تسجيل استثناء", "Record exception"))
-                    }
-                }
-                if (exceptionType == clearance.type) {
-                    OutlinedTextField(
-                        value = exceptionReason,
-                        onValueChange = { exceptionReason = it },
-                        label = { Text(hiltechText("سبب الاستثناء", "Exception reason")) },
-                        modifier = Modifier.fillMaxWidth(),
-                        isError = exceptionReason.trim().length > 500,
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val gap = 12.dp
+        val clearanceWidth = if (maxWidth >= 680.dp) (maxWidth - gap) / 2 else maxWidth
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(gap), verticalArrangement = Arrangement.spacedBy(gap)) {
+            for (clearance in offboarding.clearances.filter { it.type != "ACCESS" }) {
+                val title = offboardingClearanceLabel(clearance.type)
+                val sourceBlocker = "SOURCE_${clearance.type}_OBLIGATIONS_REMAIN".takeIf { it in offboarding.blockers }
+                HiltechPanel(Modifier.width(clearanceWidth)) {
+                    Text(title, style = MaterialTheme.typography.titleSmall)
+                    HiltechStateTag(
+                        when (clearance.state) {
+                            "CLEAR" -> hiltechText("تم الإخلاء", "Cleared")
+                            "NOT_APPLICABLE" -> hiltechText("لا ينطبق", "Not applicable")
+                            "EXCEPTION_ACCEPTED" -> hiltechText("استثناء مقبول", "Exception accepted")
+                            else -> hiltechText("بانتظار المراجعة", "Pending review")
+                        },
+                        when {
+                            sourceBlocker != null -> HiltechStateTone.BLOCKED
+                            clearance.state == "CLEAR" -> HiltechStateTone.CURRENT
+                            clearance.state == "NOT_APPLICABLE" -> HiltechStateTone.NEUTRAL
+                            else -> HiltechStateTone.ATTENTION
+                        },
                     )
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(
-                            onClick = { onResolveClearance(offboarding.caseId, offboarding.caseVersion, clearance.type,
-                                "EXCEPTION_ACCEPTED", exceptionReason.trim()) },
-                            enabled = exceptionReason.trim().length in 1..500,
-                        ) { Text(hiltechText("اعتماد استثناء $title", "Accept exception for $title")) }
-                        OutlinedButton(onClick = { exceptionType = null }) { Text(hiltechText("إلغاء", "Cancel")) }
+                    clearance.reason?.let { Text(it) }
+                    if (sourceBlocker != null) Text(offboardingBlockerLabel(sourceBlocker), color = MaterialTheme.colorScheme.error)
+                    if (isOpen && clearance.state == "PENDING") {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (sourceBlocker == null) {
+                                Button(onClick = { onResolveClearance(offboarding.caseId, offboarding.caseVersion, clearance.type, "CLEAR", null) }) {
+                                    Text(hiltechText("تأكيد الإخلاء", "Confirm clearance"))
+                                }
+                                OutlinedButton(onClick = { onResolveClearance(offboarding.caseId, offboarding.caseVersion, clearance.type, "NOT_APPLICABLE", null) }) {
+                                    Text(hiltechText("لا ينطبق", "Not applicable"))
+                                }
+                            }
+                            if (exceptionType != clearance.type) OutlinedButton(onClick = { exceptionType = clearance.type }) {
+                                Text(hiltechText("تسجيل استثناء", "Record exception"))
+                            }
+                        }
+                        if (exceptionType == clearance.type) {
+                            OutlinedTextField(
+                                value = exceptionReason,
+                                onValueChange = { exceptionReason = it },
+                                label = { Text(hiltechText("سبب الاستثناء", "Exception reason")) },
+                                modifier = Modifier.fillMaxWidth(),
+                                isError = exceptionReason.trim().length > 500,
+                            )
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Button(
+                                    onClick = { onResolveClearance(offboarding.caseId, offboarding.caseVersion, clearance.type,
+                                        "EXCEPTION_ACCEPTED", exceptionReason.trim()) },
+                                    enabled = exceptionReason.trim().length in 1..500,
+                                ) { Text(hiltechText("اعتماد استثناء $title", "Accept exception for $title")) }
+                                OutlinedButton(onClick = { exceptionType = null }) { Text(hiltechText("إلغاء", "Cancel")) }
+                            }
+                        }
                     }
                 }
             }
+
         }
     }
 
