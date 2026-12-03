@@ -105,14 +105,15 @@ class ContractSlaInboxPostgresTest {
             connection.createStatement().use { st ->
                 st.execute("""
                     CREATE TEMP TABLE service_contract_sla_event(id uuid,organization_id uuid,project_id uuid,ticket_id uuid,policy_id uuid,
-                      event_type varchar,event_number integer,recorded_at timestamptz,recorded_by uuid,automatic_deadline timestamptz);
+                      event_type varchar,event_number integer,recorded_at timestamptz,recorded_by uuid,automatic_deadline timestamptz,
+                      acknowledges_escalation_id uuid);
                     CREATE TEMP TABLE service_contract_sla_policy(id uuid,organization_id uuid,project_id uuid,escalation_owner uuid);
                     CREATE TEMP TABLE inbox_item(LIKE public.inbox_item INCLUDING ALL);
                     CREATE TEMP TABLE sla_inbox_fixture AS SELECT gen_random_uuid() AS org, gen_random_uuid() AS project,
                       gen_random_uuid() AS ticket,gen_random_uuid() AS policy,gen_random_uuid() AS owner,gen_random_uuid() AS manager;
                     INSERT INTO service_contract_sla_policy SELECT policy,org,project,owner FROM sla_inbox_fixture;
                     INSERT INTO service_contract_sla_event SELECT gen_random_uuid(),org,project,ticket,policy,'RESPONSE_ESCALATED',1,
-                      '2026-11-12T08:00:00Z',NULL,'2026-11-12T07:00:00Z' FROM sla_inbox_fixture;
+                      '2026-11-12T08:00:00Z',NULL,'2026-11-12T07:00:00Z',NULL FROM sla_inbox_fixture;
                 """)
                 val source = st.executeQuery("SELECT pg_get_viewdef('public.service_sla_owner_escalation'::regclass)").use {
                     it.next()
@@ -133,22 +134,30 @@ class ContractSlaInboxPostgresTest {
                 """))
                 st.execute("""
                     INSERT INTO service_contract_sla_event SELECT gen_random_uuid(),org,project,ticket,policy,'ESCALATION_ACKNOWLEDGED',2,
-                      '2026-11-13T08:00:00Z',manager,NULL FROM sla_inbox_fixture
+                      '2026-11-13T08:00:00Z',manager,NULL,NULL FROM sla_inbox_fixture
                 """)
                 assertEquals(0L, project())
                 st.execute("""
-                    INSERT INTO service_contract_sla_event SELECT gen_random_uuid(),org,project,ticket,policy,'ESCALATION_ACKNOWLEDGED',3,
-                      '2026-11-14T08:00:00Z',owner,NULL FROM sla_inbox_fixture
+                    INSERT INTO service_contract_sla_event SELECT gen_random_uuid(),org,project,ticket,policy,'RESOLUTION_ESCALATED',3,
+                      '2026-11-14T08:00:00Z',manager,NULL,NULL FROM sla_inbox_fixture
+                """)
+                assertEquals(1L, project())
+                assertEquals(2L, count("SELECT count(*) FROM inbox_item WHERE state='OPEN'"))
+                st.execute("""
+                    INSERT INTO service_contract_sla_event SELECT gen_random_uuid(),org,project,ticket,policy,'ESCALATION_ACKNOWLEDGED',4,
+                      '2026-11-15T08:00:00Z',owner,NULL,e.id FROM sla_inbox_fixture f
+                      JOIN service_contract_sla_event e ON e.ticket_id=f.ticket AND e.event_number=1
                 """)
                 assertEquals(1L, project())
                 assertEquals(0L, project())
-                assertEquals(1L, count("SELECT count(*) FROM inbox_item WHERE state='RESOLVED' AND source_version=3 AND version=2"))
+                assertEquals(1L, count("SELECT count(*) FROM inbox_item WHERE state='RESOLVED' AND source_version=4 AND version=2"))
+                assertEquals(1L, count("SELECT count(*) FROM inbox_item WHERE state='OPEN' AND source_version=3"))
                 st.execute("""
-                    INSERT INTO service_contract_sla_event SELECT gen_random_uuid(),org,project,ticket,policy,'RESOLUTION_ESCALATED',4,
-                      '2026-11-15T08:00:00Z',manager,NULL FROM sla_inbox_fixture
+                    INSERT INTO service_contract_sla_event SELECT gen_random_uuid(),org,project,ticket,policy,'ESCALATION_ACKNOWLEDGED',5,
+                      '2026-11-16T08:00:00Z',owner,NULL,NULL FROM sla_inbox_fixture
                 """)
                 assertEquals(1L, project())
-                assertEquals(1L, count("SELECT count(*) FROM inbox_item WHERE state='OPEN' AND source_version=4"))
+                assertEquals(0L, count("SELECT count(*) FROM inbox_item WHERE state='OPEN'"))
             }
         }
     }

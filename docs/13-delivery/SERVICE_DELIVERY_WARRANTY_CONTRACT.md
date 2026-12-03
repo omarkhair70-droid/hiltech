@@ -20,6 +20,11 @@ Warranty terms record explicit scope, item, dates, agreement reference, written 
 
 Contractual response and resolution deadlines come from the independently approved policy, its signed contract evidence, and the ticket's contractual event history. The support deadline monitor applies the same business calendar and authorized pauses as the ticket view. It appends the missed deadline and detection time to the ticket once per target and routes it to the approved owner through the existing internal Inbox. The owner acknowledges follow-up using their own identity. The ticket keeps the recorded deadline and escalation history when later work or evidence changes the current target status.
 
+Acknowledging an Inbox item records the exact escalation in ticket history.
+If response and resolution both have open notices, the other notice remains
+open. Ticket-level acknowledgements continue to cover the preceding open
+notices for that ticket.
+
 ## Original evidence and export
 
 Service evidence uses the existing reservation, private upload and finalization lifecycle. A document slot is scoped to a project and purpose, and its creator must still manage that project when reserving or finalizing. Internal agreements and response evidence are highly restricted. The independent reviewer can access only evidence pinned to their currently assigned proposal.

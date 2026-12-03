@@ -82,6 +82,7 @@ data class ContractSlaEventInput(
 data class ContractSlaEventView(
     val number: Int, val action: String, val reason: String, val actual: String, val actor: String,
     val automaticDeadline: String? = null,
+    val acknowledgedEscalationNumber: Int? = null,
 )
 data class ContractSlaProof(val id: UUID, val label: String)
 data class ContractSlaTarget(val state: String, val deadline: String?, val completedAt: String?)
@@ -100,6 +101,7 @@ internal data class ContractSlaPolicy(
 internal data class SlaEvent(
     val number: Int, val type: String, val reason: String, val time: Instant, val actor: UUID?,
     val automaticDeadline: Instant? = null,
+    val acknowledgedEscalationNumber: Int? = null,
 )
 internal data class SlaTiming(val response: ContractSlaTarget,val resolution: ContractSlaTarget,
     val pauseStart: Instant?,val resolutionAt: Instant?,val escalated:Boolean)
@@ -116,15 +118,19 @@ internal fun measureContractSla(cal: ContractServiceCalendar, start: Instant, no
     var pauseStart: Instant? = null
     var completedResponse: Instant? = null
     var completedResolution: Instant? = null
-    var escalated = false
+    val unacknowledgedEscalations = mutableSetOf<Int>()
     events.forEach { e -> when (e.type) {
         "PAUSE_AUTHORIZED" -> pauseStart=e.time
         "PAUSE_ENDED" -> {pauseStart?.let { pauses+=ServicePause(it,e.time) };pauseStart=null}
         "RESPONSE_CONFIRMED" -> completedResponse=e.time
         "RESOLUTION_CONFIRMED" -> completedResolution=e.time
         "SERVICE_REOPENED" -> completedResolution=null
-        "RESPONSE_ESCALATED","RESOLUTION_ESCALATED" -> escalated=true
-        "ESCALATION_ACKNOWLEDGED" -> escalated=false
+        "RESPONSE_ESCALATED","RESOLUTION_ESCALATED" -> unacknowledgedEscalations.add(e.number)
+        "ESCALATION_ACKNOWLEDGED" -> {
+            val acknowledged = e.acknowledgedEscalationNumber
+            if (acknowledged == null) unacknowledgedEscalations.clear()
+            else unacknowledgedEscalations.remove(acknowledged)
+        }
     } }
     fun target(minutes: Int, completed: Instant?): ContractSlaTarget {
         val deadline=cal.deadline(start,minutes,pauses + listOfNotNull(pauseStart?.let { ServicePause(it,now) }))
@@ -137,7 +143,7 @@ internal fun measureContractSla(cal: ContractServiceCalendar, start: Instant, no
         return ContractSlaTarget(state,deadline.toString().takeUnless { state=="PAUSED" },completed?.toString())
     }
     return SlaTiming(target(responseMinutes,completedResponse),target(resolutionMinutes,completedResolution),
-        pauseStart,completedResolution,escalated)
+        pauseStart,completedResolution,unacknowledgedEscalations.isNotEmpty())
 }
 
 @Component
@@ -382,9 +388,9 @@ class ContractSlaService(private val jdbc:JdbcTemplate,private val source:Contra
             if(whenOccurred<opened || whenOccurred>now) slaInvalid()
             jdbc.update("""
                 INSERT INTO service_contract_sla_event(id,organization_id,project_id,ticket_id,policy_id,event_number,event_type,
-                    reason,evidence_id,recorded_by,recorded_at,occurred_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)
+                    reason,evidence_id,recorded_by,recorded_at,occurred_at,acknowledges_escalation_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)
             """.trimIndent(),key,org,project,ticket,input.policyId,input.expectedVersion+1,input.action,reason,input.evidenceId,
-                actor,now.atOffset(ZoneOffset.UTC),whenOccurred.atOffset(ZoneOffset.UTC))
+                actor,now.atOffset(ZoneOffset.UTC),whenOccurred.atOffset(ZoneOffset.UTC),requiredEscalation)
             if (input.action in escalationEvents || input.action == "ESCALATION_ACKNOWLEDGED") {
                 events.publishEvent(ContractSlaOwnerAttentionChanged(org, ticket, correlation))
             }
@@ -419,17 +425,20 @@ class ContractSlaService(private val jdbc:JdbcTemplate,private val source:Contra
             .map { ContractSlaProof(it.id,it.title) } else emptyList()
         val names=events.mapNotNull { it.actor }.distinct().associateWith(docs::name)
         val history=events.map { ContractSlaEventView(it.number,it.type,it.reason,it.time.toString(),it.actor?.let(names::get).orEmpty(),
-            it.automaticDeadline?.toString()) }
+            it.automaticDeadline?.toString(), it.acknowledgedEscalationNumber) }
         return policy to ContractSlaTicketPage(ticket,view(policy),events.lastOrNull()?.number ?: 0,timing.response,timing.resolution,
             timing.escalated,actions,proofs,history)
     }
 
     private fun history(org: UUID, project: UUID, ticket: UUID): List<Pair<UUID, SlaEvent>> = jdbc.query("""
-        SELECT policy_id,event_number,event_type,reason,occurred_at,recorded_by,automatic_deadline FROM service_contract_sla_event
-        WHERE organization_id=? AND project_id=? AND ticket_id=? ORDER BY event_number
+        SELECT e.policy_id,e.event_number,e.event_type,e.reason,e.occurred_at,e.recorded_by,e.automatic_deadline,
+            target.event_number AS acknowledged_number
+        FROM service_contract_sla_event e LEFT JOIN service_contract_sla_event target ON target.id=e.acknowledges_escalation_id
+        WHERE e.organization_id=? AND e.project_id=? AND e.ticket_id=? ORDER BY e.event_number
     """.trimIndent(), { r, _ -> r.sid("policy_id") to SlaEvent(r.getInt("event_number"), r.getString("event_type"),
         r.getString("reason"), r.getObject("occurred_at", OffsetDateTime::class.java).toInstant(),
-        r.getObject("recorded_by", UUID::class.java), r.getObject("automatic_deadline", OffsetDateTime::class.java)?.toInstant())
+        r.getObject("recorded_by", UUID::class.java), r.getObject("automatic_deadline", OffsetDateTime::class.java)?.toInstant(),
+        r.getObject("acknowledged_number", Int::class.javaObjectType))
     }, org, project, ticket)
 
     private fun ticketPolicy(org: UUID, project: UUID, opened: Instant, history: List<Pair<UUID, SlaEvent>>) =

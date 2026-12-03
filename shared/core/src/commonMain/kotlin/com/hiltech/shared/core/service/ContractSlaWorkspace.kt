@@ -64,6 +64,7 @@ internal data class ContractSlaPolicyDto(
 @Serializable internal data class ContractSlaProofDto(val id:String,val label:String)
 @Serializable internal data class ContractSlaEventRowDto(
     val number:Int,val action:String,val reason:String,val actual:String,val actor:String,val automaticDeadline:String?=null,
+    val acknowledgedEscalationNumber: Int? = null,
 )
 @Serializable internal data class ContractSlaTicketDto(
     val ticketId:String,val policy:ContractSlaPolicyDto?=null,val latestVersion:Int,val response:ContractSlaTargetDto?=null,
@@ -149,11 +150,17 @@ internal fun ContractSlaWorkspace(client:SupportTimeApiClient,project:String,tic
                     clock=saved
                 }}) {Text(hiltechText("إعادة محاولة نفس الإجراء", "Retry this action"))} }
             }
-            page.history.asReversed().forEach {
-                val deadline = it.automaticDeadline
-                val actor = if (deadline == null) it.actor else hiltechText("مراقبة المهل التعاقدية", "Contract deadline monitor")
-                HiltechKeyValue(slaName(it.action),"$actor · ${it.actual}")
-                if (deadline == null) Text(it.reason)
+            page.history.asReversed().forEach { event ->
+                val deadline = event.automaticDeadline
+                val actor = if (deadline == null) event.actor else hiltechText("مراقبة المهل التعاقدية", "Contract deadline monitor")
+                val acknowledged = page.history.firstOrNull { it.number == event.acknowledgedEscalationNumber }?.action
+                val title = when (acknowledged) {
+                    "RESPONSE_ESCALATED" -> hiltechText("تم تأكيد الاطلاع على تصعيد مهلة الاستجابة", "Response escalation acknowledged")
+                    "RESOLUTION_ESCALATED" -> hiltechText("تم تأكيد الاطلاع على تصعيد مهلة الحل", "Resolution escalation acknowledged")
+                    else -> slaName(event.action)
+                }
+                HiltechKeyValue(title,"$actor · ${event.actual}")
+                if (deadline == null) Text(event.reason)
                 else HiltechKeyValue(hiltechText("الموعد التعاقدي الفائت", "Missed contractual deadline"), deadline)
             }
         }

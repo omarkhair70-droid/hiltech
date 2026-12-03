@@ -1,6 +1,8 @@
 package com.hiltech.server.service
 
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import java.time.Instant
 import java.time.LocalDate
@@ -88,6 +90,22 @@ class ContractServiceCalendarTest {
         assertEquals(emptyList<Pair<String, Instant>>(),
             measureContractSla(weekdays, from, at("2026-12-01T12:10:00Z"), 30, 60, acknowledged)
                 .unescalatedMisses(acknowledged))
+    }
+
+    @Test
+    fun acknowledgingOneEscalationKeepsTheOtherOpen() {
+        val started = at("2026-12-01T09:00:00Z")
+        val now = at("2026-12-01T12:00:00Z")
+        val history = listOf(
+            event(1, "RESPONSE_ESCALATED", "2026-12-01T10:00:00Z"),
+            event(2, "RESOLUTION_ESCALATED", "2026-12-01T11:00:00Z"),
+            event(3, "ESCALATION_ACKNOWLEDGED", "2026-12-01T11:05:00Z").copy(acknowledgedEscalationNumber = 1),
+        )
+        assertTrue(measureContractSla(weekdays, started, now, 30, 60, history).escalated)
+        val second = event(4, "ESCALATION_ACKNOWLEDGED", "2026-12-01T11:10:00Z")
+        assertFalse(measureContractSla(weekdays, started, now, 30, 60,
+            history + second.copy(acknowledgedEscalationNumber = 2)).escalated)
+        assertFalse(measureContractSla(weekdays, started, now, 30, 60, history + second).escalated)
     }
 
     private fun at(value: String) = Instant.parse(value)
