@@ -97,6 +97,8 @@ jobs:
           # DatabaseMigrationContractTest already applied all numbered SQL to this disposable PostgreSQL.
           psql -h localhost -U hiltech -d hiltech -v ON_ERROR_STOP=1 -f scripts/ci/phase11-schema-source-check.sql
           psql -h localhost -U hiltech -d hiltech -v ON_ERROR_STOP=1 -f scripts/ci/phase11-postgres-negative-contract.sql
+          psql -h localhost -U hiltech -d hiltech -v ON_ERROR_STOP=1 -f scripts/ci/phase11-preventive-cancellation-contract.sql
+          psql -h localhost -U hiltech -d hiltech -v ON_ERROR_STOP=1 -f scripts/ci/phase11-service-renewal-contract.sql
           echo "PHASE11_NUMBERED_SCHEMA_AND_NEGATIVE_PROOFS_PASS"
 
   native-source-compile:

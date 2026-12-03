@@ -6,6 +6,7 @@ import com.hiltech.shared.core.projects.ProjectProgressCertificateDto
 import com.hiltech.shared.core.projects.ProjectVariationDto
 import com.hiltech.shared.core.service.ContractSlaPolicyDto
 import com.hiltech.shared.core.service.PreventiveScheduleDto
+import com.hiltech.shared.core.service.ServiceDeliveryEvidencePageDto
 import com.hiltech.shared.core.warehouse.AssetRetirementDto
 import com.hiltech.shared.core.warehouse.SupplierReturnClaimDto
 import com.hiltech.shared.core.finance.SupplierPaymentDto
@@ -84,6 +85,15 @@ class ApprovalApiClient(
         return api.request(HttpMethod.Get, "/v1/preventive-schedule-reviews/$approvalId",
             options = HiltechRequestOptions(installationId = installation),
             decode = { json.decodeFromString(PreventiveScheduleDto.serializer(), it) })
+    }
+
+    internal suspend fun preventiveCancellationPage(
+        approvalId: String, index: Int, installation: String,
+    ): ServiceDeliveryEvidencePageDto {
+        require(APPROVAL_ID_PATTERN.matches(approvalId) && index in 0..499)
+        return api.request(HttpMethod.Post, "/v1/preventive-schedule-reviews/$approvalId/pages/$index",
+            options = HiltechRequestOptions(installationId = installation),
+            decode = { json.decodeFromString<ServiceDeliveryEvidencePageDto>(it) })
     }
 
     internal suspend fun slaReview(approvalId:String,installation:String):ContractSlaPolicyDto {

@@ -24,6 +24,8 @@ import androidx.compose.ui.unit.dp
 import com.hiltech.shared.core.approval.ApprovalApiClient
 import com.hiltech.shared.core.approval.ApprovalDecisionRequestDto
 import com.hiltech.shared.core.approval.ApprovalRequestDto
+import com.hiltech.shared.core.network.HiltechApiException
+import com.hiltech.shared.core.design.ProtectedDocumentPageViewer
 import com.hiltech.shared.core.design.HiltechDateField
 import com.hiltech.shared.core.design.HiltechKeyValue
 import com.hiltech.shared.core.design.HiltechPanel
@@ -32,9 +34,11 @@ import com.hiltech.shared.core.design.HiltechRecordPicker
 import com.hiltech.shared.core.design.hiltechText
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import kotlin.io.encoding.Base64
 import kotlinx.serialization.Serializable
 
 internal const val PREVENTIVE_REVIEW = "SERVICE_PREVENTIVE_SCHEDULE"
+internal const val PREVENTIVE_CANCELLATION_REVIEW = "SERVICE_PREVENTIVE_CANCELLATION"
 
 @Serializable internal data class PreventiveSiteDto(val id: String, val name: String)
 @Serializable internal data class PreventiveDueDto(
@@ -45,15 +49,24 @@ internal const val PREVENTIVE_REVIEW = "SERVICE_PREVENTIVE_SCHEDULE"
     val id: String, val siteId: String, val siteName: String, val termsReference: String, val zone: String,
     val firstDue: String, val lastDue: String, val minute: Int, val cadence: String, val every: Int,
     val state: String, val plannedCount: Int, val due: List<PreventiveDueDto>,
+    val cancellation: PreventiveCancellationDto? = null,
+)
+@Serializable internal data class PreventiveCancellationDto(
+    val id: String, val effectiveDate: String, val evidenceId: String, val evidenceSha256: String, val evidenceTitle: String,
+    val reason: String, val state: String, val recorded: Boolean,
 )
 @Serializable internal data class PreventiveProjectDto(
     val canPrepare: Boolean, val sites: List<PreventiveSiteDto>, val schedules: List<PreventiveScheduleDto>,
+    val cancellationProofs: List<PreventiveSiteDto> = emptyList(),
 )
 @Serializable internal data class PreventivePrepareDto(
     val operationId: String, val siteId: String, val termsReference: String, val zone: String,
     val firstDue: String, val lastDue: String, val minute: Int, val cadence: String, val every: Int,
 )
 @Serializable internal data class PreventiveActivateDto(val operationId: String)
+@Serializable internal data class PreventiveCancellationInput(
+    val operationId: String, val effectiveDate: String, val evidenceId: String, val reason: String,
+)
 @Serializable internal data class PreventiveAttachDto(
     val operationId: String, val workOrderId: String, val workVersion: Long, val fieldDate: String? = null, val reason: String? = null,
 )
@@ -61,7 +74,7 @@ internal const val PREVENTIVE_REVIEW = "SERVICE_PREVENTIVE_SCHEDULE"
 @Composable
 internal fun PreventiveScheduleWorkspace(
     client: SupportTimeApiClient, maintenance: MaintenanceApiClient?, project: String, device: String, newOperation: () -> String,
-) {
+) = key(project, device) {
     val scope = rememberCoroutineScope()
     var change by remember { mutableIntStateOf(0) }
     var page by remember { mutableStateOf<PreventiveProjectDto?>(null) }
@@ -69,38 +82,56 @@ internal fun PreventiveScheduleWorkspace(
     var record by remember { mutableStateOf<PreventiveScheduleDto?>(null) }
     var choices by remember { mutableStateOf<List<MaintenanceWorkChoiceDto>>(emptyList()) }
     var busy by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf(false) }
+    var loadError by remember { mutableStateOf(false) }
+    var detailError by remember { mutableStateOf(false) }
+    var commandError by remember { mutableStateOf(false) }
+    var uncertain by remember { mutableStateOf(false) }
     var retry by remember { mutableStateOf<(suspend () -> PreventiveScheduleDto)?>(null) }
     val locked = busy || retry != null
     LaunchedEffect(project, device, change) {
         try {
             page = client.preventiveSchedules(project, device)
-            error = false
+            loadError = false
         } catch (cancelled: CancellationException) { throw cancelled }
-        catch (_: Exception) { error = true }
+        catch (_: Exception) { loadError = true }
     }
     LaunchedEffect(activeId, change) {
         record = null
         choices = emptyList()
+        detailError = false
         val id = activeId ?: return@LaunchedEffect
         try {
             record = client.preventiveSchedule(project, id, device).also { check(it.id == id) }
-            if (maintenance != null && record?.state == "ACTIVE") choices = maintenance.workChoices(project, device)
+            if (maintenance != null && record?.state in setOf("ACTIVE", "CANCELLATION_SCHEDULED")) {
+                choices = maintenance.workChoices(project, device)
+            }
         } catch (cancelled: CancellationException) { throw cancelled }
-        catch (_: Exception) { error = true }
+        catch (_: Exception) { detailError = true }
     }
     fun submit(command: suspend () -> PreventiveScheduleDto) {
+        if (busy) return
+        val previousUncertain = uncertain
         retry = command
         busy = true
-        error = false
+        commandError = false
         scope.launch {
             try {
                 val saved = command()
                 activeId = saved.id
                 retry = null
+                uncertain = false
                 change++
             } catch (cancelled: CancellationException) { throw cancelled }
-            catch (_: Exception) { error = true }
+            catch (failure: Exception) {
+                val disposition = serviceDeliveryFailure(previousUncertain, failure)
+                uncertain = disposition.unknown
+                if (disposition.rejected) retry = null
+                if ((failure as? HiltechApiException)?.httpStatus in setOf(401, 403, 404)) {
+                    record = null
+                    choices = emptyList()
+                }
+                commandError = true
+            }
             finally { busy = false }
         }
     }
@@ -112,22 +143,46 @@ internal fun PreventiveScheduleWorkspace(
             choices = page?.schedules.orEmpty().map { HiltechRecordChoice(it.id, it.siteName, it.termsReference) },
             onChange = { activeId = it.takeIf(String::isNotBlank) }, allowKnownReference = false, enabled = !locked,
         )
-        if (error) {
-            Text(hiltechText("تعذر تحميل أو حفظ الجدول.", "Could not load or save the schedule."))
-            OutlinedButton(enabled = !busy, onClick = { retry?.let(::submit) ?: run { change++ } }) {
-                Text(hiltechText("إعادة المحاولة", "Retry"))
+        val pendingCommand = retry
+        if (commandError) {
+            Text(if (uncertain) hiltechText("تعذر تأكيد الحفظ. أعد محاولة الطلب نفسه.", "Save status is unknown. Retry the same request.")
+                else hiltechText("تعذر حفظ الطلب.", "The request could not be saved."))
+            if (pendingCommand != null) OutlinedButton(enabled = !busy, onClick = { submit(pendingCommand) }) {
+                Text(hiltechText("إعادة محاولة الطلب", "Retry request"))
             }
-            if (retry != null) OutlinedButton(enabled = !busy, onClick = { retry = null; error = false; change++ }) {
+        }
+        if (loadError || detailError || commandError) {
+            if (loadError || detailError) Text(hiltechText("تعذر تحديث بيانات الجدول.", "The schedule could not be refreshed."))
+            OutlinedButton(enabled = !busy, onClick = { change++ }) {
                 Text(hiltechText("تحديث المصدر", "Reload source"))
             }
         }
         record?.let { selected ->
             PreventiveTerms(selected)
+            selected.cancellation?.let { cancellation ->
+                PreventiveCancellationDetails(cancellation)
+                if (!cancellation.recorded && cancellation.state == "APPROVED") OutlinedButton(enabled = !locked, onClick = {
+                    val input = PreventiveActivateDto(newOperation())
+                    submit { client.applyPreventiveCancellation(project, selected.id, cancellation.id, input, device)
+                        .also { check(it.id == selected.id && it.cancellation?.id == cancellation.id && it.cancellation?.recorded == true) } }
+                }) { Text(hiltechText("تسجيل الإيقاف المعتمد", "Record approved cancellation")) }
+            }
+            val proofs = page?.cancellationProofs.orEmpty()
+            if (selected.state == "ACTIVE" && proofs.isNotEmpty() && selected.cancellation?.state !in setOf("PENDING", "APPROVED")) {
+                key(selected.id) {
+                    PreventiveCancellationForm(proofs, locked) { date, evidence, reason ->
+                        val input = PreventiveCancellationInput(newOperation(), date, evidence, reason)
+                        submit { client.requestPreventiveCancellation(project, selected.id, input, device).also {
+                            check(it.id == selected.id && it.cancellation?.effectiveDate == date)
+                        } }
+                    }
+                }
+            }
             if (selected.state == "APPROVED") OutlinedButton(enabled = !locked, onClick = {
                 val input = PreventiveActivateDto(newOperation())
                 submit { client.activatePreventive(project, selected.id, input, device).also { check(it.id == selected.id) } }
             }) { Text(hiltechText("تفعيل مواعيد العقد", "Activate contractual dates")) }
-            if (selected.state == "ACTIVE") key(selected.id) {
+            if (selected.plannedCount > 0) key(selected.id) {
                 PreventiveOccurrences(selected, choices.filter { it.siteId == selected.siteId }, locked) { due, choice, fieldDate, reason ->
                     val input = PreventiveAttachDto(newOperation(), choice.workOrderId, choice.version, fieldDate, reason)
                     submit { client.attachPreventive(project, selected.id, due.date, input, device).also { check(it.id == selected.id) } }
@@ -140,6 +195,41 @@ internal fun PreventiveScheduleWorkspace(
                 submit { client.preparePreventive(project, input, device).also { check(it.siteId == site) } }
             }
         } else if (page != null) Text(hiltechText("الجدولة تحتاج موقعًا نشطًا وعقدًا موقعًا ومراجعًا معيّنًا.", "Scheduling requires an active site, signed contract and assigned reviewer."))
+    }
+}
+
+@Composable
+private fun PreventiveCancellationForm(
+    proofs: List<PreventiveSiteDto>, locked: Boolean, submit: (String, String, String) -> Unit,
+) {
+    var editing by remember { mutableStateOf(false) }
+    var date by remember { mutableStateOf("") }
+    var proof by remember { mutableStateOf("") }
+    var reason by remember { mutableStateOf("") }
+    OutlinedButton(enabled = !locked, onClick = { editing = !editing }) {
+        Text(if (editing) hiltechText("إغلاق طلب الإيقاف", "Close cancellation form")
+        else hiltechText("طلب إيقاف الجدول", "Request schedule cancellation"))
+    }
+    if (!editing) return
+    HiltechDateField(hiltechText("تاريخ سريان الإيقاف", "Cancellation effective date"), date, { date = it }, enabled = !locked, optional = false)
+    HiltechRecordPicker(hiltechText("مستند الإيقاف", "Cancellation evidence"), proof,
+        proofs.map { HiltechRecordChoice(it.id, it.name) }, { proof = it }, allowKnownReference = false, enabled = !locked)
+    OutlinedTextField(reason, { reason = it.take(500) }, enabled = !locked, modifier = Modifier.fillMaxWidth(),
+        label = { Text(hiltechText("سبب الإيقاف", "Cancellation reason")) })
+    OutlinedButton(enabled = !locked && date.isNotBlank() && proofs.any { it.id == proof } && reason.isNotBlank(),
+        onClick = { submit(date, proof, reason.trim()) }) {
+        Text(hiltechText("إرسال الإيقاف للمراجعة", "Submit cancellation for review"))
+    }
+}
+
+@Composable
+private fun PreventiveCancellationDetails(change: PreventiveCancellationDto) {
+    HiltechPanel(Modifier.fillMaxWidth()) {
+        Text(hiltechText("إيقاف الجدول", "Schedule cancellation"), style = MaterialTheme.typography.titleSmall)
+        HiltechKeyValue(hiltechText("تاريخ السريان", "Effective date"), change.effectiveDate)
+        if (change.evidenceTitle.isNotBlank()) HiltechKeyValue(hiltechText("المستند", "Evidence"), change.evidenceTitle)
+        Text(change.reason)
+        if (!change.recorded) HiltechKeyValue(hiltechText("حالة المراجعة", "Review status"), preventiveState(change.state))
     }
 }
 
@@ -209,7 +299,7 @@ private fun PreventiveOccurrences(
     due.fieldDate?.let { HiltechKeyValue(hiltechText("موعد الزيارة", "Field visit"), it) }
     due.workTitle?.let { Text(it) }
     due.reason?.let { Text(it) }
-    if (due.fieldVisitId != null) return
+    if (due.fieldVisitId != null || due.status == "CANCELLED" || selected.state == "CANCELLED") return
     key(due.date) {
         var work by remember { mutableStateOf<String?>(null) }
         var changed by remember { mutableStateOf(due.status == "UNASSIGNED_OVERDUE") }
@@ -259,9 +349,13 @@ private fun preventiveTime(text: String): Int? {
 
 @Composable private fun preventiveState(value: String) = when (value) {
     "ACTIVE" -> hiltechText("مفعّل", "Active")
+    "CANCELLED" -> hiltechText("موقوف", "Cancelled")
+    "CANCELLATION_SCHEDULED" -> hiltechText("الإيقاف مجدول", "Cancellation scheduled")
+    "LINKED_VISIT_REQUIRES_REVIEW" -> hiltechText("الزيارة المرتبطة تحتاج مراجعة", "Linked visit needs review")
     "APPROVED" -> hiltechText("معتمد", "Approved")
     "PENDING" -> hiltechText("في انتظار المراجعة", "Awaiting review")
     "REJECTED" -> hiltechText("مرفوض", "Rejected")
+    "STALE" -> hiltechText("تغيّر المصدر. يلزم طلب جديد.", "The source changed. A new request is required.")
     "UNASSIGNED" -> hiltechText("بانتظار أمر عمل", "Awaiting work order")
     "UNASSIGNED_OVERDUE" -> hiltechText("متأخر وبلا أمر عمل", "Overdue and unassigned")
     "FIELD_VISIT_PLANNED" -> hiltechText("لها زيارة مجدولة", "Field visit planned")
@@ -270,6 +364,7 @@ private fun preventiveTime(text: String): Int? {
     else -> hiltechText("غير متاح", "Unavailable")
 }
 
+@OptIn(kotlin.io.encoding.ExperimentalEncodingApi::class)
 @Composable
 internal fun PreventiveScheduleReview(
     client: ApprovalApiClient, approval: ApprovalRequestDto, device: String, newOperation: () -> String,
@@ -282,9 +377,35 @@ internal fun PreventiveScheduleReview(
     var busy by remember { mutableStateOf(false) }
     var reason by remember { mutableStateOf("") }
     var pending by remember { mutableStateOf<ApprovalDecisionRequestDto?>(null) }
+    var viewingProof by remember { mutableStateOf(false) }
+    var proofDisplayed by remember { mutableStateOf(false) }
+    var proofIndex by remember { mutableIntStateOf(0) }
+    var proofRetry by remember { mutableIntStateOf(0) }
+    var proofPage by remember { mutableStateOf<ServiceDeliveryEvidencePageDto?>(null) }
+    var proofBytes by remember { mutableStateOf<ByteArray?>(null) }
+    var proofError by remember { mutableStateOf(false) }
+    val cancellation = source?.cancellation
+    LaunchedEffect(viewingProof, proofIndex, proofRetry, cancellation?.id) {
+        proofPage = null
+        proofBytes = null
+        proofError = false
+        if (!viewingProof || cancellation == null) return@LaunchedEffect
+        try {
+            val page = client.preventiveCancellationPage(approval.approvalRequestId, proofIndex, device)
+            check(page.proposalId == cancellation.id && page.evidenceId == cancellation.evidenceId &&
+                page.originalSha256 == cancellation.evidenceSha256 && page.pageNumber == proofIndex &&
+                page.pageCount in 1..500 && proofIndex < page.pageCount && page.imageBase64.length in 1..22_369_624)
+            proofBytes = Base64.Default.decode(page.imageBase64).also { check(it.size in 1..16_777_216) }
+            proofPage = page
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) { proofError = true }
+    }
     LaunchedEffect(revision) {
         try {
-            source = client.preventiveReview(approval.approvalRequestId, device).also { check(it.id == approval.subjectId) }
+            source = client.preventiveReview(approval.approvalRequestId, device).also {
+                val exactSubject = if (approval.subjectType == PREVENTIVE_CANCELLATION_REVIEW) it.cancellation?.id else it.id
+                check(exactSubject == approval.subjectId)
+            }
             error = false
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) { source = null; error = true }
@@ -306,15 +427,36 @@ internal fun PreventiveScheduleReview(
     }
     source?.let {
         PreventiveTerms(it)
+        if (approval.subjectType == PREVENTIVE_CANCELLATION_REVIEW) it.cancellation?.let { change ->
+            PreventiveCancellationDetails(change)
+            OutlinedButton(enabled = pending == null && !busy, onClick = {
+                proofIndex = 0
+                viewingProof = true
+            }) { Text(hiltechText("فتح مستند الإيقاف", "Open cancellation evidence")) }
+        }
         OutlinedTextField(reason, { reason = it.take(500) }, enabled = pending == null && !busy,
             label = { Text(hiltechText("سبب القرار", "Decision reason")) })
         if (pending == null) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf("APPROVE", "REJECT").forEach { decision ->
-                OutlinedButton(enabled = !busy && reason.isNotBlank(), onClick = {
+                OutlinedButton(enabled = !busy && reason.isNotBlank() && (decision == "REJECT" ||
+                    approval.subjectType != PREVENTIVE_CANCELLATION_REVIEW || proofDisplayed), onClick = {
                     decide(ApprovalDecisionRequestDto(newOperation(), decision, reason.trim()))
-                }) { Text(if (decision == "APPROVE") hiltechText("اعتماد الجدول", "Approve schedule") else hiltechText("رفض", "Reject")) }
+                }) { Text(when {
+                    decision == "REJECT" -> hiltechText("رفض", "Reject")
+                    approval.subjectType == PREVENTIVE_CANCELLATION_REVIEW -> hiltechText("اعتماد إيقاف الجدول", "Approve schedule cancellation")
+                    else -> hiltechText("اعتماد الجدول", "Approve schedule")
+                }) }
             }
         }
+    }
+    if (viewingProof && cancellation != null) {
+        ProtectedDocumentPageViewer(cancellation.evidenceTitle, proofIndex, proofPage?.pageCount ?: 0, proofBytes,
+            loading = proofPage == null && !proofError,
+            error = if (proofError) hiltechText("تعذر فتح المستند الأصلي.", "The original evidence could not be opened.") else null,
+            onPage = { proofIndex = it }, onRetry = { proofRetry++ },
+            onClose = { viewingProof = false; proofPage = null; proofBytes = null },
+            onDisplayed = { proofDisplayed = true },
+        )
     }
     if (error) {
         Text(hiltechText("تعذر إكمال المراجعة.", "Could not complete the review."))

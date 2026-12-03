@@ -154,9 +154,6 @@ fun commercialReadNativeWorkspace(
                     catch (e: CancellationException) { throw e }
                     catch (_: Exception) { whatsappConnection = null }
                 } else showSettings = false
-                // An old source selection is invalid when the current list
-                // no longer authorizes/contains that opportunity.
-                if (selectedId !in items.map { it.id }) selectedId = null
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
@@ -169,7 +166,6 @@ fun commercialReadNativeWorkspace(
 
         LaunchedEffect(client, identityId, organizationId, installationId, selectedId, refreshVersion, items, capabilities) {
             val id = selectedId ?: return@LaunchedEffect
-            if (id !in items.map { it.id }) return@LaunchedEffect
             detailLoading = true
             detail = null
             customerQuote = null
@@ -453,6 +449,16 @@ fun commercialReadNativeWorkspace(
                             defaultPaymentTerms = settings?.profile?.paymentTerms.orEmpty(),
                             defaultDeliveryTerms = settings?.profile?.deliveryTerms.orEmpty(),
                         ),
+                        onOpenLinkedOpportunity = { requested ->
+                            detail = null
+                            selectedId = requested
+                        },
+                        onCreateRenewal = { contract, title, date ->
+                            val opportunity = selectedId
+                            if (canWrite && opportunity != null) perform(listOf("renew", opportunity, contract, title, date)) { id ->
+                                client.createServiceRenewal(opportunity, CreateCommercialServiceRenewalDto(id, contract, title, date), installationId)
+                            }
+                        },
                         onRefresh = { refreshVersion++ },
                         onAction = { action -> perform(action) { coordinator.dispatch(action, it) } },
                         onPreviewQuote = { quoteId ->

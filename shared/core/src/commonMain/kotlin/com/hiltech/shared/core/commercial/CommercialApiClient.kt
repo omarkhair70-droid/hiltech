@@ -96,6 +96,30 @@ data class CreateCommercialOpportunityDto(
     val expectedDecisionDate: String? = null,
 )
 @Serializable
+data class CreateCommercialServiceRenewalDto(
+    val operationId: String,
+    val sourceContractId: String,
+    val title: String,
+    val expectedDecisionDate: String? = null,
+)
+
+@Serializable
+data class CommercialRenewalSourceDto(
+    @SerialName("contract_id") val contractId: String,
+    @SerialName("contract_code") val contractCode: String,
+    @SerialName("end_date") val endDate: String? = null,
+    @SerialName("can_start") val canStart: Boolean,
+)
+
+@Serializable
+data class CommercialRenewalLinkDto(
+    val id: String,
+    val title: String,
+    val state: String,
+    @SerialName("contract_code") val contractCode: String,
+)
+
+@Serializable
 data class CommercialDealDetailDto(
     val opportunity: CommercialOpportunityDetailDto,
     val qualification: List<CommercialQualificationDto> = emptyList(),
@@ -107,6 +131,9 @@ data class CommercialDealDetailDto(
     val clientPurchaseOrders: List<CommercialClientPoSummaryDto> = emptyList(),
     val handoff: List<CommercialHandoffSummaryDto> = emptyList(),
     val boqVersions: List<CommercialBoqVersionRefDto> = emptyList(),
+    val renewalSources: List<CommercialRenewalSourceDto> = emptyList(),
+    val renewals: List<CommercialRenewalLinkDto> = emptyList(),
+    val renewedFrom: List<CommercialRenewalLinkDto> = emptyList(),
 )
 
 @Serializable
@@ -502,6 +529,10 @@ class CommercialApiClient(
             "/v1/commercial/opportunities", request.operationId, installationId,
             json.encodeToString(CreateCommercialOpportunityDto.serializer(), request),
         )
+
+    suspend fun createServiceRenewal(original: String, request: CreateCommercialServiceRenewalDto, installationId: String) =
+        command("/v1/commercial/opportunities/$original/service-renewals", request.operationId, installationId,
+            json.encodeToString(CreateCommercialServiceRenewalDto.serializer(), request))
 
     suspend fun closeOpportunity(
         opportunityId: String, request: CommercialCloseOpportunityDto, installationId: String,

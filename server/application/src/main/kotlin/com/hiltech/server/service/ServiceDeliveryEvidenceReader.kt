@@ -62,6 +62,9 @@ class ServiceDeliveryEvidenceReader(
         return ServiceDeliveryDisplayDto(org.toString(), p.projectId.toString(), proposal.toString(), original.id.toString(), receipt.toString(), true)
     }
 
+    internal fun preventiveCancellationPage(source: ServiceDeliveryEvidenceSource, change: UUID, page: Int) =
+        pageDto(source, change, page, render(source, page), null)
+
     internal fun originalBytes(source: ServiceDeliveryEvidenceSource): ByteArray {
         if (source.sizeBytes !in 1..EvidenceUploadSpec.MAX_EVIDENCE_OBJECT_BYTES) unavailable()
         val bytes = try { storage.readRestrictedObject(source.objectKey, source.sizeBytes) }

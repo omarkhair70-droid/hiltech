@@ -152,17 +152,52 @@ class CommercialService(
             ) == true
             if (!exists) throw commercialError("COMMERCIAL_CLIENT_INVALID", "Active Client required.", HttpStatus.BAD_REQUEST)
             jdbc.update("INSERT INTO commercial_client_relationship(organization_id,client_organization_id) VALUES (?,?) ON CONFLICT DO NOTHING", company, client)
-            jdbc.update(
-                """INSERT INTO commercial_opportunity
-                   (id,organization_id,client_organization_id,owner_user_id,source,opportunity_code,
-                    title,description,state,expected_decision_date,created_by,created_at,updated_at,version)
-                   VALUES (?,?,?,?,?,?,?,?,'OPEN',?,?,?,?,1)""",
-                target,company,client,actor,source,"OPP-" + target.toString().uppercase(),
-                title,nullable(r.description,10000),expected,actor,now(),now(),
-            )
+            insertOpportunity(target, company, client, actor, source, title, nullable(r.description,10000), expected)
             audit(actor,"COMMERCIAL_OPPORTUNITY_CREATED",target,"OPEN",correlation)
         }
         return result(target,replay,"OPEN",correlation)
+    }
+
+    fun createServiceRenewal(
+        originalOpportunity: UUID, request: CreateCommercialServiceRenewalRequest, key: UUID, actor: UUID, correlation: String,
+    ): CommercialCommandResult {
+        val original = op(originalOpportunity, actor, "SALES_WRITE")
+        val company = original["organization_id"] as UUID
+        val contract = request.sourceContractId.commercialUuid()
+        val title = required(request.title, 240)
+        val expected = request.expectedDecisionDate?.let(::date)
+        val target = id("service-renewal", key)
+        val replay = execute(key, actor, "COMMERCIAL_SERVICE_RENEWAL_CREATE", target, "$originalOpportunity|$request", correlation) {
+            access.require(actor, company, "SALES_WRITE")
+            row("""SELECT id FROM commercial_contract
+                WHERE id=? AND organization_id=? AND opportunity_id=? FOR UPDATE""", contract, company, originalOpportunity)
+            val source = row("""SELECT client_organization_id FROM commercial_service_renewal_source
+                WHERE contract_id=? AND organization_id=? AND opportunity_id=?""", contract, company, originalOpportunity)
+            if (jdbc.queryForObject("""
+                SELECT EXISTS(SELECT 1 FROM commercial_service_renewal r JOIN commercial_opportunity o ON o.id=r.opportunity_id
+                    WHERE r.source_contract_id=? AND o.state NOT IN ('LOST','WITHDRAWN'))
+            """.trimIndent(), Boolean::class.java, contract) == true) {
+                throw commercialError("COMMERCIAL_RENEWAL_ALREADY_EXISTS", "Open the existing renewal opportunity.", HttpStatus.CONFLICT)
+            }
+            insertOpportunity(target, company, source["client_organization_id"] as UUID, actor, "OTHER", title, null, expected)
+            jdbc.update("""INSERT INTO commercial_service_renewal(opportunity_id,source_contract_id,prepared_by,prepared_at)
+                VALUES(?,?,?,?)""", target, contract, actor, now())
+            audit(actor, "COMMERCIAL_SERVICE_RENEWAL_CREATED", target, "OPEN", correlation)
+        }
+        return result(target, replay, op(target, actor, "SALES_WRITE")["state"] as String, correlation)
+    }
+
+    private fun insertOpportunity(
+        target: UUID, company: UUID, client: UUID, actor: UUID, source: String, title: String, description: String?, expected: LocalDate?,
+    ) {
+        val at = now()
+        jdbc.update(
+            """INSERT INTO commercial_opportunity
+               (id,organization_id,client_organization_id,owner_user_id,source,opportunity_code,
+                title,description,state,expected_decision_date,created_by,created_at,updated_at,version)
+               VALUES (?,?,?,?,?,?,?,?,'OPEN',?,?,?,?,1)""",
+            target, company, client, actor, source, "OPP-" + target.toString().uppercase(), title, description, expected, actor, at, at,
+        )
     }
 
     fun documentSettings(company: UUID, actor: UUID): CommercialDocumentSettingsDto {
@@ -265,6 +300,21 @@ class CommercialService(
             "clientPurchaseOrders" to jdbc.queryForList(
                 """SELECT id,contract_id,client_po_number,issued_on,verified
                    FROM commercial_client_po WHERE opportunity_id=? ORDER BY created_at DESC""",id),
+            "renewalSources" to jdbc.queryForList(
+                """SELECT s.contract_id,s.contract_code,s.end_date,
+                    NOT EXISTS(SELECT 1 FROM commercial_service_renewal r JOIN commercial_opportunity o ON o.id=r.opportunity_id
+                        WHERE r.source_contract_id=s.contract_id AND o.state NOT IN ('LOST','WITHDRAWN')) AS can_start
+                   FROM commercial_service_renewal_source s WHERE s.opportunity_id=? ORDER BY s.end_date,s.contract_id""",id),
+            "renewals" to jdbc.queryForList(
+                """SELECT o.id,o.title,o.state,c.contract_code
+                   FROM commercial_service_renewal r JOIN commercial_contract c ON c.id=r.source_contract_id
+                   JOIN commercial_opportunity o ON o.id=r.opportunity_id AND o.organization_id=c.organization_id
+                   WHERE c.opportunity_id=? ORDER BY r.prepared_at DESC,o.id""",id),
+            "renewedFrom" to jdbc.queryForList(
+                """SELECT o.id,o.title,o.state,c.contract_code
+                   FROM commercial_service_renewal r JOIN commercial_contract c ON c.id=r.source_contract_id
+                   JOIN commercial_opportunity o ON o.id=c.opportunity_id AND o.organization_id=c.organization_id
+                   WHERE r.opportunity_id=?""",id),
             "handoff" to jdbc.queryForList(
                 """SELECT project_id,quote_version_id,contract_id,client_po_id
                    FROM commercial_project_handoff WHERE opportunity_id=?""",id),

@@ -29,7 +29,7 @@ import com.hiltech.shared.core.commercial.CommercialDealDetailDto
 import com.hiltech.shared.core.commercial.CommercialPrivateCostLineDto
 import com.hiltech.shared.core.commercial.CommercialPrivateCostSummaryDto
 
-/** Complete, source-driven native desk. Mount in Windows only after role-based shell routing. */
+/** Shared Commercial workspace entered through the role-scoped shell. */
 data class CommercialDealWorkspaceState(
     val enabled: Boolean = false,
     val loading: Boolean = false,
@@ -126,6 +126,8 @@ fun CommercialDealWorkspaceSection(
     onRecordDispatch: ((String, String, String) -> Unit)? = null,
     onSendEmail: ((String, String) -> Unit)? = null,
     onSendWhatsapp: ((String, String) -> Unit)? = null,
+    onCreateRenewal: ((String, String, String?) -> Unit)? = null,
+    onOpenLinkedOpportunity: ((String) -> Unit)? = null,
 ) {
     if (!state.enabled) {
         Text("Commercial operations are locked until company authorization is configured.")
@@ -147,7 +149,13 @@ fun CommercialDealWorkspaceSection(
         } else {
             val op = detail.opportunity
             Text(op.title, style = MaterialTheme.typography.titleLarge)
-            Text(op.state + "  ·  " + op.source + "  ·  revision " + op.version)
+            Text(op.state + "  ·  " + op.source + "  ·  " + hiltechText("مراجعة ", "Revision ") + op.version)
+            detail.renewedFrom.singleOrNull()?.let { original ->
+                HiltechKeyValue(hiltechText("العقد السابق", "Previous contract"), original.contractCode)
+                if (onOpenLinkedOpportunity != null) OutlinedButton(enabled = !state.loading, onClick = { onOpenLinkedOpportunity(original.id) }) {
+                    Text(original.title)
+                }
+            }
             var stage by remember(op.id) { mutableStateOf(CommercialStage.DISCOVERY) }
             Row(
                 modifier = Modifier.horizontalScroll(rememberScrollState()),
@@ -176,9 +184,57 @@ fun CommercialDealWorkspaceSection(
                     detail, state.canWrite, state.canRelease, onAction,
                     state.customerQuote, state.quoteBusy, onPreviewQuote, onExportQuote, state.dispatchHistory, onRecordDispatch, state.emailHistory, onSendEmail, state.defaultPaymentTerms, state.defaultDeliveryTerms, state.whatsappHistory, onSendWhatsapp, state.deliveryCapabilities, state.historyUnavailable,
                 )
-                CommercialStage.AWARD -> CommercialAwardPanel(
-                    detail, state.canAward, state.canCreateProject, onAction,
-                )
+                CommercialStage.AWARD -> {
+                    CommercialAwardPanel(detail, state.canAward, state.canCreateProject, onAction)
+                    CommercialRenewalPanel(detail, state.canWrite, state.loading, onCreateRenewal, onOpenLinkedOpportunity)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CommercialRenewalPanel(
+    deal: CommercialDealDetailDto, canWrite: Boolean, loading: Boolean,
+    onCreate: ((String, String, String?) -> Unit)?, onOpen: ((String) -> Unit)?,
+) {
+    if (deal.renewalSources.isEmpty() && deal.renewals.isEmpty()) return
+    val choices = deal.renewalSources.filter { it.canStart }
+    HiltechPanel(Modifier.fillMaxWidth()) {
+        Text(hiltechText("تجديد عقود الخدمة", "Service contract renewals"), style = MaterialTheme.typography.titleMedium)
+        deal.renewals.forEach { linked ->
+            HiltechKeyValue(hiltechText("العقد السابق", "Previous contract"), linked.contractCode)
+            if (onOpen != null) OutlinedButton(enabled = !loading, onClick = { onOpen(linked.id) }) { Text(linked.title) }
+            else Text(linked.title)
+            Text(when (linked.state) {
+                "OPEN" -> hiltechText("مفتوحة", "Open")
+                "QUALIFIED" -> hiltechText("مؤهلة", "Qualified")
+                "AWARDED" -> hiltechText("تم الترسية", "Awarded")
+                "LOST" -> hiltechText("لم تتم الترسية", "Lost")
+                "WITHDRAWN" -> hiltechText("مسحوبة", "Withdrawn")
+                else -> linked.state
+            })
+        }
+        if (choices.isNotEmpty() && onCreate != null) {
+            var editing by remember(deal.opportunity.id) { mutableStateOf(false) }
+            OutlinedButton(enabled = canWrite && !loading, onClick = { editing = !editing }) {
+                Text(if (editing) hiltechText("إغلاق النموذج", "Close form") else hiltechText("فتح فرصة تجديد", "Start a renewal"))
+            }
+            if (editing) {
+                var selected by remember(deal.opportunity.id) { mutableStateOf(choices.singleOrNull()?.contractId.orEmpty()) }
+                var title by remember(deal.opportunity.id) { mutableStateOf("") }
+                var date by remember(deal.opportunity.id) { mutableStateOf("") }
+                HiltechRecordPicker(hiltechText("العقد السابق", "Previous contract"), selected,
+                    choices.map { HiltechRecordChoice(it.contractId, it.contractCode, it.endDate.orEmpty()) },
+                    onChange = { selected = it }, allowKnownReference = false, enabled = canWrite)
+                OutlinedTextField(title, { title = it.take(240) }, Modifier.fillMaxWidth(), enabled = canWrite, singleLine = true,
+                    label = { Text(hiltechText("اسم فرصة التجديد", "Renewal opportunity title")) })
+                HiltechDateField(hiltechText("تاريخ القرار المتوقع", "Expected decision date"), date, { date = it },
+                    optional = true, enabled = canWrite)
+                Button(enabled = canWrite && !loading && title.isNotBlank() && choices.any { it.contractId == selected },
+                    onClick = { onCreate(selected, title.trim(), date.ifBlank { null }) }) {
+                    Text(hiltechText("حفظ فرصة التجديد", "Create renewal opportunity"))
+                }
             }
         }
     }

@@ -78,6 +78,20 @@ class SupportTimeApiClient(
         return preventiveCommand(project, "/$id/activate", input.operationId, json.encodeToString(PreventiveActivateDto.serializer(), input), installation)
     }
 
+    internal suspend fun requestPreventiveCancellation(project: String, id: String, input: PreventiveCancellationInput,
+                                                        installation: String): PreventiveScheduleDto {
+        requireId(id); requireId(input.evidenceId)
+        return preventiveCommand(project, "/$id/cancellation", input.operationId,
+            json.encodeToString(PreventiveCancellationInput.serializer(), input), installation)
+    }
+
+    internal suspend fun applyPreventiveCancellation(project: String, id: String, change: String, input: PreventiveActivateDto,
+                                                      installation: String): PreventiveScheduleDto {
+        requireId(id); requireId(change)
+        return preventiveCommand(project, "/$id/cancellation/$change/apply", input.operationId,
+            json.encodeToString(PreventiveActivateDto.serializer(), input), installation)
+    }
+
     internal suspend fun attachPreventive(project: String, id: String, date: String, input: PreventiveAttachDto, installation: String): PreventiveScheduleDto {
         requireId(id)
         require(Regex("""\d{4}-\d{2}-\d{2}""").matches(date))

@@ -12,6 +12,13 @@ data class CreateCommercialOpportunityRequest(
     val expectedDecisionDate: String? = null,
 )
 
+data class CreateCommercialServiceRenewalRequest(
+    val operationId: String,
+    val sourceContractId: String,
+    val title: String,
+    val expectedDecisionDate: String? = null,
+)
+
 data class CommercialQualifyRequest(
     val operationId: String,
     val baseVersion: Long,
