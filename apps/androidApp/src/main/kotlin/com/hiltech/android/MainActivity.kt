@@ -9,12 +9,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.FileProvider
 import java.io.File
 import java.time.Instant
-import androidx.work.Constraints
-import androidx.work.ExistingWorkPolicy
-import androidx.work.NetworkType
-import androidx.work.OneTimeWorkRequestBuilder
-import androidx.work.WorkManager
-import com.hiltech.android.sync.HiltechSyncWorker
+import com.hiltech.android.sync.HiltechSyncScheduler
 import com.hiltech.shared.core.field.FieldExecutionIntent
 import com.hiltech.shared.core.field.FieldQueuedIntent
 import java.util.UUID
@@ -1589,6 +1584,7 @@ class MainActivity : ComponentActivity() {
                             serverReadyEvidenceId = null,
                         )
                     }
+                if (queued.isSuccess) scheduleFieldCommandReplay(actorId)
                 val current =
                     shellState as? HiltechShellState.SignedIn
                         ?: return@launch
@@ -1614,7 +1610,6 @@ class MainActivity : ComponentActivity() {
                                             "تم حفظ نتيجة الاختبار محليًا. سيتم رفع الـEvidence ثم اعتماد النتيجة عند رجوع الاتصال.",
                                     ),
                             )
-                        scheduleFieldCommandReplay(actorId)
                     },
                     onFailure = { error ->
                         shellState =
@@ -1861,19 +1856,8 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun scheduleFieldCommandReplay(identityId: String) {
-        WorkManager.getInstance(this).enqueueUniqueWork(
-            "hiltech-field-execution-sync-" + identityId,
-            ExistingWorkPolicy.KEEP,
-            OneTimeWorkRequestBuilder<HiltechSyncWorker>()
-                .setConstraints(
-                    Constraints.Builder()
-                        .setRequiredNetworkType(NetworkType.CONNECTED)
-                        .build(),
-                )
-                .build(),
-        )
-    }
+    private fun scheduleFieldCommandReplay(identityId: String) =
+        HiltechSyncScheduler.enqueueWhenConnected(this, identityId)
 
     private fun queueFieldCompletion() {
         val signed = shellState as? HiltechShellState.SignedIn ?: return
@@ -1900,6 +1884,7 @@ class MainActivity : ComponentActivity() {
                     verifiedOnlineThisSession = true,
                 )
             }.onSuccess { queued ->
+                scheduleFieldCommandReplay(actorId)
                 val current = shellState as? HiltechShellState.SignedIn ?: return@onSuccess
                 val selected = current.field ?: return@onSuccess
                 if (
@@ -1922,7 +1907,6 @@ class MainActivity : ComponentActivity() {
                             "طلب التسليم محفوظ محليًا، وليس موافقة نهائية. المزامنة ستراجع الشروط على السيرفر.",
                     ),
                 )
-                scheduleFieldCommandReplay(actorId)
             }.onFailure { failure ->
                 if (failure is kotlinx.coroutines.CancellationException) return@onFailure
                 val current = shellState as? HiltechShellState.SignedIn ?: return@onFailure
@@ -1973,6 +1957,7 @@ class MainActivity : ComponentActivity() {
                     verifiedOnlineThisSession = true,
                 )
             }.onSuccess {
+                scheduleFieldCommandReplay(identityId)
                 val intents = runCatching {
                     hiltechApplication.fieldMaterialUsageQueue.list(
                         identityId,
@@ -1991,7 +1976,6 @@ class MainActivity : ComponentActivity() {
                             "اتحفظ بلاغ الاستخدام محليًا. الرصيد مش هيتغير إلا بعد قبول السيرفر ومراجعة المخزن.",
                     ),
                 )
-                scheduleFieldCommandReplay(identityId)
             }.onFailure { failure ->
                 if (failure is kotlinx.coroutines.CancellationException) return@onFailure
                 val current = shellState as? HiltechShellState.SignedIn ?: return@onFailure
@@ -2028,6 +2012,7 @@ class MainActivity : ComponentActivity() {
                     explanation = reason,
                 )
             }.onSuccess { pending ->
+                scheduleFieldCommandReplay(identityId)
                 val current = shellState as? HiltechShellState.SignedIn ?: return@onSuccess
                 if (current.identity.identityId != identityId ||
                     current.field?.selectedWorkOrderId != bundle.workOrderId) return@onSuccess
@@ -2038,7 +2023,6 @@ class MainActivity : ComponentActivity() {
                         fieldIntentMessage = "الأمر محفوظ على الجهاز. لم يتم تأكيد تطبيقه من السيرفر.",
                     ),
                 )
-                scheduleFieldCommandReplay(identityId)
             }.onFailure { failure ->
                 if (failure is kotlinx.coroutines.CancellationException) return@onFailure
                 val current = shellState as? HiltechShellState.SignedIn ?: return@onFailure
@@ -2174,6 +2158,7 @@ class MainActivity : ComponentActivity() {
                     verifiedOnlineThisSession = true,
                 )
                 staged = true
+                scheduleFieldCommandReplay(request.actorId)
                 val records = hiltechApplication.fieldEvidenceQueue.list(
                     request.actorId, hiltechApplication.installationId, request.workOrderId,
                 )
@@ -2189,7 +2174,6 @@ class MainActivity : ComponentActivity() {
                         ),
                     )
                 }
-                scheduleFieldCommandReplay(request.actorId)
                 row
             }.onFailure { failure ->
                 if (failure is kotlinx.coroutines.CancellationException) return@onFailure

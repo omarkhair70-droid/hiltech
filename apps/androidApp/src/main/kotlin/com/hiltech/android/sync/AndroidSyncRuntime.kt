@@ -40,7 +40,7 @@ class AndroidSyncRuntime(
     private val installationId: String,
     private val clientVersion: String,
 ) {
-    suspend fun runOnce(): AndroidSyncRunResult {
+    suspend fun runOnce(expectedActor: String? = null): AndroidSyncRunResult {
         if (apiBaseUrl.isBlank()) {
             return AndroidSyncRunResult.RuntimeNotConfigured
         }
@@ -56,7 +56,7 @@ class AndroidSyncRuntime(
             }
             // A network outage is retryable; no business command is attempted without bootstrap.
             return AndroidSyncRunResult.Retry
-        }?.takeIf { it.isNotBlank() }
+        }?.takeIf { it.isNotBlank() && (expectedActor == null || expectedActor == it) }
             ?: return AndroidSyncRunResult.ReauthenticationRequired
 
         val accessToken = sessionTokenProvider.currentAccessToken()
@@ -115,7 +115,7 @@ class AndroidSyncRuntime(
      * Terminal replay stage, intentionally separate from field transitions.
      * Call this only after Evidence and engineering-test replay has completed.
      */
-    suspend fun replayCompletionOnce(): AndroidSyncRunResult {
+    suspend fun replayCompletionOnce(expectedActor: String? = null): AndroidSyncRunResult {
         if (apiBaseUrl.isBlank()) {
             return AndroidSyncRunResult.RuntimeNotConfigured
         }
@@ -132,7 +132,7 @@ class AndroidSyncRuntime(
                     return AndroidSyncRunResult.ReauthenticationRequired
                 }
                 return AndroidSyncRunResult.Retry
-            }?.takeIf { it.isNotBlank() }
+            }?.takeIf { it.isNotBlank() && (expectedActor == null || expectedActor == it) }
                 ?: return AndroidSyncRunResult.ReauthenticationRequired
 
         val accessToken =

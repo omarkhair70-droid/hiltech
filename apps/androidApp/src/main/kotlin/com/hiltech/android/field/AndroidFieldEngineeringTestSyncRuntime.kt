@@ -34,7 +34,7 @@ class AndroidFieldEngineeringTestSyncRuntime(
     private val onlineIdentity: FieldEngineeringTestOnlineIdentity,
     private val installationId: String,
 ) {
-    suspend fun runOnce(): AndroidEngineeringTestSyncOutcome {
+    suspend fun runOnce(expectedActor: String? = null): AndroidEngineeringTestSyncOutcome {
         val actor =
             try {
                 onlineIdentity.currentVerifiedActorId()
@@ -49,7 +49,7 @@ class AndroidFieldEngineeringTestSyncRuntime(
                 } else {
                     AndroidEngineeringTestSyncOutcome.Retry
                 }
-            }?.takeIf { it.isNotBlank() }
+            }?.takeIf { it.isNotBlank() && (expectedActor == null || expectedActor == it) }
                 ?: return AndroidEngineeringTestSyncOutcome.ReauthenticationRequired
 
         val remote =

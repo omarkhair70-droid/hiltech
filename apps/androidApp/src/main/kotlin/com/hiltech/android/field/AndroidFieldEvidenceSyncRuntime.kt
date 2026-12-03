@@ -39,7 +39,7 @@ class AndroidFieldEvidenceSyncRuntime(
     private val onlineIdentity: FieldEvidenceOnlineIdentity,
     private val installationId: String,
 ) {
-    suspend fun runOnce(): AndroidEvidenceSyncOutcome {
+    suspend fun runOnce(expectedActor: String? = null): AndroidEvidenceSyncOutcome {
         val actor = try {
             onlineIdentity.currentVerifiedActorId()
         } catch (cancelled: CancellationException) {
@@ -48,7 +48,7 @@ class AndroidFieldEvidenceSyncRuntime(
             return if (failure is HiltechApiException && failure.httpStatus in setOf(401, 403, 404)) {
                 AndroidEvidenceSyncOutcome.ReauthenticationRequired
             } else AndroidEvidenceSyncOutcome.Retry
-        }?.takeIf { it.isNotBlank() }
+        }?.takeIf { it.isNotBlank() && (expectedActor == null || expectedActor == it) }
             ?: return AndroidEvidenceSyncOutcome.ReauthenticationRequired
 
         val remote = object : FieldEvidenceRemote {
