@@ -22,8 +22,8 @@ android {
         applicationId = "com.hiltech.android"
         minSdk = libs.versions.androidMinSdk.get().toInt()
         targetSdk = libs.versions.androidTargetSdk.get().toInt()
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = providers.gradleProperty("hiltech.releaseVersionCode").map { it.toInt() }.getOrElse(1)
+        versionName = providers.gradleProperty("hiltech.releaseVersion").getOrElse("0.1.0")
         buildConfigField(
             "String",
             "HILTECH_API_BASE_URL",

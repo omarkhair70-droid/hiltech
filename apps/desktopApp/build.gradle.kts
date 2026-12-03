@@ -82,7 +82,7 @@ compose.desktop {
         nativeDistributions {
             targetFormats(TargetFormat.Exe, TargetFormat.Msi)
             packageName = "HILTECH"
-            packageVersion = "0.1.1"
+            packageVersion = providers.gradleProperty("hiltech.releaseVersion").getOrElse("0.1.1")
             // DesktopIdentityRuntime binds the native browser callback on loopback.
             modules("jdk.httpserver")
             windows {
