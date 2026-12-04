@@ -80,8 +80,12 @@ private fun readinessCheckLabel(check: FinancePeriodReadinessCheckDto): String =
     "PERIOD_END_EMPLOYEE" -> hiltechText("ترحيل تسويات وعهد الموظفين", "Recorded employee settlement postings")
     "PERIOD_END_PAYROLL" -> hiltechText("ترحيل أحداث الرواتب المسجلة", "Recorded payroll postings")
     "PERIOD_END_BANK_BALANCE" -> hiltechText("مطابقة رصيد البنك مع الكشف المعتمد", "Bank balance against signed statement")
-    "PERIOD_END_AP_CONTROL_ACCOUNT" -> hiltechText("رصيد ذمم الموردين مقابل حسابات الأستاذ", "Supplier subledger against general ledger")
-    "PERIOD_END_AR_CONTROL_ACCOUNT" -> hiltechText("رصيد ذمم العملاء مقابل حسابات الأستاذ", "Customer subledger against general ledger")
+    "PERIOD_END_AP_CONTROL_ACCOUNT" -> hiltechText(
+        "مطابقة ذمم الموردين لكل حساب وعملة", "Supplier reconciliation by account and currency",
+    )
+    "PERIOD_END_AR_CONTROL_ACCOUNT" -> hiltechText(
+        "مطابقة ذمم العملاء لكل حساب وعملة", "Customer reconciliation by account and currency",
+    )
     "PERIOD_END_CASH_COUNT" -> hiltechText("مطابقة الخزينة مع محضر الجرد", "Cash balance against witnessed count")
     else -> hiltechText("اعتماد إقفال الشركة", "Company close certification")
 }

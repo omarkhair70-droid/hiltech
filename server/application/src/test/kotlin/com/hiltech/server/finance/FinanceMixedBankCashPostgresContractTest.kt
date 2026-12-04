@@ -1662,6 +1662,14 @@ class FinanceMixedBankCashPostgresContractTest {
        })
        assertEquals("BLOCKED", FinancePeriodObligationBalances(jdbc).read(mismatchedBalance,observed)
            .single { it.code=="PERIOD_END_AR_CONTROL_ACCOUNT" }.state)
+       val otherReceivable = chart("CUSTOMER_RECEIVABLE", "SYNTH-OTHER-AR-CONTROL")
+       val movedBalance = mismatchedBalance.copy(rows = mismatchedBalance.rows + receivableBalance.copy(
+           accountId = otherReceivable, accountCode = "SYNTH-OTHER-AR-CONTROL",
+           closingDebit = "0", closingCredit = "1",
+       ))
+       assertEquals(FinancePeriodReadinessCheck("PERIOD_END_AR_CONTROL_ACCOUNT", "BLOCKED", 2),
+           FinancePeriodObligationBalances(jdbc).read(movedBalance, observed)
+               .single { it.code == "PERIOD_END_AR_CONTROL_ACCOUNT" })
        assertTrue(jdbc.queryForList("SELECT * FROM finance_period_source_reconciliation(?, ?, ?)",
            UUID.randomUUID(), period, observed.atOffset(ZoneOffset.UTC)).isEmpty())
        assertFalse(diagnostic.canCertifyCompleteClose)
