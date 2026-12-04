@@ -43,7 +43,7 @@ class FinanceProjectSourceReportPostgresContractTest {
     }
     val jdbc=JdbcTemplate(SingleConnectionDataSource(c,true))
     assertNotNull(jdbc.queryForObject(
-      "SELECT to_regclass('public.finance_project_source_event')",
+      "SELECT to_regclass('public.finance_project_source_event_current')",
       String::class.java))
     assertTrue(jdbc.queryForObject(
       "SELECT COUNT(*) FROM finance_project_source_event",
@@ -56,6 +56,12 @@ class FinanceProjectSourceReportPostgresContractTest {
     assertTrue(source?.contains("finance_ap_posted_journal")==true)
     assertTrue(source?.contains("finance_expense_reimbursement_record")==true)
     assertTrue(source?.contains("procurement_purchase_requirement")==true)
+    val current=jdbc.queryForObject(
+      """SELECT definition FROM pg_views WHERE schemaname='public'
+         AND viewname='finance_project_source_event_current'""",
+      String::class.java)
+    assertTrue(current?.contains("finance_stock_project_consumption")==true)
+    assertTrue(current?.contains("finance_settlement_gl_journal")==true)
    } finally {c.rollback()}
   }
  }

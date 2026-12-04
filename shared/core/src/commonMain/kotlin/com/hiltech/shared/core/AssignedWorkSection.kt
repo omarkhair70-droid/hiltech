@@ -590,15 +590,12 @@ private fun JobBundleDetail(
                     Text("• " + reason)
                 }
             }
-            if (pending?.commandType == "SubmitWorkCompletion") {
-                Text("طلب التسليم محفوظ محليًا: " + pending.state)
-            }
             var confirmCompletion by remember(
                 bundle.workOrderId,
                 bundle.workOrderVersion,
             ) { mutableStateOf(false) }
             if (confirmCompletion) {
-                Text("سيُرسل هذا العمل إلى المراجع، ولن يُعتبر مقبولًا قبل قرار المراجعة.")
+                Text(hiltechText("سيُرسل العمل إلى المراجع لاتخاذ القرار.", "The work will be sent to the reviewer for a decision."))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(onClick = { confirmCompletion = false }) {
                         Text(hiltechText("إلغاء", "Cancel"))
@@ -1029,24 +1026,19 @@ private fun MaterialUsageCaptureLine(
             }
         }
         intents.forEach { intent ->
-            val stateText =
-                when (intent.state) {
+            val attention = fieldQueueAttention(intent.state, intent.lastResultCode)
+            val stateText = attention ?: when (intent.state) {
                     "PENDING", "RETRYABLE", "SYNCING" ->
-                        "معلّق محليًا — هيتبعت بنفس العملية لما الاتصال يرجع"
+                        hiltechText("محفوظ على الجهاز بانتظار المزامنة", "Saved on the device and awaiting sync")
                     "APPLIED" ->
-                        "وصل للسيرفر — PENDING_REVIEW، ولسه مش خصم مخزون"
-                    "CONFLICT" ->
-                        "تعارض مع المصدر — راجع الرصيد الحالي قبل إعادة القرار"
-                    "TERMINAL_FAILED" ->
-                        "مرفوض نهائيًا — راجع البيانات"
+                        hiltechText("أُرسل للمراجعة قبل تسوية المخزون", "Sent for review before stock is adjusted")
                     "CANCELLED_LOCAL" ->
-                        "ملغي محليًا"
+                        hiltechText("أُلغي على الجهاز", "Cancelled on the device")
                     else -> intent.state
                 }
             Text(
                 "↳ " + intent.quantity + " " + intent.unitCode +
-                    " · " + stateText +
-                    (intent.lastResultCode?.let { " · " + it } ?: ""),
+                    " · " + stateText,
             )
         }
     }

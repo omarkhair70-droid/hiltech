@@ -167,6 +167,24 @@ interface PendingCommandDao {
 
     @Query(
         """
+        UPDATE pending_command
+        SET state = :state,
+            next_retry_at_epoch_ms = NULL,
+            last_result_code = :resultCode,
+            updated_at_epoch_ms = :updatedAtEpochMs
+        WHERE operation_id = :operationId
+          AND state IN ('PENDING', 'RETRYABLE')
+        """,
+    )
+    suspend fun markDependencyFailure(
+        operationId: String,
+        state: String,
+        resultCode: String,
+        updatedAtEpochMs: Long,
+    ): Int
+
+    @Query(
+        """
         SELECT COUNT(*)
         FROM pending_command
         WHERE state NOT IN ('APPLIED', 'CANCELLED_LOCAL')
@@ -297,26 +315,6 @@ interface PendingCommandDependencyDao {
         """,
     )
     suspend fun listDirectDependents(operationId: String): List<String>
-
-    @Query(
-        """
-        UPDATE pending_command
-        SET state = 'BLOCKED_BY_CONFLICT',
-            last_result_code = :resultCode,
-            updated_at_epoch_ms = :updatedAtEpochMs
-        WHERE operation_id IN (
-            SELECT operation_id
-            FROM pending_command_dependency
-            WHERE depends_on_operation_id = :operationId
-        )
-          AND state IN ('PENDING', 'RETRYABLE')
-        """,
-    )
-    suspend fun blockDirectDependents(
-        operationId: String,
-        resultCode: String,
-        updatedAtEpochMs: Long,
-    )
 }
 
 @Dao

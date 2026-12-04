@@ -197,3 +197,11 @@ tasks.register<JavaExec>("renderCommercialRenewalEvidence") {
     classpath = testRuntimeClasspath
     mainClass.set("com.hiltech.desktop.evidence.CommercialRenewalRenderEvidenceKt")
 }
+
+tasks.register<JavaExec>("renderProjectFinanceEvidence") {
+    group = "verification"
+    description = "Renders the current project finance records and opens source references in both languages."
+    dependsOn(tasks.named("testClasses"))
+    classpath = testRuntimeClasspath
+    mainClass.set("com.hiltech.desktop.evidence.ProjectFinanceRenderEvidenceKt")
+}

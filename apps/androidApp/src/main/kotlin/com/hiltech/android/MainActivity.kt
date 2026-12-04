@@ -299,6 +299,9 @@ class MainActivity : ComponentActivity() {
             val accountingDesk = remember(workspaceApi) {
                 com.hiltech.shared.core.finance.FinanceAccountingDeskApiClient(workspaceApi)
             }
+            val projectFinance = remember(workspaceApi) {
+                com.hiltech.shared.core.finance.FinanceProjectSourceApiClient(workspaceApi)
+            }
             val periodCloseReviews = remember(workspaceApi) {
                 com.hiltech.shared.core.finance.FinanceGlPeriodCloseApiClient(workspaceApi)
             }
@@ -658,6 +661,14 @@ class MainActivity : ComponentActivity() {
                                 onReauthenticate = ::startReauthentication,
                                 valuationEvidence = serviceEvidence,
                                 pickValuationDocument = { serviceDocuments.pickDocument() },
+                            ))
+                        }
+                        if (operationAvailable(ProductOperation.FINANCE_PROJECT_SOURCES)) {
+                            add(com.hiltech.shared.core.finance.financeProjectSourcesWorkspace(
+                                client = projectFinance,
+                                org = org.organizationId,
+                                installation = hiltechApplication.installationId,
+                                onReauthenticate = ::startReauthentication,
                             ))
                         }
                         if (financeOperationsAvailable()) {
@@ -1255,8 +1266,12 @@ class MainActivity : ComponentActivity() {
                     return@onSuccess
                 }
                 val notVisible = bundleError?.code == "OBJECT_NOT_VISIBLE"
-                val pending = selectedId?.let { id ->
-                    runCatching { hiltechApplication.fieldExecutionQueue.outstanding(identityId, id) }.getOrNull()
+                val pending = selectedId?.takeUnless { notVisible }?.let { id ->
+                    runCatching {
+                        hiltechApplication.fieldExecutionQueue.outstanding(
+                            identityId, hiltechApplication.installationId, id,
+                        )
+                    }.getOrNull()
                 }
                 val localEvidence = selectedId?.let { id ->
                     runCatching {
@@ -1323,6 +1338,8 @@ class MainActivity : ComponentActivity() {
                 selectedWorkOrderId = workOrderId,
                 selectedBundle = null,
                 cachedBundleAt = null,
+                pendingFieldIntent = null,
+                fieldIntentMessage = null,
                 errorMessage = null,
                 personalIssuedStock = null,
                 personalIssuedStockLoading = false,
@@ -1336,6 +1353,13 @@ class MainActivity : ComponentActivity() {
                 hiltechApplication.fieldOfflineReadCache
                     .cachedBundle(offline.identityId, workOrderId)
             }.getOrNull()
+            val pending = snapshot?.let {
+                runCatching {
+                    hiltechApplication.fieldExecutionQueue.outstanding(
+                        offline.identityId, hiltechApplication.installationId, workOrderId,
+                    )
+                }.getOrNull()
+            }
             val materialIntents = runCatching {
                 hiltechApplication.fieldMaterialUsageQueue.list(
                     offline.identityId,
@@ -1351,6 +1375,7 @@ class MainActivity : ComponentActivity() {
                     loading = false,
                     selectedBundle = snapshot?.value,
                     cachedBundleAt = snapshot?.fetchedAtEpochMs,
+                    pendingFieldIntent = pending,
                     materialUsageIntents = materialIntents,
                     materialUsageMessage = null,
                     errorMessage = if (snapshot == null) {
@@ -1377,6 +1402,8 @@ class MainActivity : ComponentActivity() {
                 selectedWorkOrderId = workOrderId,
                 selectedBundle = null,
                 cachedBundleAt = null,
+                pendingFieldIntent = null,
+                fieldIntentMessage = null,
                 personalIssuedStock = null,
                 personalIssuedStockLoading = false,
                 personalIssuedStockError = null,
@@ -1395,7 +1422,9 @@ class MainActivity : ComponentActivity() {
                 )
             }.onSuccess { snapshot ->
                 val pending = runCatching {
-                    hiltechApplication.fieldExecutionQueue.outstanding(identityId, workOrderId)
+                    hiltechApplication.fieldExecutionQueue.outstanding(
+                        identityId, hiltechApplication.installationId, workOrderId,
+                    )
                 }.getOrNull()
                 val localEvidence = runCatching {
                     hiltechApplication.fieldEvidenceQueue.list(

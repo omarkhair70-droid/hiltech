@@ -2756,6 +2756,9 @@ fun main() {
             val accountingDesk = remember(workspaceApi) {
                 com.hiltech.shared.core.finance.FinanceAccountingDeskApiClient(workspaceApi)
             }
+            val projectFinance = remember(workspaceApi) {
+                com.hiltech.shared.core.finance.FinanceProjectSourceApiClient(workspaceApi)
+            }
             val periodCloseReviews = remember(workspaceApi) {
                 com.hiltech.shared.core.finance.FinanceGlPeriodCloseApiClient(workspaceApi)
             }
@@ -3226,6 +3229,14 @@ fun main() {
                                 onReauthenticate = { signIn(true) },
                                 valuationEvidence = serviceEvidence,
                                 pickValuationDocument = { serviceDocuments.pickDocument() },
+                            ))
+                        }
+                        if (operationAvailable(ProductOperation.FINANCE_PROJECT_SOURCES)) {
+                            add(com.hiltech.shared.core.finance.financeProjectSourcesWorkspace(
+                                client = projectFinance,
+                                org = org.organizationId,
+                                installation = runtime.physicalWarehouseInstallationId,
+                                onReauthenticate = { signIn(true) },
                             ))
                         }
                         if (financeOperationsAvailable()) {

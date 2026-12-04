@@ -252,7 +252,9 @@ class AssignedWorkEvidenceActivity :
             )
             val existing = if (mode == "field-command-persisted") {
                 runBlocking {
-                    app.fieldExecutionQueue.outstanding(fixtureIdentity().identityId, WORK_ORDER_ID)
+                    app.fieldExecutionQueue.outstanding(
+                        fixtureIdentity().identityId, app.installationId, WORK_ORDER_ID,
+                    )
                 }
             } else null
             val initial = fixtureState("detail").copy(

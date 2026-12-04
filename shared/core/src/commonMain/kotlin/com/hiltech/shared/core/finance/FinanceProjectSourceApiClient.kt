@@ -1,0 +1,99 @@
+package com.hiltech.shared.core.finance
+
+import com.hiltech.shared.core.network.HiltechApiClient
+import com.hiltech.shared.core.network.HiltechRequestOptions
+import io.ktor.http.HttpMethod
+import io.ktor.http.encodeURLParameter
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import kotlin.time.Instant
+
+@Serializable
+data class FinanceProjectChoiceDto(val id: String, val code: String, val name: String)
+
+@Serializable
+data class FinanceProjectChoicesDto(
+    val organizationId: String,
+    val projects: List<FinanceProjectChoiceDto>,
+    val offset: Int,
+    val hasMore: Boolean,
+)
+
+@Serializable
+data class FinanceProjectEventDto(
+    val sourceKind: String,
+    val sourceId: String,
+    val currency: String,
+    val originalAmount: String,
+    val sourceRecordedAt: String,
+    val glRecognized: Boolean,
+    val observedBankAllocation: Boolean,
+    val reversed: Boolean,
+    val status: String,
+    val journalId: String? = null,
+    val sourceRecordId: String? = null,
+    val reversalJournalId: String? = null,
+    val fiscalPeriodStart: String? = null,
+    val fiscalPeriodEnd: String? = null,
+)
+
+@Serializable
+data class FinanceProjectEventsDto(
+    val organizationId: String,
+    val projectId: String,
+    val records: List<FinanceProjectEventDto>,
+    val hasMore: Boolean,
+    val observedAt: String,
+    val offset: Int,
+    val isAProfitAndLossStatement: Boolean,
+    val isBankReconciliation: Boolean,
+    val mixesDifferentCurrencies: Boolean,
+)
+
+class FinanceProjectSourceApiClient(private val api: HiltechApiClient) {
+    private val json = Json { ignoreUnknownKeys = true }
+
+    suspend fun choices(org: String, text: String, offset: Int, installation: String): FinanceProjectChoicesDto {
+        require(projectUuid.matches(org) && offset in 0..100_000 && text.length <= 100)
+        return api.request(
+            HttpMethod.Get, "/v1/finance/organizations/$org/project-source-choices?search=${text.encodeURLParameter()}&offset=$offset",
+            HiltechRequestOptions(installationId = installation),
+        ) { body ->
+            json.decodeFromString<FinanceProjectChoicesDto>(body).also { page ->
+                check(page.organizationId == org && page.offset == offset && page.projects.size <= PROJECT_PAGE_SIZE)
+                check(page.projects.map { it.id }.distinct().size == page.projects.size)
+                check(page.projects.all { projectUuid.matches(it.id) && it.code.isNotBlank() && it.name.isNotBlank() })
+            }
+        }
+    }
+
+    suspend fun events(org: String, project: String, offset: Int, installation: String): FinanceProjectEventsDto {
+        require(projectUuid.matches(org) && projectUuid.matches(project) && offset in 0..100_000)
+        return api.request(
+            HttpMethod.Get,
+            "/v1/finance/organizations/$org/projects/$project/source-events?limit=$EVENT_PAGE_SIZE&offset=$offset",
+            HiltechRequestOptions(installationId = installation),
+        ) { body ->
+            json.decodeFromString<FinanceProjectEventsDto>(body).also { page ->
+                check(page.organizationId == org && page.projectId == project && page.offset == offset)
+                check(!page.isAProfitAndLossStatement && !page.isBankReconciliation && !page.mixesDifferentCurrencies)
+                check(page.records.size <= EVENT_PAGE_SIZE)
+                Instant.parse(page.observedAt)
+                page.records.forEach { event ->
+                    check(projectUuid.matches(event.sourceId) && currencyPattern.matches(event.currency))
+                    check(amountPattern.matches(event.originalAmount))
+                    check(listOfNotNull(event.journalId, event.sourceRecordId, event.reversalJournalId).all(projectUuid::matches))
+                    Instant.parse(event.sourceRecordedAt)
+                }
+            }
+        }
+    }
+
+    internal companion object {
+        const val PROJECT_PAGE_SIZE = 25
+        const val EVENT_PAGE_SIZE = 25
+        private val projectUuid = Regex("[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}")
+        private val currencyPattern = Regex("[A-Z]{3}")
+        private val amountPattern = Regex("[0-9]+(\\.[0-9]+)?")
+    }
+}

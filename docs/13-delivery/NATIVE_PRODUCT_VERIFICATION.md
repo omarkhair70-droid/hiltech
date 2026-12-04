@@ -71,6 +71,21 @@ due dates and allocation exceptions. The mixed bank/cash PostgreSQL fixture
 exercises the new read store against the same independently posted/allocated
 source; the native client tests scope and source contracts.
 
+### Project finance records
+
+Finance readers can search named projects and read one project's source records
+on both native hosts. The report uses the existing project-source availability
+and Finance reader authority. The server rechecks organization membership and
+reader authority for both the project choices and the selected report.
+
+Each row retains its source amount and currency. Posted receivables, payables,
+stock consumption and project-linked employee expense reimbursements show their
+journal and fiscal period. Reversed payables retain the reversal journal, and
+changed inventory cost sources retain the posted journal plus the source
+exception. A recorded bank debit and a posted reimbursement are distinct.
+The report does not aggregate these distinct events into project profitability
+or treat payment evidence as reconciliation.
+
 ## Settlement journal coverage
 
 The existing daily finance desk now includes source-bound settlement posting.

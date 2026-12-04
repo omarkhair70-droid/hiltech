@@ -769,10 +769,15 @@ class FinanceMixedBankCashPostgresContractTest {
 
        // Reimbursement is not a new payment. The company confirms cost treatment.
        val claim=UUID.randomUUID()
+       val expenseProject=UUID.randomUUID()
+       insert("""INSERT INTO project(id,organization_id,project_code,name,client_organization_id,
+           lifecycle_state,source_type,created_at,created_by,updated_at)
+           VALUES (?,?,'SYNTH-EXPENSE-PROJECT','Synthetic expense project',?,'ACTIVE','INTERNAL',?,?,?)""",
+           expenseProject,org,customer,t,creator,t)
        insert("""INSERT INTO finance_expense_claim_draft(id,operation_id,organization_id,employee_id,amount,currency,
-           purpose,merchant,spent_on,created_by_user_id,created_at,correlation_id)
-           VALUES(?,?,?,?,?,'EGP','Synthetic personal expense','Fixture merchant',?,?,?,'mixed-claim')""",
-           claim,UUID.randomUUID(),org,employee,expense20,day,employeeActor,t)
+           project_id,purpose,merchant,spent_on,created_by_user_id,created_at,correlation_id)
+           VALUES(?,?,?,?,?,'EGP',?,'Synthetic personal expense','Fixture merchant',?,?,?,'mixed-claim')""",
+           claim,UUID.randomUUID(),org,employee,expense20,expenseProject,day,employeeActor,t)
        val documentation=approval("FINANCE_EXPENSE_DOCUMENTATION_REVIEW",claim,1,"FINANCE_EXPENSE_DOCUMENTATION",employeeActor)
        val reimbursementProposal=UUID.randomUUID()
        val reimbursementPolicy="FINANCE_EXPENSE_REIMBURSEMENT"
@@ -788,11 +793,27 @@ class FinanceMixedBankCashPostgresContractTest {
            VALUES(?,?,?,?,?,?,?,?,'EGP',?,?,?,'mixed-reimbursement')""",reimbursement,UUID.randomUUID(),org,reimbursementProposal,
            claim,employee,actualBankIds[4],expense20,reimbursementApproval,bankImporter,t.plusHours(9))
        val expenseSource=checkNotNull(settlementStore.source(org,"EXPENSE_REIMBURSEMENT",reimbursement))
+       val projectReportRows = """
+           SELECT gl_recognized, confirmed_bank_allocation, source_record_id, journal_id, period_id
+           FROM finance_project_source_event_current
+           WHERE organization_id=? AND project_id=? AND source_event_id=?
+       """.trimIndent()
+       val pendingProjectCost=jdbc.queryForMap(projectReportRows,org,expenseProject,reimbursement)
+       assertEquals(false,pendingProjectCost["gl_recognized"])
+       assertEquals(true,pendingProjectCost["confirmed_bank_allocation"])
+       assertEquals(claim,pendingProjectCost["source_record_id"])
+       assertNull(pendingProjectCost["journal_id"])
        assertEquals(claim,expenseSource.expenseClaimId)
        assertEquals(bankGl,expenseSource.creditAccountId)
        val expenseRequest=FinanceSettlementPost(UUID.randomUUID(),"EXPENSE_REIMBURSEMENT",reimbursement,"ER",period,expenseGl,bankGl,
            expenseSource.amount,"EGP","SYNTHETIC-EXPENSE-FIRST-RECOGNITION")
-       settlementStore.insert(org,journalRecorder,expenseRequest,expenseSource,UUID.randomUUID(),t.plusHours(13),"reimbursement-ledger")
+       val expenseJournal=UUID.randomUUID()
+       settlementStore.insert(org,journalRecorder,expenseRequest,expenseSource,expenseJournal,t.plusHours(13),"reimbursement-ledger")
+       val postedProjectCost=jdbc.queryForMap(projectReportRows,org,expenseProject,reimbursement)
+       assertEquals(true,postedProjectCost["gl_recognized"])
+       assertEquals(expenseJournal,postedProjectCost["journal_id"])
+       assertEquals(period,postedProjectCost["period_id"])
+       assertTrue(jdbc.queryForList(projectReportRows,customer,expenseProject,reimbursement).isEmpty())
        assertEquals(expenseRequest.accountingTreatmentRef,settlementStore.receipt(org,expenseRequest.operationId,false)?.accountingTreatmentRef)
 
        val employeePairs=listOf("EMPLOYEE_FUNDING" to "EI","EMPLOYEE_RETURN" to "EI","IMPREST_EXPENSE" to "EI","EXPENSE_REIMBURSEMENT" to "ER")

@@ -313,6 +313,7 @@ internal fun nativeWorkspaceTitle(workspace: NativeOperationalWorkspace, languag
         "handover-read" -> "تسليم المشاريع" to "Project handover"
         "service-operations-read" -> "الدعم والصيانة" to "Support & maintenance"
         "finance-accounting-desk" -> "الحسابات والدفتر" to "Accounts & ledger"
+        "finance-project-sources" -> "السجلات المالية للمشاريع" to "Project finance records"
         "finance-evidence-read" -> "المراجعة المالية" to "Financial review"
         "finance-bank-statement" -> "كشف البنك والتحصيلات" to "Bank statements & collections"
         "finance-invoice-read" -> "فواتير الموردين" to "Supplier invoices"
