@@ -563,8 +563,8 @@ private fun JobBundleDetail(
             else -> fieldWorkStatus(bundle.assignment.targetType)
         }
         HiltechKeyValue(hiltechText("التكليف الحالي", "Current assignment"), bundle.assignment.targetLabel + " · " + assignmentType)
-        val observedVersion = hiltechText("الإصدار ", "Revision ") + bundle.workOrderVersion + " · " + bundle.asOf
-        HiltechKeyValue(hiltechText("قراءة أمر العمل", "Work order snapshot"), observedVersion)
+        HiltechKeyValue(hiltechText("إصدار أمر العمل", "Work order revision"), bundle.workOrderVersion.toString())
+        HiltechKeyValue(hiltechText("وقت قراءة أمر العمل", "Work order observed at"), bundle.asOf)
 
         FieldExecutionControls(
             bundle = bundle,

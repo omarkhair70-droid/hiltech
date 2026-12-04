@@ -44,7 +44,7 @@ wait_for_text () {
 
   while true; do
     XML="$(dump_ui || true)"
-    if echo "$XML" | grep -F -q "$EXPECTED"; then
+    if [[ "$XML" == *"$EXPECTED"* ]]; then
       return 0
     fi
 
@@ -67,7 +67,7 @@ scroll_until_text () {
 
   while true; do
     XML="$(dump_ui || true)"
-    if echo "$XML" | grep -F -q "$EXPECTED"; then
+    if [[ "$XML" == *"$EXPECTED"* ]]; then
       return 0
     fi
 
@@ -102,10 +102,9 @@ render_mode () {
 }
 
 render_mode "today" "شغلي اليوم" "android-today-rtl.png"
-# TodayCard now presents the assignment reference, lifecycle/readiness and
-# actionable label separately. Prove the current fixture, not removed copy.
+# The assigned-work card identifies the work and presents its localized readiness.
 scroll_until_text "WO-2026-010" 30
-wait_for_text "ASSIGNED · READY" 10
+wait_for_text "تركيب راك الموقع" 10
 wait_for_text "جاهز للمراجعة" 10
 
 adb shell am force-stop "$PKG"
@@ -131,7 +130,7 @@ test -s "$REPORT_DIR/android-offline-bundle-cached.png"
 render_mode "cold-offline" "وضع القراءة بدون إنترنت" "android-cold-start-readonly.png"
 wait_for_text "لا يوجد بدء/إنهاء عمل" 10
 OFFLINE_XML="$(dump_ui)"
-if echo "$OFFLINE_XML" | grep -F -q "Me / Sessions"; then
+if [[ "$OFFLINE_XML" == *"Me / Sessions"* ]]; then
   echo "Offline-only shell must not expose signed-in admin/session modules."
   exit 1
 fi
@@ -146,7 +145,7 @@ cat /tmp/hiltech-phase6-cold-start.out
 wait_for_text "وضع القراءة بدون إنترنت" 60
 wait_for_text "نسخة محفوظة بدون اتصال" 10
 OFFLINE_REAL_XML="$(dump_ui)"
-if echo "$OFFLINE_REAL_XML" | grep -F -q "Me / Sessions"; then
+if [[ "$OFFLINE_REAL_XML" == *"Me / Sessions"* ]]; then
   echo "Production cold-start offline screen must not render admin/session tools."
   exit 1
 fi
