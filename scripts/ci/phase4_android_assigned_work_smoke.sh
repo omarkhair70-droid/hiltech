@@ -115,18 +115,18 @@ cat /tmp/hiltech-phase4-slice06-start.out
 tap_visible_ui_text "شغلي اليوم" 45
 tap_visible_ui_text "WO-2026-010" 45
 wait_for_text "تفاصيل الشغل" 30
-scroll_until_text "التقاط/رفع Evidence من الموبايل مش متاح في Slice 06" 30
-scroll_until_text "SOURCE_PENDING_PHASE5" 30
+scroll_until_text "نسخة للقراءة فقط." 30
+scroll_until_text "إضافة أدلة غير متاحة في هذا العرض." 30
+scroll_until_text "مصدر المواد أو الأدوات غير متاح" 30
 adb exec-out screencap -p > "$REPORT_DIR/android-job-bundle-blocked.png"
 test -s "$REPORT_DIR/android-job-bundle-blocked.png"
-scroll_until_text "القراءة فقط. أوامر التنفيذ" 30
 
 render_mode "cached" "نسخة محفوظة بدون اتصال" "android-offline-today-cached.png"
 tap_visible_ui_text "WO-2026-010" 45
 scroll_until_text "نسخة محفوظة للقراءة فقط" 30
+scroll_until_text "نسخة للقراءة فقط." 30
 adb exec-out screencap -p > "$REPORT_DIR/android-offline-bundle-cached.png"
 test -s "$REPORT_DIR/android-offline-bundle-cached.png"
-scroll_until_text "القراءة فقط. أوامر التنفيذ" 30
 
 render_mode "cold-offline" "وضع القراءة بدون إنترنت" "android-cold-start-readonly.png"
 wait_for_text "لا يوجد بدء/إنهاء عمل" 10

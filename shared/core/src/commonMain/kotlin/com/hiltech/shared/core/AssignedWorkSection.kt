@@ -512,8 +512,7 @@ private fun JobBundleDetail(
             Arrangement.spacedBy(8.dp),
     ) {
         if (cached) {
-            Text("نسخة محفوظة للقراءة فقط — يلزم اتصال لتأكيد التكليف وحالته الحالية.")
-            Text("وقت بيانات السيرفر: " + bundle.asOf)
+            Text(hiltechText("نسخة محفوظة للقراءة فقط. اتصل بالإنترنت لتأكيد التكليف وحالته الحالية.", "Cached read-only copy. Connect to confirm the assignment and its current status."))
         }
         Text(
             hiltechText("تفاصيل الشغل", "Work details"),
@@ -557,18 +556,15 @@ private fun JobBundleDetail(
             )
         }
 
-        Text(
-            hiltechText("التكليف الحالي: ", "Current assignment: ") +
-                bundle.assignment.targetType +
-                " · " +
-                bundle.assignment.targetLabel,
-        )
-        Text(
-            "WorkOrder v" +
-                bundle.workOrderVersion +
-                " · asOf " +
-                bundle.asOf,
-        )
+        val assignmentType = when (bundle.assignment.targetType) {
+            "USER" -> hiltechText("فرد", "Individual")
+            "TEAM" -> hiltechText("فريق", "Team")
+            "CREW" -> hiltechText("طاقم", "Crew")
+            else -> fieldWorkStatus(bundle.assignment.targetType)
+        }
+        HiltechKeyValue(hiltechText("التكليف الحالي", "Current assignment"), bundle.assignment.targetLabel + " · " + assignmentType)
+        val observedVersion = hiltechText("الإصدار ", "Revision ") + bundle.workOrderVersion + " · " + bundle.asOf
+        HiltechKeyValue(hiltechText("قراءة أمر العمل", "Work order snapshot"), observedVersion)
 
         FieldExecutionControls(
             bundle = bundle,
@@ -629,33 +625,19 @@ private fun JobBundleDetail(
         }
 
         bundle.binding?.let {
-            Text(
-                "WorkType: " +
-                    it.workType.code +
-                    " r" +
-                    it.workType.revision +
-                    " · binding r" +
-                    it.bindingRevision,
-            )
+            val typeRevision = hiltechText("الإصدار ", "Revision ") + it.workType.revision
+            HiltechKeyValue(hiltechText("نوع العمل", "Work type"), it.workType.code + " · " + typeRevision)
+            HiltechKeyValue(hiltechText("إصدار سياسة العمل", "Work policy revision"), it.bindingRevision.toString())
         }
 
         bundle.instruction?.let {
-            Text(
-                "التعليمات r" +
-                    it.revision +
-                    (
-                        it.summary
-                            ?.let { summary ->
-                                " · " + summary
-                            }
-                            ?: ""
-                    ),
-            )
+            val revision = hiltechText("الإصدار ", "Revision ") + it.revision
+            HiltechKeyValue(hiltechText("تعليمات العمل", "Work instructions"), listOfNotNull(it.summary, revision).joinToString(" · "))
         }
 
         if (bundle.tasks.isNotEmpty()) {
             Text(
-                "المهام",
+                hiltechText("المهام", "Tasks"),
                 style =
                     MaterialTheme.typography
                         .titleMedium,
@@ -666,7 +648,7 @@ private fun JobBundleDetail(
                         it.title +
                         (
                             if (it.mandatory) {
-                                " · مطلوبة"
+                                hiltechText(" · مطلوبة", " · Required")
                             } else {
                                 ""
                             }
@@ -677,7 +659,7 @@ private fun JobBundleDetail(
 
         if (bundle.checklist.isNotEmpty()) {
             Text(
-                "Checklist — عرض فقط",
+                hiltechText("قائمة التحقق", "Checklist"),
                 style =
                     MaterialTheme.typography
                         .titleMedium,
@@ -687,7 +669,7 @@ private fun JobBundleDetail(
                     "• " +
                         it.label +
                         " · " +
-                        it.completionState,
+                        fieldWorkStatus(it.completionState),
                 )
             }
         }
@@ -697,7 +679,7 @@ private fun JobBundleDetail(
                 .isNotEmpty()
         ) {
             Text(
-                "متطلبات الجاهزية",
+                hiltechText("متطلبات الجاهزية", "Readiness requirements"),
                 style =
                     MaterialTheme.typography
                         .titleMedium,
@@ -708,11 +690,11 @@ private fun JobBundleDetail(
                         "• " +
                             (it.label ?: it.key) +
                             " · " +
-                            it.satisfactionState +
+                            fieldWorkStatus(it.satisfactionState) +
                             (
                                 it.evaluationReasonCode
                                     ?.let { code ->
-                                        " · " + code
+                                        " · " + fieldWorkStatus(code)
                                     }
                                     ?: ""
                             ),
@@ -725,7 +707,7 @@ private fun JobBundleDetail(
                 .isNotEmpty()
         ) {
             Text(
-                "Evidence المطلوب — تعريفات فقط",
+                hiltechText("الأدلة المطلوبة", "Required evidence"),
                 style =
                     MaterialTheme.typography
                         .titleMedium,
@@ -736,9 +718,9 @@ private fun JobBundleDetail(
                         "• " +
                             it.requirementKey +
                             " · " +
-                            it.evidenceTypeCode +
+                            fieldWorkStatus(it.evidenceTypeCode) +
                             " · " +
-                            it.stage,
+                            fieldWorkStatus(it.stage),
                     )
                 }
             if (captureEvidence) {
@@ -751,8 +733,7 @@ private fun JobBundleDetail(
                     onPhoto = onTakeEvidencePhoto,
                 )
             } else {
-                // Keep Phase4 read-only synthetic evidence and its original gate.
-                Text("التقاط/رفع Evidence من الموبايل مش متاح في Slice 06.")
+                Text(hiltechText("إضافة أدلة غير متاحة في هذا العرض.", "Adding evidence is unavailable in this view."))
             }
         }
 
@@ -794,7 +775,7 @@ private fun JobBundleDetail(
                 .isNotEmpty()
         ) {
             Text(
-                "المواد/الأدوات",
+                hiltechText("المواد والأدوات", "Materials and tools"),
                 style =
                     MaterialTheme.typography
                         .titleMedium,
@@ -805,11 +786,14 @@ private fun JobBundleDetail(
                         "• " +
                             it.key +
                             " · " +
-                            it.integrationState +
+                            fieldWorkStatus(it.integrationState) +
                             (
-                                it.reasonCode
+                                it.reasonCode?.takeUnless { reason ->
+                                    reason == "PHASE5_RESOURCE_SOURCE_UNAVAILABLE" &&
+                                        it.integrationState == "SOURCE_PENDING_PHASE5"
+                                }
                                     ?.let { reason ->
-                                        " · " + reason
+                                        " · " + fieldWorkStatus(reason)
                                     }
                                     ?: ""
                             ),
@@ -907,20 +891,24 @@ private fun JobBundleDetail(
 
         FieldDocumentRegister(bundle, cached)
 
-        Text(
-            "التنفيذ من الموبايل",
-            style =
-                MaterialTheme.typography
-                    .titleMedium,
-        )
-        Text(
-            if (captureFieldIntent && !cached) {
-                "الأوامر تحفظ محليًا ولا تصبح حالة مؤكدة إلا بعد قبول السيرفر."
-            } else {
-                "القراءة فقط. أوامر التنفيذ والتقاط الأدلة والمزامنة الفعلية غير مفعّلة في Slice 01."
-            },
-        )
     }
+}
+
+@Composable
+private fun fieldWorkStatus(code: String): String = when (code) {
+    "BLOCKED" -> hiltechText("متوقف", "Blocked")
+    "SATISFIED", "COMPLETE", "COMPLETED" -> hiltechText("مستوفى", "Complete")
+    "NOT_REQUIRED" -> hiltechText("غير مطلوب", "Optional")
+    "WAIVED" -> hiltechText("معفى منه", "Waived")
+    "NOT_APPLICABLE" -> hiltechText("غير قابل للتطبيق", "Not applicable")
+    "PENDING", "NOT_EVALUATED" -> hiltechText("بانتظار التحقق", "Awaiting verification")
+    "UNSATISFIED", "NOT_SATISFIED" -> hiltechText("غير مستوفى", "Unmet")
+    "SOURCE_CURRENT" -> hiltechText("المصدر متاح", "Source available")
+    "PHASE5_RESOURCE_SOURCE_UNAVAILABLE", "SOURCE_PENDING_PHASE5" ->
+        hiltechText("مصدر المواد أو الأدوات غير متاح", "Materials or tools source unavailable")
+    "PHOTO" -> hiltechText("صورة", "Photo")
+    "BEFORE_SUBMIT" -> hiltechText("قبل التسليم", "Before submission")
+    else -> code.replace('_', ' ')
 }
 
 
