@@ -80,10 +80,7 @@ class KtorPendingCommandTransport(
         val correlationId = correlationIdProvider.correlationId()
         val accessToken = tokenProvider.accessToken()
             ?.takeIf { it.isNotBlank() }
-            ?: return CommandTransportResult.Terminal(
-                code = "REAUTH_REQUIRED",
-                correlationId = correlationId,
-            )
+            ?: return reauthenticationRequired(correlationId)
 
         val response = client.request(normalizedBaseUrl + route) {
             method = HttpMethod.Post
@@ -116,11 +113,7 @@ class KtorPendingCommandTransport(
 
         // Never erase a pending field intent just because a session needs re-authentication.
         if (status == 401) {
-            return CommandTransportResult.Retryable(
-                code = "REAUTH_REQUIRED",
-                correlationId = error.correlationId,
-                retryAfterMs = 900_000L,
-            )
+            return reauthenticationRequired(error.correlationId)
         }
 
         if (command.commandType in setOf(
@@ -172,6 +165,13 @@ class KtorPendingCommandTransport(
             currentVersion = error.currentVersion,
         )
     }
+
+    private fun reauthenticationRequired(correlationId: String?) =
+        CommandTransportResult.Retryable(
+            code = "REAUTH_REQUIRED",
+            correlationId = correlationId,
+            retryAfterMs = 900_000L,
+        )
 
     private fun buildCommandBody(command: PendingCommandEntity): String {
         val payload = json.parseToJsonElement(command.payloadJson).jsonObject

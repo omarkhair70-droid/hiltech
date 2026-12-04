@@ -1,5 +1,8 @@
 package com.hiltech.android.field
 
+import com.hiltech.android.identity.AndroidVerifiedSyncSession
+import com.hiltech.android.sync.AndroidVerifiedSyncSessionProvider
+import com.hiltech.android.sync.requiresSyncSignIn
 import com.hiltech.shared.core.evidence.EvidenceApiClient
 import com.hiltech.shared.core.evidence.EvidenceMetadataDto
 import com.hiltech.shared.core.evidence.EvidenceUploadTargetDto
@@ -21,43 +24,50 @@ import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
 
-fun interface FieldEvidenceOnlineIdentity {
-    suspend fun currentVerifiedActorId(): String?
-}
-
 sealed interface AndroidEvidenceSyncOutcome {
     data class Completed(val summary: FieldEvidenceReplaySummary) : AndroidEvidenceSyncOutcome
     data object Retry : AndroidEvidenceSyncOutcome
     data object ReauthenticationRequired : AndroidEvidenceSyncOutcome
 }
 
-class AndroidFieldEvidenceSyncRuntime(
+internal class AndroidFieldEvidenceSyncRuntime(
     private val db: HiltechLocalDatabase,
     private val files: AndroidFieldEvidenceFiles,
-    private val assignedWork: FieldAssignedWorkApiClient,
-    private val evidence: EvidenceApiClient,
-    private val onlineIdentity: FieldEvidenceOnlineIdentity,
+    private val assignedWorkApi: (AndroidVerifiedSyncSession) -> FieldAssignedWorkApiClient,
+    private val evidenceApi: (AndroidVerifiedSyncSession) -> EvidenceApiClient,
+    private val sessionProvider: AndroidVerifiedSyncSessionProvider,
     private val installationId: String,
 ) {
     suspend fun runOnce(expectedActor: String? = null): AndroidEvidenceSyncOutcome {
-        val actor = try {
-            onlineIdentity.currentVerifiedActorId()
+        val session = try {
+            sessionProvider.verify()
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
-            return if (failure is HiltechApiException && failure.httpStatus in setOf(401, 403, 404)) {
+            return if (failure.requiresSyncSignIn()) {
                 AndroidEvidenceSyncOutcome.ReauthenticationRequired
             } else AndroidEvidenceSyncOutcome.Retry
-        }?.takeIf { it.isNotBlank() && (expectedActor == null || expectedActor == it) }
+        }?.takeIf { expectedActor == null || expectedActor == it.actorId }
             ?: return AndroidEvidenceSyncOutcome.ReauthenticationRequired
 
+        val assignedWork = assignedWorkApi(session)
+        val evidence = evidenceApi(session)
         val remote = object : FieldEvidenceRemote {
             override suspend fun currentBundle(workOrderId: String, installationId: String): TechnicianJobBundleDto =
                 assignedWork.jobBundle(workOrderId, installationId)
             override suspend fun reserve(request: ReserveEvidenceUploadRequestDto, installationId: String): ReserveEvidenceUploadResponseDto =
                 evidence.reserve(request, installationId)
-            override suspend fun upload(target: EvidenceUploadTargetDto, contentType: String, bytes: ByteArray) =
+            override suspend fun upload(target: EvidenceUploadTargetDto, contentType: String, bytes: ByteArray) {
+                if (session.currentAccessToken() == null) throw HiltechApiException(
+                    code = "REAUTH_REQUIRED",
+                    correlationId = null,
+                    httpStatus = null,
+                    retryable = false,
+                    envelope = null,
+                    message = "The HILTECH sync session changed.",
+                )
                 evidence.uploadBytes(target, contentType, bytes)
+            }
             override suspend fun finalize(
                 evidenceId: String, uploadSessionId: String, operationId: String,
                 sha256: String, sizeBytes: Long, installationId: String,
@@ -81,7 +91,7 @@ class AndroidFieldEvidenceSyncRuntime(
                     timeZone = TimeZone.getTimeZone("UTC")
                 }.format(Date(epoch))
             },
-        ).replayOnce(actor, installationId)
+        ).replayOnce(session.actorId, installationId)
         return when {
             summary.reauthenticationRequired -> AndroidEvidenceSyncOutcome.ReauthenticationRequired
             summary.retryable > 0 -> AndroidEvidenceSyncOutcome.Retry

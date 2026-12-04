@@ -94,11 +94,14 @@ class AndroidEncryptedOidcStore(
         clearValue(PENDING_ATTEMPT_KEY)
     }
 
-    suspend fun saveVerifiedFieldIdentity(identity: IdentityBootstrapDto, installationId: String) {
+    suspend fun saveVerifiedFieldIdentity(
+        identity: IdentityBootstrapDto, installationId: String, verifiedAccessToken: String,
+    ) {
         val tokens = load() ?: run {
             clearValue(VERIFIED_FIELD_IDENTITY_KEY)
             return
         }
+        if (tokens.accessToken != verifiedAccessToken) return
         if (!validLease(
                 tokens, identity.identityStatus, identity.organizations.isNotEmpty(),
                 installationId, installationId, true,
@@ -115,7 +118,7 @@ class AndroidEncryptedOidcStore(
                     identityStatus = identity.identityStatus,
                     hasOrganizationMembership = identity.organizations.isNotEmpty(),
                     installationId = installationId,
-                    accessTokenDigest = fingerprint(tokens.accessToken),
+                    accessTokenDigest = fingerprint(verifiedAccessToken),
                 ),
             ),
         )

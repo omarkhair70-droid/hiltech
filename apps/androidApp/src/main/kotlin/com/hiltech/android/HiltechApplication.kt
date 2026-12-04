@@ -3,9 +3,9 @@ package com.hiltech.android
 import android.app.Application
 import android.content.Context
 import com.hiltech.android.identity.AndroidIdentityRuntime
-import com.hiltech.android.sync.AndroidSessionTokenProvider
+import com.hiltech.android.identity.AndroidVerifiedSyncSession
+import com.hiltech.android.sync.AndroidVerifiedSyncSessionProvider
 import com.hiltech.android.sync.AndroidSyncRuntime
-import com.hiltech.android.sync.AndroidVerifiedActorProvider
 import com.hiltech.shared.core.field.FieldExecutionQueue
 import com.hiltech.shared.core.field.FieldCompletionQueue
 import com.hiltech.shared.core.field.FieldEvidenceQueue
@@ -15,8 +15,6 @@ import com.hiltech.shared.core.evidence.EvidenceApiClient
 import com.hiltech.android.field.AndroidFieldEvidenceFiles
 import com.hiltech.android.field.AndroidFieldEvidenceSyncRuntime
 import com.hiltech.android.field.AndroidFieldEngineeringTestSyncRuntime
-import com.hiltech.android.field.FieldEngineeringTestOnlineIdentity
-import com.hiltech.android.field.FieldEvidenceOnlineIdentity
 import com.hiltech.shared.core.local.buildHiltechLocalDatabase
 import com.hiltech.shared.core.local.getAndroidDatabaseBuilder
 import com.hiltech.shared.core.payroll.Payroll9aApiClient
@@ -217,26 +215,33 @@ class HiltechApplication : Application() {
 
     val poDeliveryNoteUploader by lazy { PoReceivingDeliveryNoteUploader(evidenceApi) }
 
-    val fieldEvidenceSyncRuntime by lazy {
+    private val syncSessionProvider = AndroidVerifiedSyncSessionProvider {
+        identityRuntime.verifySyncSession()
+    }
+
+    private fun syncProductApi(session: AndroidVerifiedSyncSession) = HiltechApiClient(
+        client = httpClient,
+        baseUrl = BuildConfig.HILTECH_API_BASE_URL,
+        accessTokenProvider = session.currentAccessToken,
+        correlationIdProvider = { UUID.randomUUID().toString() },
+    )
+
+    internal val fieldEvidenceSyncRuntime by lazy {
         AndroidFieldEvidenceSyncRuntime(
             db = localDatabase,
             files = fieldEvidenceFiles,
-            assignedWork = fieldAssignedWorkApi,
-            evidence = evidenceApi,
-            onlineIdentity = FieldEvidenceOnlineIdentity {
-                identityRuntime.restoreIdentity()?.identityId
-            },
+            assignedWorkApi = { FieldAssignedWorkApiClient(syncProductApi(it)) },
+            evidenceApi = { EvidenceApiClient(syncProductApi(it), httpClient) },
+            sessionProvider = syncSessionProvider,
             installationId = installationId,
         )
     }
 
-    val fieldEngineeringTestSyncRuntime by lazy {
+    internal val fieldEngineeringTestSyncRuntime by lazy {
         AndroidFieldEngineeringTestSyncRuntime(
             db = localDatabase,
-            assignedWork = fieldAssignedWorkApi,
-            onlineIdentity = FieldEngineeringTestOnlineIdentity {
-                identityRuntime.restoreIdentity()?.identityId
-            },
+            assignedWorkApi = { FieldAssignedWorkApiClient(syncProductApi(it)) },
+            sessionProvider = syncSessionProvider,
             installationId = installationId,
         )
     }
@@ -252,17 +257,12 @@ class HiltechApplication : Application() {
         )
     }
 
-    val syncRuntime: AndroidSyncRuntime by lazy {
+    internal val syncRuntime: AndroidSyncRuntime by lazy {
         AndroidSyncRuntime(
             database = localDatabase,
             httpClient = httpClient,
             apiBaseUrl = BuildConfig.HILTECH_API_BASE_URL,
-            sessionTokenProvider = AndroidSessionTokenProvider {
-                identityRuntime.currentAccessToken()
-            },
-            verifiedActorProvider = AndroidVerifiedActorProvider {
-                identityRuntime.restoreIdentity()?.identityId
-            },
+            sessionProvider = syncSessionProvider,
             installationId = installationId,
             clientVersion = BuildConfig.VERSION_NAME,
         )

@@ -1,6 +1,9 @@
 package com.hiltech.android.sync
 
+import com.hiltech.android.identity.AndroidVerifiedSyncSession
 import com.hiltech.shared.core.local.HiltechLocalDatabase
+import com.hiltech.shared.core.network.HiltechApiException
+import kotlinx.coroutines.CancellationException
 import com.hiltech.shared.core.sync.AccessTokenProvider
 import com.hiltech.shared.core.sync.CorrelationIdProvider
 import com.hiltech.shared.core.sync.KtorPendingCommandTransport
@@ -12,14 +15,12 @@ import com.hiltech.shared.core.sync.TraceParentProvider
 import io.ktor.client.HttpClient
 import java.util.UUID
 
-fun interface AndroidSessionTokenProvider {
-    suspend fun currentAccessToken(): String?
+internal fun interface AndroidVerifiedSyncSessionProvider {
+    suspend fun verify(): AndroidVerifiedSyncSession?
 }
 
-/** Online, current-source identity bootstrap is required before replaying any local command. */
-fun interface AndroidVerifiedActorProvider {
-    suspend fun currentVerifiedActorId(): String?
-}
+internal fun Exception.requiresSyncSignIn(): Boolean =
+    this is HiltechApiException && (code == "REAUTH_REQUIRED" || httpStatus in setOf(401, 403, 404, 409))
 
 sealed interface AndroidSyncRunResult {
     data class Completed(
@@ -31,12 +32,11 @@ sealed interface AndroidSyncRunResult {
     data object RuntimeNotConfigured : AndroidSyncRunResult
 }
 
-class AndroidSyncRuntime(
+internal class AndroidSyncRuntime(
     private val database: HiltechLocalDatabase,
     private val httpClient: HttpClient,
     private val apiBaseUrl: String,
-    private val sessionTokenProvider: AndroidSessionTokenProvider,
-    private val verifiedActorProvider: AndroidVerifiedActorProvider,
+    private val sessionProvider: AndroidVerifiedSyncSessionProvider,
     private val installationId: String,
     private val clientVersion: String,
 ) {
@@ -45,23 +45,16 @@ class AndroidSyncRuntime(
             return AndroidSyncRunResult.RuntimeNotConfigured
         }
 
-        val verifiedActor = try {
-            verifiedActorProvider.currentVerifiedActorId()
-        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+        val session = try {
+            sessionProvider.verify()
+        } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
-            if (failure is com.hiltech.shared.core.network.HiltechApiException &&
-                failure.httpStatus in setOf(401, 403, 404)) {
-                return AndroidSyncRunResult.ReauthenticationRequired
-            }
-            // A network outage is retryable; no business command is attempted without bootstrap.
-            return AndroidSyncRunResult.Retry
-        }?.takeIf { it.isNotBlank() && (expectedActor == null || expectedActor == it) }
+            return if (failure.requiresSyncSignIn()) AndroidSyncRunResult.ReauthenticationRequired
+            else AndroidSyncRunResult.Retry
+        }?.takeIf { expectedActor == null || expectedActor == it.actorId }
             ?: return AndroidSyncRunResult.ReauthenticationRequired
-
-        val accessToken = sessionTokenProvider.currentAccessToken()
-            ?.takeIf { it.isNotBlank() }
-            ?: return AndroidSyncRunResult.ReauthenticationRequired
+        val verifiedActor = session.actorId
 
         // After a successful ONLINE bootstrap, a previously paused 401 intent
         // can be retried without altering its operationId or recorded payload.
@@ -75,7 +68,7 @@ class AndroidSyncRuntime(
         val transport = KtorPendingCommandTransport(
             client = httpClient,
             baseUrl = apiBaseUrl,
-            tokenProvider = AccessTokenProvider { accessToken },
+            tokenProvider = AccessTokenProvider { session.currentAccessToken() },
             correlationIdProvider = CorrelationIdProvider {
                 UUID.randomUUID().toString()
             },
@@ -119,26 +112,16 @@ class AndroidSyncRuntime(
         if (apiBaseUrl.isBlank()) {
             return AndroidSyncRunResult.RuntimeNotConfigured
         }
-        val verifiedActor =
-            try {
-                verifiedActorProvider.currentVerifiedActorId()
-            } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                throw cancelled
-            } catch (failure: Exception) {
-                if (
-                    failure is com.hiltech.shared.core.network.HiltechApiException &&
-                    failure.httpStatus in setOf(401, 403, 404)
-                ) {
-                    return AndroidSyncRunResult.ReauthenticationRequired
-                }
-                return AndroidSyncRunResult.Retry
-            }?.takeIf { it.isNotBlank() && (expectedActor == null || expectedActor == it) }
-                ?: return AndroidSyncRunResult.ReauthenticationRequired
-
-        val accessToken =
-            sessionTokenProvider.currentAccessToken()
-                ?.takeIf { it.isNotBlank() }
-                ?: return AndroidSyncRunResult.ReauthenticationRequired
+        val session = try {
+            sessionProvider.verify()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            return if (failure.requiresSyncSignIn()) AndroidSyncRunResult.ReauthenticationRequired
+            else AndroidSyncRunResult.Retry
+        }?.takeIf { expectedActor == null || expectedActor == it.actorId }
+            ?: return AndroidSyncRunResult.ReauthenticationRequired
+        val verifiedActor = session.actorId
 
         database.pendingCommandDao().releaseReauthenticatedCommands(
             verifiedActor,
@@ -149,7 +132,7 @@ class AndroidSyncRuntime(
         val transport = KtorPendingCommandTransport(
             client = httpClient,
             baseUrl = apiBaseUrl,
-            tokenProvider = AccessTokenProvider { accessToken },
+            tokenProvider = AccessTokenProvider { session.currentAccessToken() },
             correlationIdProvider = CorrelationIdProvider {
                 UUID.randomUUID().toString()
             },
