@@ -1,5 +1,6 @@
 package com.hiltech.shared.core.finance
 
+import com.hiltech.shared.core.design.parseHiltechDate
 import com.hiltech.shared.core.network.HiltechApiClient
 import com.hiltech.shared.core.network.HiltechRequestOptions
 import io.ktor.http.HttpMethod
@@ -20,6 +21,13 @@ data class FinanceProjectChoicesDto(
 )
 
 @Serializable
+data class FinanceProjectObligationDto(
+    val outstandingAmount: String? = null,
+    val dueDate: String? = null,
+    val reviewRequired: Boolean,
+)
+
+@Serializable
 data class FinanceProjectEventDto(
     val sourceKind: String,
     val sourceId: String,
@@ -35,6 +43,7 @@ data class FinanceProjectEventDto(
     val reversalJournalId: String? = null,
     val fiscalPeriodStart: String? = null,
     val fiscalPeriodEnd: String? = null,
+    val obligation: FinanceProjectObligationDto? = null,
 )
 
 @Serializable
@@ -86,6 +95,12 @@ class FinanceProjectSourceApiClient(private val api: HiltechApiClient) {
                     check(projectUuid.matches(event.sourceId) && currencyPattern.matches(event.currency))
                     check(amountPattern.matches(event.originalAmount))
                     check(listOfNotNull(event.journalId, event.sourceRecordId, event.reversalJournalId).all(projectUuid::matches))
+                    event.obligation?.let { obligation ->
+                        check(event.sourceKind in setOf("AP_PAYABLE", "AR_RECEIVABLE") && event.journalId != null)
+                        check(!event.reversed || obligation.outstandingAmount == null)
+                        obligation.outstandingAmount?.let { check(amountPattern.matches(it)) }
+                        obligation.dueDate?.let { check(parseHiltechDate(it) != null) }
+                    }
                     Instant.parse(event.sourceRecordedAt)
                 }
             }

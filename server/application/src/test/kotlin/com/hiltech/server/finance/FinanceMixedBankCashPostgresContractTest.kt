@@ -1,6 +1,8 @@
 package com.hiltech.server.finance
 
 import com.hiltech.server.approval.ApprovalPersistencePort
+import com.hiltech.server.approval.JdbcApprovalPersistence
+import com.hiltech.server.platform.ProductApiException
 import org.flywaydb.core.Flyway
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotEquals
@@ -172,6 +174,11 @@ class FinanceMixedBankCashPostgresContractTest {
 
        // Immutable commercial invoice candidate, separately reviewed invoice
        // document and actual independently approved AR issuance event.
+       val billingProject = UUID.randomUUID()
+       insert("""INSERT INTO project(id,organization_id,project_code,name,client_organization_id,
+           lifecycle_state,source_type,created_at,created_by,updated_at)
+           VALUES (?,?,'SYNTH-BILLING-PROJECT','Synthetic billing project',?,'ACTIVE','INTERNAL',?,?,?)""",
+           billingProject, org, customer, t, creator, t)
        val candidate=UUID.randomUUID()
        val milestoneEvidence=evidence(
          "FINANCE_AR_BILLABLE_MILESTONE",candidate,"b".repeat(64))
@@ -184,7 +191,7 @@ class FinanceMixedBankCashPostgresContractTest {
          state,created_by_user_id,created_at,correlation_id)
          VALUES(?,?,?,?,?,?,?,?,?,?,?,?,
            ?,?,'EGP',?,'DRAFT',?,?,'mixed-AR-source')""",
-         candidate,UUID.randomUUID(),org,UUID.randomUUID(),UUID.randomUUID(),
+         candidate,UUID.randomUUID(),org,UUID.randomUUID(),billingProject,
          customer,UUID.randomUUID(),UUID.randomUUID(),commercialSha,
          milestoneEvidence,"SIGNED-MILESTONE-2026","COMPANY-NO-TAX-SCOPE",
          day,day.plusDays(30),money,creator,t)
@@ -527,6 +534,25 @@ class FinanceMixedBankCashPostgresContractTest {
          .compareTo(BigDecimal.ZERO))
        assertEquals(0,(balance["allocated_amount"] as BigDecimal)
          .compareTo(money))
+       approval("SYNTH_PROJECT_READER", UUID.randomUUID(), 1L, "SYNTH_PROJECT_READER", creator)
+       approval("SYNTH_OBLIGATION_READER", UUID.randomUUID(), 1L, "SYNTH_OBLIGATION_READER", creator)
+       val projectEnvironment = MockEnvironment()
+           .withProperty("hiltech.finance.project-sources.enabled", "true")
+           .withProperty("hiltech.finance.project-sources.reader-authority-key", "SYNTH_PROJECT_READER_REVIEWER")
+           .withProperty("hiltech.finance.ap-ar-balances.enabled", "true")
+           .withProperty("hiltech.finance.ap-ar-balances.reader-authority-key", "SYNTH_UNASSIGNED_REVIEWER")
+       val projectReport = FinanceProjectSourceReportService(jdbc, JdbcApprovalPersistence(jdbc), projectEnvironment,
+           Clock.fixed(t.plusHours(20).toInstant(), ZoneOffset.UTC))
+       fun projectReceivable() = projectReport.read(reviewer, org, billingProject).records.single()
+       assertEquals(journal, projectReceivable().journalId)
+       assertNull(projectReceivable().obligation)
+       assertThrows(ProductApiException::class.java) { projectReport.read(reviewer, customer, billingProject) }
+       projectEnvironment.setProperty("hiltech.finance.ap-ar-balances.reader-authority-key", "SYNTH_OBLIGATION_READER_REVIEWER")
+       val paidProjectObligation = checkNotNull(projectReceivable().obligation)
+       assertEquals(0, checkNotNull(paidProjectObligation.outstandingAmount).toBigDecimal().signum())
+       assertEquals(day.plusDays(30).toString(), paidProjectObligation.dueDate)
+       assertFalse(paidProjectObligation.reviewRequired)
+       assertFalse(projectReceivable().bankReconciled)
        assertEquals(0,jdbc.queryForObject(
          """SELECT cash_on_hand FROM finance_cashbox_balance
             WHERE organization_id=? AND cashbox_id=?""",
@@ -649,6 +675,7 @@ class FinanceMixedBankCashPostgresContractTest {
        assertTrue(corrected.currencyTotals.single().balanced)
        assertEquals(0,corrected.movements.single{it.accountId==bankGl}.credit.toBigDecimal().compareTo(bank100))
        assertEquals(0,desk.exposure(org,"AR",day,0).totals.single().knownOutstanding.toBigDecimal().compareTo(bank100))
+       assertEquals(0, bank100.compareTo(checkNotNull(projectReceivable().obligation?.outstandingAmount).toBigDecimal()))
        assertEquals(4L,jdbc.queryForObject("SELECT journal_count FROM finance_gl_period_close_source WHERE organization_id=? AND period_id=?",Long::class.java,org,period))
 
        // Employee custody has a distinct approval and bank debit, not an expense.

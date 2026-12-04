@@ -13,14 +13,22 @@ import org.springframework.http.HttpStatus
 import org.springframework.http.ResponseEntity
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.stereotype.Service
+import org.springframework.transaction.annotation.Isolation
 import org.springframework.transaction.annotation.Transactional
 import org.springframework.web.bind.annotation.GetMapping
 import org.springframework.web.bind.annotation.PathVariable
 import org.springframework.web.bind.annotation.RequestParam
 import org.springframework.web.bind.annotation.RestController
 import java.time.Clock
+import java.time.Instant
 import java.time.OffsetDateTime
 import java.util.UUID
+
+data class FinanceProjectObligation(
+    val outstandingAmount: String?,
+    val dueDate: String?,
+    val reviewRequired: Boolean,
+)
 
 data class FinanceProjectSourceEvent(
     val sourceKind:String,
@@ -38,6 +46,7 @@ data class FinanceProjectSourceEvent(
     val reversalJournalId: UUID? = null,
     val fiscalPeriodStart: String? = null,
     val fiscalPeriodEnd: String? = null,
+    val obligation: FinanceProjectObligation? = null,
 )
 data class FinanceProjectSourceReport(
     val organizationId:UUID,
@@ -69,25 +78,35 @@ class FinanceProjectSourceReportService @org.springframework.beans.factory.annot
     private val clock:Clock,
     private val operationalAuthority: OperationalAuthorityPort? = null,
 ) {
-    @Transactional(readOnly=true)
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     fun read(
         actor:UUID,org:UUID,project:UUID,limit:Int=100,offset:Int=0,
     ):FinanceProjectSourceReport {
-        requireReader(actor, org)
+        val observedAt = clock.instant()
+        requireReader(actor, org, observedAt)
         if (limit !in 1..500 || offset !in 0..100_000) denied()
         if(jdbc.queryForObject(
             """SELECT EXISTS(SELECT 1 FROM project
                WHERE id=? AND organization_id=?)""",
             Boolean::class.java,project,org,
         )!=true)denied()
+        val canReadObligations = hasReadAuthority(actor, org, "hiltech.finance.ap-ar-balances", observedAt)
         val data=jdbc.query(
             """
-            SELECT e.*, p.date_start, p.date_end
-            FROM finance_project_source_event_current e
+            WITH page AS (
+                SELECT * FROM finance_project_source_event_current
+                WHERE organization_id=? AND project_id=?
+                ORDER BY event_at DESC, source_event_id DESC, source_kind
+                LIMIT ? OFFSET ?
+            )
+            SELECT e.*, p.date_start, p.date_end,
+                b.accounting_state AS obligation_state, b.outstanding_amount, b.contractual_due_date
+            FROM page e
             LEFT JOIN finance_gl_period p ON p.organization_id = e.organization_id AND p.id = e.period_id
-            WHERE e.organization_id=? AND e.project_id=?
+            LEFT JOIN finance_ap_ar_source_balance b ON ?
+                AND b.organization_id = e.organization_id AND b.journal_id = e.journal_id AND b.currency = e.currency
+                AND b.source_kind = CASE e.source_kind WHEN 'AP_PAYABLE' THEN 'AP' WHEN 'AR_RECEIVABLE' THEN 'AR' END
             ORDER BY e.event_at DESC, e.source_event_id DESC, e.source_kind
-            LIMIT ? OFFSET ?
             """.trimIndent(),
             {rs,_ ->FinanceProjectSourceEvent(
                 sourceKind=rs.getString("source_kind"),
@@ -104,15 +123,22 @@ class FinanceProjectSourceReportService @org.springframework.beans.factory.annot
                 reversalJournalId = rs.getObject("reversal_journal_id", UUID::class.java),
                 fiscalPeriodStart = rs.getDate("date_start")?.toString(),
                 fiscalPeriodEnd = rs.getDate("date_end")?.toString(),
-            )},org,project,limit+1,offset,
+                obligation = rs.getString("obligation_state")?.let { state ->
+                    FinanceProjectObligation(
+                        rs.getBigDecimal("outstanding_amount")?.takeIf { it.signum() >= 0 }?.toPlainString(),
+                        rs.getDate("contractual_due_date")?.toString(),
+                        state in setOf("OVERALLOCATED_EXCEPTION", "REVERSED_WITH_BANK_ALLOCATION_EXCEPTION"),
+                    )
+                },
+            )},org,project,limit+1,offset,canReadObligations,
         )
         return FinanceProjectSourceReport(org,project,
-            data.take(limit),data.size>limit,observedAt = clock.instant().toString(),offset = offset)
+            data.take(limit),data.size>limit,observedAt = observedAt.toString(),offset = offset)
     }
 
     @Transactional(readOnly = true)
     fun choices(actor: UUID, org: UUID, search: String, offset: Int): FinanceProjectSourceChoices {
-        requireReader(actor, org)
+        requireReader(actor, org, clock.instant())
         if (search.length > 100 || offset !in 0..100_000) denied()
         val term = search.trim()
         val pageSize = 25
@@ -133,11 +159,15 @@ class FinanceProjectSourceReportService @org.springframework.beans.factory.annot
         return FinanceProjectSourceChoices(org, data.take(pageSize), offset, data.size > pageSize)
     }
 
-    private fun requireReader(actor: UUID, org: UUID) {
-        if (!environment.getProperty("hiltech.finance.project-sources.enabled", Boolean::class.java, false)) denied()
-        val property = "hiltech.finance.project-sources.reader-authority-key"
-        currentOperationalAuthority(operationalAuthority, approvals, actor, org, property,
-            environment.getProperty(property), clock.instant()) ?: denied()
+    private fun requireReader(actor: UUID, org: UUID, at: Instant) {
+        if (!hasReadAuthority(actor, org, "hiltech.finance.project-sources", at)) denied()
+    }
+
+    private fun hasReadAuthority(actor: UUID, org: UUID, prefix: String, at: Instant): Boolean {
+        if (!environment.getProperty("$prefix.enabled", Boolean::class.java, false)) return false
+        val property = "$prefix.reader-authority-key"
+        return currentOperationalAuthority(operationalAuthority, approvals, actor, org, property,
+            environment.getProperty(property), at) != null
     }
 
     private fun denied():Nothing=throw ProductApiException(

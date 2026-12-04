@@ -247,6 +247,20 @@ private fun ProjectSourceEvent(event: FinanceProjectEventDto) {
                     HiltechKeyValue(hiltechText("بداية الفترة المالية", "Fiscal period starts"), hiltechDateText(start))
                     HiltechKeyValue(hiltechText("نهاية الفترة المالية", "Fiscal period ends"), hiltechDateText(end))
                 }
+                event.obligation?.let { obligation ->
+                    obligation.dueDate?.let { due ->
+                        HiltechKeyValue(hiltechText("تاريخ الاستحقاق", "Due date"), hiltechDateText(due))
+                    }
+                    obligation.outstandingAmount?.let { amount ->
+                        HiltechKeyValue(hiltechText("المتبقي من الذمة", "Outstanding obligation"), "$amount ${event.currency}")
+                    }
+                    if (obligation.reviewRequired) {
+                        HiltechStateTag(
+                            hiltechText("تسوية الذمة تحتاج مراجعة", "Obligation settlement requires review"),
+                            HiltechStateTone.ATTENTION,
+                        )
+                    }
+                }
             }
         }
     }

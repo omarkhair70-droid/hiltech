@@ -52,6 +52,30 @@ class FinanceProjectSourceApiClientTest {
         }
     }
 
+    @Test
+    fun validatesTheOutstandingObligationOnItsPostedSource() = runBlocking {
+        var kind = "AR_RECEIVABLE"
+        var due = "2026-12-23"
+        HttpClient(MockEngine {
+            respond("""{"organizationId":"$org","projectId":"$project","records":[{
+                "sourceKind":"$kind","sourceId":"$installation","currency":"EGP","originalAmount":"150.00",
+                "sourceRecordedAt":"2026-12-04T11:00:00Z","glRecognized":true,"observedBankAllocation":false,
+                "reversed":false,"status":"GL_RECEIVABLE_POSTED","journalId":"$installation",
+                "obligation":{"outstandingAmount":"50.00","dueDate":"$due","reviewRequired":false}
+                }],"hasMore":false,"offset":0,"observedAt":"2026-12-04T12:00:00Z",
+                "isAProfitAndLossStatement":false,"isBankReconciliation":false,"mixesDifferentCurrencies":false}""")
+        }).use { http ->
+            val api = client(http)
+            val obligation = api.events(org, project, 0, installation).records.single().obligation
+            assertEquals(FinanceProjectObligationDto("50.00", "2026-12-23", false), obligation)
+            due = "2026-02-30"
+            assertFailsWith<IllegalStateException> { api.events(org, project, 0, installation) }
+            due = "2026-12-23"
+            kind = "STOCK_CONSUMPTION"
+            assertFailsWith<IllegalStateException> { api.events(org, project, 0, installation) }
+        }
+    }
+
     private fun client(http: HttpClient) = FinanceProjectSourceApiClient(
         HiltechApiClient(http, "https://finance.hiltech.test", { "fixture" }, { "finance-project-test" }),
     )

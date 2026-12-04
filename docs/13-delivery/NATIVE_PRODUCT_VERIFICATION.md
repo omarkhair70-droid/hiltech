@@ -89,6 +89,13 @@ exception. A recorded bank debit and a posted reimbursement are distinct.
 The report does not aggregate these distinct events into project profitability
 or treat payment evidence as reconciliation.
 
+Project readers with current AP/AR reporting authority can also see the
+outstanding balance and recorded due date of the exact posted invoice or
+payable. The values follow the shared obligation balance source, including
+recorded allocations and corrections. A reversed or overallocated item does
+not present an amount as collectible or payable. Overallocations and
+reversed items with unmatched allocations surface a review state.
+
 ## Settlement journal coverage
 
 The existing daily finance desk now includes source-bound settlement posting.
