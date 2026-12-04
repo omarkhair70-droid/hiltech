@@ -23,5 +23,6 @@ expected balance, posted balance and signed difference for each exception
 shown. An obligation without a valid account link shows the source amount and
 leaves the posted balance and difference unavailable. The checklist counts all
 exceptions and displays up to 25 per control check. The diagnostic uses the
-same full-posted-scope access as the existing readiness report. Approval
+same full-posted-scope access as the existing readiness report. The desk shows
+blocking checks first, then checks that need review. Approval
 decisions continue to use their existing bound checklist.

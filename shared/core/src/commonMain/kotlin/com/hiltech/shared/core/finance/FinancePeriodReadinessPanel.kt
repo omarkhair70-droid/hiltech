@@ -35,7 +35,14 @@ internal fun FinancePeriodReadinessPanel(report: FinancePeriodReadinessDto) {
         }
     }
     if (!report.fullPostedScope) return
-    FinancePeriodChecks(report.checks, report.controlDifferences)
+    val prioritizedChecks = report.checks.sortedBy {
+        when (it.state) {
+            "BLOCKED" -> 0
+            "REVIEW" -> 1
+            else -> 2
+        }
+    }
+    FinancePeriodChecks(prioritizedChecks, report.controlDifferences)
 }
 
 @Composable
