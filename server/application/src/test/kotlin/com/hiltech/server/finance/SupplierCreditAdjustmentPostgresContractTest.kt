@@ -48,12 +48,12 @@ class SupplierCreditAdjustmentPostgresContractTest {
             db.update("INSERT INTO organization VALUES(?,?)", supplier, "Test supplier")
             db.update("INSERT INTO finance_supplier_credit_note_intake VALUES(?,?,?,?)", note, org, supplier, "CN-001")
             db.update("INSERT INTO finance_ap_posted_journal VALUES(?,?)", payable, org)
-            db.update("INSERT INTO finance_gl_period VALUES(?,?,'OPEN',?,?)", period, org, day.minusDays(7), day.plusDays(2))
+            db.update("INSERT INTO finance_gl_period(id,organization_id,state,date_start,date_end) VALUES(?,?,'OPEN',?,?)", period, org, day.minusDays(7), day.plusDays(2))
             listOf(
                 ap to "SUPPLIER_PAYABLE", inventory to "INVENTORY_ASSET", tax to "TAX_RECOVERABLE",
                 clearing to "OTHER_ASSET", expense to "EXPENSE", wrongCurrency to "EXPENSE",
             ).forEach { (id, kind) ->
-                db.update("INSERT INTO finance_gl_account VALUES(?,?,?,?,?,?,'APPROVED')",
+                db.update("INSERT INTO finance_gl_account(id,organization_id,account_code,account_name,account_kind,currency,state) VALUES(?,?,?,?,?,?,'APPROVED')",
                     id, org, id.toString(), kind, kind, if (id == wrongCurrency) "USD" else "EGP")
             }
             db.update("""
@@ -118,9 +118,11 @@ class SupplierCreditAdjustmentPostgresContractTest {
                 CREATE TEMP TABLE finance_supplier_credit_note_intake(id uuid,organization_id uuid,supplier_organization_id uuid,credit_note_reference text);
                 CREATE TEMP TABLE finance_ap_posted_journal(id uuid,organization_id uuid);
                 CREATE TEMP TABLE finance_ap_journal_reversal(organization_id uuid,original_journal_id uuid);
-                CREATE TEMP TABLE finance_gl_period(id uuid,organization_id uuid,state text,date_start date,date_end date);
+                CREATE TEMP TABLE finance_gl_period(id uuid,organization_id uuid,date_start date,date_end date,state text,
+                    approved_company_period_reference text,created_at timestamptz);
                 CREATE TEMP TABLE finance_gl_period_close(organization_id uuid,period_id uuid);
-                CREATE TEMP TABLE finance_gl_account(id uuid,organization_id uuid,account_code text,account_name text,account_kind text,currency text,state text);
+                CREATE TEMP TABLE finance_gl_account(id uuid,organization_id uuid,account_code text,account_name text,account_kind text,currency text,state text,
+                    approved_company_chart_reference text,created_at timestamptz,treasury_bank_account_id uuid,treasury_cashbox_id uuid);
                 CREATE TEMP TABLE finance_supplier_credit_posted(id uuid,organization_id uuid,note_id uuid,payable_journal_id uuid,
                     payable_account_id uuid,tax_account_id uuid,posted_at timestamptz,currency text,carrying_amount numeric,tax_amount numeric);
                 CREATE TEMP TABLE approval_authority_binding(id uuid,organization_id uuid,principal_user_id uuid,version bigint,
