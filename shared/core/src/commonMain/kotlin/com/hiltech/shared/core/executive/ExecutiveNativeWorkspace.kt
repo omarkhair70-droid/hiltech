@@ -23,6 +23,7 @@ import com.hiltech.shared.core.availabilityReasonLabel
 import com.hiltech.shared.core.design.HiltechKeyValue
 import com.hiltech.shared.core.design.hiltechText
 import com.hiltech.shared.core.inbox.InboxApprovalLink
+import com.hiltech.shared.core.finance.FinanceProjectSourceApiClient
 import com.hiltech.shared.core.projects.ProjectsApiClient
 import com.hiltech.shared.core.warehouse.AssetAvailabilityDto
 import com.hiltech.shared.core.warehouse.WarehouseApiClient
@@ -45,6 +46,8 @@ fun executiveNativeWorkspace(
     approvalDetail: (@Composable (InboxApprovalLink, () -> Unit) -> Unit)? = null,
     projectDetails: ProjectsApiClient? = null,
     projectHealth: ReviewProgressHealthApiClient? = null,
+    projectFinance: FinanceProjectSourceApiClient? = null,
+    onReauthenticate: () -> Unit = {},
 ): NativeOperationalWorkspace = NativeOperationalWorkspace(
     id = "executive-home",
     label = "الإدارة / Mohamed Home",
@@ -73,7 +76,9 @@ fun executiveNativeWorkspace(
         } else if (selected?.kind == ExecutiveDestinationKind.ASSET_AVAILABILITY && warehouse != null) {
             ExecutiveAssetDetail(warehouse, selected.entityId, installationId, back)
         } else if (selected != null && projectDetails != null && executiveNativeProjectDestination(selected)) {
-            ExecutiveProjectSourceDetail(projectDetails, projectHealth, selected, organizationId, installationId, back)
+            ExecutiveProjectSourceDetail(projectDetails, projectHealth, selected, organizationId, installationId, back,
+                projectFinance = projectFinance, onReauthenticate = onReauthenticate,
+                onOpenOperationalProject = onOpenProject?.let { open -> { open(selected.entityId); exit() } })
         } else if (approvalLink != null && approvalDetail != null) {
             Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -86,7 +91,8 @@ fun executiveNativeWorkspace(
             installationId = installationId,
             authorityRevisionKey = authorityRevisionKey,
             onOpenSource = { destination ->
-                if (onOpenProject != null && (destination.kind == ExecutiveDestinationKind.PROJECT_DETAIL ||
+                val useProjectOverview = projectDetails != null && projectFinance != null
+                if (onOpenProject != null && ((destination.kind == ExecutiveDestinationKind.PROJECT_DETAIL && !useProjectOverview) ||
                     (destination.kind == ExecutiveDestinationKind.PROJECT_HEALTH && (projectDetails == null || projectHealth == null)))) {
                     onOpenProject(destination.entityId)
                     exit()

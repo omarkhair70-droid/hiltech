@@ -22,6 +22,9 @@ import com.hiltech.shared.core.design.HiltechKeyValue
 import com.hiltech.shared.core.design.HiltechPanel
 import com.hiltech.shared.core.design.hiltechDateText
 import com.hiltech.shared.core.design.hiltechText
+import com.hiltech.shared.core.finance.FinanceProjectChoiceDto
+import com.hiltech.shared.core.finance.FinanceProjectSourceApiClient
+import com.hiltech.shared.core.finance.ProjectFinanceSources
 import com.hiltech.shared.core.projects.ProjectSummaryDto
 import com.hiltech.shared.core.projects.ProjectsApiClient
 import com.hiltech.shared.core.work.ProjectHealthDto
@@ -38,11 +41,16 @@ internal fun executiveProjectSourceMatches(
 internal fun ExecutiveProjectSourceDetail(
     projects: ProjectsApiClient, healths: ReviewProgressHealthApiClient?, target: ExecutiveDestination,
     organization: String, device: String, back: () -> Unit,
+    projectFinance: FinanceProjectSourceApiClient? = null,
+    onReauthenticate: () -> Unit = {},
+    onOpenOperationalProject: (() -> Unit)? = null,
 ) {
     var project by remember(target, organization, device) { mutableStateOf<ProjectSummaryDto?>(null) }
     var health by remember(target, organization, device) { mutableStateOf<ProjectHealthDto?>(null) }
     var retry by remember(target, organization, device) { mutableIntStateOf(0) }
     var unavailable by remember(target, organization, device) { mutableStateOf(false) }
+    var financeAvailable by remember(target, organization, device, projectFinance) { mutableStateOf(false) }
+    var showFinance by remember(target, organization, device, projectFinance) { mutableStateOf(false) }
     LaunchedEffect(projects, healths, target, organization, device, retry) {
         project = null
         health = null
@@ -60,12 +68,44 @@ internal fun ExecutiveProjectSourceDetail(
             unavailable = true
         }
     }
+    val source = project
+    LaunchedEffect(source, projectFinance, organization, device) {
+        financeAvailable = false
+        if (source != null && projectFinance != null) {
+            try {
+                projectFinance.events(organization, source.projectId, 0, device, limit = 1)
+                financeAvailable = true
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                showFinance = false
+            }
+        }
+    }
+    if (showFinance && financeAvailable && source != null && projectFinance != null) {
+        ProjectFinanceSources(
+            projectFinance, organization, device, onReauthenticate,
+            initialProject = FinanceProjectChoiceDto(source.projectId, source.projectCode, source.name),
+            onBackToProject = { showFinance = false },
+        )
+        return
+    }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)) {
         OutlinedButton(onClick = back) { Text(hiltechText("الرجوع للإدارة", "Back to executive home")) }
         val current = project
         if (current != null) {
             Text(current.name, style = MaterialTheme.typography.headlineSmall)
+            if (financeAvailable) {
+                OutlinedButton(onClick = { showFinance = true }) {
+                    Text(hiltechText("السجلات المالية للمشروع", "Project finance records"))
+                }
+            }
+            onOpenOperationalProject?.let { open ->
+                OutlinedButton(onClick = open) {
+                    Text(hiltechText("فتح مساحة المشروع", "Open project workspace"))
+                }
+            }
             HiltechKeyValue(hiltechText("رمز المشروع", "Project code"), current.projectCode)
             HiltechKeyValue(hiltechText("العميل", "Client"), current.clientDisplayName)
             HiltechKeyValue(hiltechText("الحالة", "Lifecycle state"), executiveProjectState(current.lifecycleState))

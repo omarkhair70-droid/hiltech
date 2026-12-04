@@ -2964,6 +2964,8 @@ fun main() {
                                 approvalDetail = { link, back -> inboxContent(link, back) },
                                 projectDetails = serviceProjects,
                                 projectHealth = executiveProjectHealth,
+                                projectFinance = projectFinance.takeIf { operationAvailable(ProductOperation.FINANCE_PROJECT_SOURCES) },
+                                onReauthenticate = { signIn(true) },
                             ))
                         }
                         if (operationAvailable(ProductOperation.PAYROLL_PAYSLIPS)) {

@@ -77,6 +77,9 @@ Finance readers can search named projects and read one project's source records
 on both native hosts. The report uses the existing project-source availability
 and Finance reader authority. The server rechecks organization membership and
 reader authority for both the project choices and the selected report.
+Executive project detail offers the same Finance source for the exact project
+after its independent Finance read succeeds. Returning to the project keeps
+the original Executive selection.
 
 Each row retains its source amount and currency. Posted receivables, payables,
 stock consumption and project-linked employee expense reimbursements show their

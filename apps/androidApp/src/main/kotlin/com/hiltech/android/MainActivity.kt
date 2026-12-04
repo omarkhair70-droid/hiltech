@@ -449,6 +449,8 @@ class MainActivity : ComponentActivity() {
                                 approvalDetail = { link, back -> inboxContent(link, back) },
                                 projectDetails = hiltechApplication.readProjectsApi,
                                 projectHealth = executiveProjectHealth,
+                                projectFinance = projectFinance.takeIf { operationAvailable(ProductOperation.FINANCE_PROJECT_SOURCES) },
+                                onReauthenticate = ::startReauthentication,
                             ))
                         }
                         if (operationAvailable(ProductOperation.PAYROLL_PAYSLIPS)) {

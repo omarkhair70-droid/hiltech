@@ -67,17 +67,20 @@ class FinanceProjectSourceApiClient(private val api: HiltechApiClient) {
         }
     }
 
-    suspend fun events(org: String, project: String, offset: Int, installation: String): FinanceProjectEventsDto {
+    suspend fun events(
+        org: String, project: String, offset: Int, installation: String, limit: Int = EVENT_PAGE_SIZE,
+    ): FinanceProjectEventsDto {
         require(projectUuid.matches(org) && projectUuid.matches(project) && offset in 0..100_000)
+        require(limit in 1..EVENT_PAGE_SIZE)
         return api.request(
             HttpMethod.Get,
-            "/v1/finance/organizations/$org/projects/$project/source-events?limit=$EVENT_PAGE_SIZE&offset=$offset",
+            "/v1/finance/organizations/$org/projects/$project/source-events?limit=$limit&offset=$offset",
             HiltechRequestOptions(installationId = installation),
         ) { body ->
             json.decodeFromString<FinanceProjectEventsDto>(body).also { page ->
                 check(page.organizationId == org && page.projectId == project && page.offset == offset)
                 check(!page.isAProfitAndLossStatement && !page.isBankReconciliation && !page.mixesDifferentCurrencies)
-                check(page.records.size <= EVENT_PAGE_SIZE)
+                check(page.records.size <= limit)
                 Instant.parse(page.observedAt)
                 page.records.forEach { event ->
                     check(projectUuid.matches(event.sourceId) && currencyPattern.matches(event.currency))
