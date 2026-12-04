@@ -8,40 +8,60 @@ import java.util.UUID
 
 internal val financeObligationBalanceCodes = listOf("PERIOD_END_AP_CONTROL_ACCOUNT", "PERIOD_END_AR_CONTROL_ACCOUNT")
 
+internal data class FinancePeriodObligationResult(
+    val checks: List<FinancePeriodReadinessCheck>,
+    val differences: List<FinancePeriodControlDifference>,
+)
+
 internal class FinancePeriodObligationBalances(private val jdbc: JdbcTemplate) {
     private data class ControlKey(val kind: String, val currency: String, val accountId: UUID?)
+    private data class ControlBalance(val code: String?, val amount: BigDecimal)
 
-    fun read(balances: FinanceDeskBalances, at: Instant): List<FinancePeriodReadinessCheck> {
+    fun read(balances: FinanceDeskBalances, at: Instant): FinancePeriodObligationResult {
         val subledger = jdbc.query(
             obligationBalancesSql,
             { row, _ ->
                 ControlKey(row.getString(1), row.getString(2).trim(), row.getObject(3, UUID::class.java)) to
-                    row.getBigDecimal(4)
+                    ControlBalance(row.getString(4), row.getBigDecimal(5))
             },
             balances.organizationId, balances.periodId, at.atOffset(ZoneOffset.UTC),
         ).toMap()
         val controlAccounts = balances.rows.mapNotNull { account ->
             val sign = account.closingDebit.toBigDecimal() - account.closingCredit.toBigDecimal()
             when (account.accountKind) {
-                "SUPPLIER_PAYABLE" -> ControlKey("AP", account.currency, account.accountId) to sign.negate()
-                "CUSTOMER_RECEIVABLE" -> ControlKey("AR", account.currency, account.accountId) to sign
+                "SUPPLIER_PAYABLE" -> ControlKey("AP", account.currency, account.accountId) to
+                    ControlBalance(account.accountCode, sign.negate())
+                "CUSTOMER_RECEIVABLE" -> ControlKey("AR", account.currency, account.accountId) to
+                    ControlBalance(account.accountCode, sign)
                 else -> null
             }
-        }.groupingBy { it.first }.fold(BigDecimal.ZERO) { total, entry -> total + entry.second }
+        }.toMap()
         val keys = subledger.keys + controlAccounts.keys
-        return listOf("AP", "AR").zip(financeObligationBalanceCodes).map { (kind, code) ->
+        val details = mutableListOf<FinancePeriodControlDifference>()
+        val checks = listOf("AP", "AR").zip(financeObligationBalanceCodes).map { (kind, code) ->
             val accounts = keys.filter { it.kind == kind }
-            val differences = accounts.count { key ->
-                val expected = subledger[key] ?: BigDecimal.ZERO
-                val posted = controlAccounts[key] ?: BigDecimal.ZERO
-                key.accountId == null || expected.compareTo(posted) != 0
+            val differences = accounts.mapNotNull { key ->
+                val expected = subledger[key]?.amount ?: BigDecimal.ZERO
+                val posted = controlAccounts[key]?.amount ?: BigDecimal.ZERO
+                val accountCode = subledger[key]?.code ?: controlAccounts[key]?.code
+                val delta = posted - expected
+                when {
+                    accountCode == null ->
+                        FinancePeriodControlDifference(code, key.currency, null, expected.toPlainString(), null, null)
+                    delta.signum() != 0 ->
+                        FinancePeriodControlDifference(code, key.currency, accountCode,
+                            expected.toPlainString(), posted.toPlainString(), delta.toPlainString())
+                    else -> null
+                }
             }
+            details += differences.sortedWith(compareBy({ it.currency }, { it.accountCode })).take(25)
             when {
-                differences > 0 -> FinancePeriodReadinessCheck(code, "BLOCKED", differences.toLong())
+                differences.isNotEmpty() -> FinancePeriodReadinessCheck(code, "BLOCKED", differences.size.toLong())
                 accounts.any { it in subledger && it in controlAccounts } -> FinancePeriodReadinessCheck(code, "PASS", 0)
                 else -> FinancePeriodReadinessCheck(code, "NOT_VERIFIED")
             }
         }
+        return FinancePeriodObligationResult(checks, details)
     }
 }
 
@@ -106,5 +126,8 @@ private val obligationBalancesSql = """
         SELECT a.kind, a.currency, r.account_id, a.amount FROM adjustments a
         LEFT JOIN recognized r USING (kind, source_id, currency)
     )
-    SELECT kind, currency, account_id, sum(amount) FROM moves GROUP BY kind, currency, account_id
+    SELECT m.kind, m.currency, m.account_id, account.account_code, sum(m.amount)
+    FROM moves m CROSS JOIN scope s
+    LEFT JOIN finance_gl_account account ON account.organization_id = s.organization_id AND account.id = m.account_id
+    GROUP BY m.kind, m.currency, m.account_id, account.account_code
 """.trimIndent()

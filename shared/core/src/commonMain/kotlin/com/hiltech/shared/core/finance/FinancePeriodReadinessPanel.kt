@@ -1,6 +1,7 @@
 package com.hiltech.shared.core.finance
 
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -34,11 +35,15 @@ internal fun FinancePeriodReadinessPanel(report: FinancePeriodReadinessDto) {
         }
     }
     if (!report.fullPostedScope) return
-    FinancePeriodChecks(report.checks)
+    FinancePeriodChecks(report.checks, report.controlDifferences)
 }
 
 @Composable
-internal fun FinancePeriodChecks(checks: List<FinancePeriodReadinessCheckDto>) {
+internal fun FinancePeriodChecks(
+    checks: List<FinancePeriodReadinessCheckDto>,
+    controlDifferences: List<FinancePeriodControlDifferenceDto> = emptyList(),
+) {
+    val differencesByCheck = controlDifferences.groupBy { it.checkCode }
     checks.forEach { check ->
         HiltechPanel(Modifier.fillMaxWidth()) {
             val status = when (check.state) {
@@ -51,6 +56,38 @@ internal fun FinancePeriodChecks(checks: List<FinancePeriodReadinessCheckDto>) {
                 readinessCheckLabel(check),
                 check.count?.let { "$status · $it" } ?: status,
             )
+            val differences = differencesByCheck[check.code].orEmpty()
+            differences.forEach { difference ->
+                HorizontalDivider()
+                Text(
+                    difference.accountCode?.let { code ->
+                        hiltechText("الحساب $code", "Account $code")
+                    } ?: hiltechText("ذمة بدون ربط بحساب أستاذ", "Obligation without a ledger account"),
+                    style = MaterialTheme.typography.titleSmall,
+                )
+                HiltechKeyValue(
+                    hiltechText("الرصيد المتوقع من الذمم", "Expected from obligations"),
+                    "${difference.expectedBalance} ${difference.currency}",
+                )
+                val posted = difference.postedBalance
+                val delta = difference.difference
+                if (posted != null && delta != null) {
+                    HiltechKeyValue(
+                        hiltechText("الرصيد المرحّل في الأستاذ", "Posted in the ledger"),
+                        "$posted ${difference.currency}",
+                    )
+                    HiltechKeyValue(
+                        hiltechText("الفرق بين المرحّل والمتوقع", "Posted less expected"),
+                        "$delta ${difference.currency}",
+                    )
+                }
+            }
+            if (differences.isNotEmpty() && (check.count ?: 0) > differences.size.toLong()) {
+                Text(hiltechText(
+                    "تظهر أول ${differences.size} من ${check.count} نتيجة.",
+                    "Showing the first ${differences.size} of ${check.count} results.",
+                ), style = MaterialTheme.typography.bodySmall)
+            }
         }
     }
 }

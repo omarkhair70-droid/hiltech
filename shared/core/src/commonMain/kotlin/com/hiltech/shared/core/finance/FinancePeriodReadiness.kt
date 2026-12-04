@@ -11,6 +11,16 @@ data class FinancePeriodReadinessCheckDto(
 )
 
 @Serializable
+data class FinancePeriodControlDifferenceDto(
+    val checkCode: String,
+    val currency: String,
+    val accountCode: String? = null,
+    val expectedBalance: String,
+    val postedBalance: String? = null,
+    val difference: String? = null,
+)
+
+@Serializable
 data class FinancePeriodReadinessDto(
     val organizationId: String,
     val periodId: String,
@@ -23,6 +33,7 @@ data class FinancePeriodReadinessDto(
     val snapshotSha256: String? = null,
     val checks: List<FinancePeriodReadinessCheckDto>,
     val canCertifyCompleteClose: Boolean,
+    val controlDifferences: List<FinancePeriodControlDifferenceDto> = emptyList(),
 )
 
 private val countedChecks = setOf(
@@ -57,12 +68,36 @@ internal fun financePeriodReadinessMatches(
 
     if (!report.fullPostedScope) {
         return report.journalCount == null && report.snapshotSha256 == null &&
+            report.controlDifferences.isEmpty() &&
             report.checks == listOf(FinancePeriodReadinessCheckDto("FULL_POSTED_SCOPE", "NOT_VERIFIED"))
     }
 
     val journalCount = report.journalCount ?: return false
     if (journalCount < 0 || report.snapshotSha256?.matches(snapshotDigest) != true) return false
-    return financeCloseChecksMatch(report.checks, journalCount, requireReconciliation = false)
+    return financeCloseChecksMatch(report.checks, journalCount, requireReconciliation = false) &&
+        financePeriodControlDifferencesMatch(report)
+}
+
+private val controlCurrency = Regex("[A-Z]{3}")
+private val controlBalance = Regex("-?[0-9]+([.][0-9]{1,6})?")
+
+private fun financePeriodControlDifferencesMatch(report: FinancePeriodReadinessDto): Boolean {
+    val differences = report.controlDifferences
+    if (differences.isEmpty()) return true
+    val checks = report.checks.filter { it.code in obligationBalanceChecks && it.state == "BLOCKED" }
+    if (differences.groupingBy { it.checkCode }.eachCount() !=
+        checks.associate { it.code to minOf(25L, checkNotNull(it.count)).toInt() } ||
+        differences.distinctBy { Triple(it.checkCode, it.currency, it.accountCode) }.size != differences.size
+    ) return false
+    return differences.all { row ->
+        if (!controlCurrency.matches(row.currency) || !controlBalance.matches(row.expectedBalance)) return@all false
+        val code = row.accountCode
+        if (code == null) return@all row.postedBalance == null && row.difference == null
+        val posted = row.postedBalance ?: return@all false
+        val difference = row.difference ?: return@all false
+        code.isNotBlank() && code.length <= 64 && difference.any { it in '1'..'9' } &&
+            financeBalanceDifferenceValid(row.expectedBalance, posted, difference)
+    }
 }
 
 internal fun financeCloseChecksMatch(

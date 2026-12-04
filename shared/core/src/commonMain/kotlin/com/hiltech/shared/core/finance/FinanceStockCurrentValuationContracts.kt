@@ -22,8 +22,15 @@ private fun valuationInstant(v:String)=v.matches(Regex("[0-9]{4}-[0-9]{2}-[0-9]{
     financeValidCalendarDate(v.take(10))
 
 /** Exact decimal arithmetic without float conversion. Verify ledger = carrying + difference. */
-internal fun stockValuationDifferenceValid(known:String,ledger:String,difference:String):Boolean {
-    if(!valuationNonnegative(known)||!valuationSigned(ledger)||!valuationSigned(difference))return false
+internal fun stockValuationDifferenceValid(known:String,ledger:String,difference:String):Boolean =
+    valuationNonnegative(known) && financeBalanceDifferenceValid(known, ledger, difference)
+
+internal fun financeBalanceDifferenceValid(expected:String,posted:String,difference:String):Boolean {
+    if(!valuationSigned(expected)||!valuationSigned(posted)||!valuationSigned(difference))return false
+    fun negate(value: String) = if (value.startsWith("-")) value.drop(1) else "-$value"
+    val known = expected.removePrefix("-")
+    val ledger = if (expected.startsWith("-")) negate(posted) else posted
+    val change = if (expected.startsWith("-")) negate(difference) else difference
     fun scaled(value:String):String{
         val p=value.removePrefix("-").split('.')
         return (p[0]+p.getOrElse(1){""}.padEnd(6,'0')).trimStart('0').ifEmpty{"0"}
@@ -48,13 +55,13 @@ internal fun stockValuationDifferenceValid(known:String,ledger:String,difference
         }
         return digits.reverse().toString().trimStart('0').ifEmpty{"0"}
     }
-    val k=scaled(known);val d=scaled(difference);val g=scaled(ledger)
+    val k=scaled(known);val d=scaled(change);val g=scaled(ledger)
     val order=compare(k,d)
-    val expected=if(difference.startsWith("-")){
+    val calculated=if(change.startsWith("-")){
         if(order<0)"-"+minus(d,k)else minus(k,d)
     }else plus(k,d)
     val actual=if(ledger.startsWith("-")&&g!="0")"-$g"else g
-    return expected==actual
+    return calculated==actual
 }
 
 internal fun financeStockCurrentValuationMatches(d:FinanceStockCurrentValuationDto,org:String,offset:Int):Boolean {

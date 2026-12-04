@@ -9,11 +9,20 @@ import java.security.MessageDigest
 import java.util.HexFormat
 
 data class FinancePeriodReadinessCheck(val code:String,val state:String,val count:Long?=null)
+data class FinancePeriodControlDifference(
+    val checkCode: String,
+    val currency: String,
+    val accountCode: String?,
+    val expectedBalance: String,
+    val postedBalance: String?,
+    val difference: String?,
+)
 data class FinancePeriodReadiness(val organizationId:UUID,val periodId:UUID,val dateStart:String,val dateEnd:String,
     val periodState:String,val observedAt:String,val fullPostedScope:Boolean,
     val journalCount:Long?,val snapshotSha256:String?,val checks:List<FinancePeriodReadinessCheck>,
     val canCertifyCompleteClose:Boolean=false,
-    val sourceEvidenceSha256: String? = null)
+    val sourceEvidenceSha256: String? = null,
+    val controlDifferences: List<FinancePeriodControlDifference> = emptyList())
 
 private val reconciliationCodes = listOf(
     "PERIOD_END_AP", "PERIOD_END_AR", "PERIOD_END_EMPLOYEE", "PERIOD_END_PAYROLL", "PERIOD_END_TREASURY",
@@ -110,9 +119,11 @@ internal class FinancePeriodReadinessStore(private val jdbc:JdbcTemplate){
         val treasuryChecks = treasuryEvidence?.checks ?: financeTreasuryClosingCodes.map {
             FinancePeriodReadinessCheck(it, "NOT_VERIFIED")
         }
-        val obligationChecks = if (ended && !b.priorCoverageHasGaps && row["observed_postings"] == true) {
+        val obligationResult = if (ended && !b.priorCoverageHasGaps && row["observed_postings"] == true) {
             obligations.read(b, at)
-        } else financeObligationBalanceCodes.map { FinancePeriodReadinessCheck(it, "NOT_VERIFIED") }
+        } else null
+        val obligationChecks = obligationResult?.checks
+            ?: financeObligationBalanceCodes.map { FinancePeriodReadinessCheck(it, "NOT_VERIFIED") }
         val checks=financePeriodDiagnosticChecks(ended,
             row["structurally_balanced"]==true&&row["observed_postings"]==true,journals,invalid,
             (earlier["invalid"] as Number).toLong(),b.priorCoverageHasGaps,(earlier["open_count"] as Number).toLong(),
@@ -128,6 +139,6 @@ internal class FinancePeriodReadinessStore(private val jdbc:JdbcTemplate){
             HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(canonical.toByteArray(Charsets.UTF_8)))
         }
         return FinancePeriodReadiness(org,id,p.start,p.end,p.state,at.toString(),true,journals,row["snapshot_sha256"].toString(),checks,
-            sourceEvidenceSha256 = evidenceDigest)
+            sourceEvidenceSha256 = evidenceDigest, controlDifferences = obligationResult?.differences.orEmpty())
     }
 }

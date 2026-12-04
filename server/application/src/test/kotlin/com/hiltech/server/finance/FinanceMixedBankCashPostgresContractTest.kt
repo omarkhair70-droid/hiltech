@@ -1663,6 +1663,7 @@ class FinanceMixedBankCashPostgresContractTest {
        assertFalse(restricted.fullPostedScope)
        assertNull(restricted.journalCount)
        assertNull(restricted.snapshotSha256)
+       assertTrue(restricted.controlDifferences.isEmpty())
        assertEquals(listOf("FULL_POSTED_SCOPE"),restricted.checks.map{it.code})
        val closingBalances=desk.balances(org,period,true,true,true)
        val diagnostic=checkNotNull(readiness.read(org,period,observed,closingBalances))
@@ -1688,15 +1689,26 @@ class FinanceMixedBankCashPostgresContractTest {
            else it
        })
        assertEquals("BLOCKED", FinancePeriodObligationBalances(jdbc).read(mismatchedBalance,observed)
-           .single { it.code=="PERIOD_END_AR_CONTROL_ACCOUNT" }.state)
+           .checks.single { it.code=="PERIOD_END_AR_CONTROL_ACCOUNT" }.state)
        val otherReceivable = chart("CUSTOMER_RECEIVABLE", "SYNTH-OTHER-AR-CONTROL")
        val movedBalance = mismatchedBalance.copy(rows = mismatchedBalance.rows + receivableBalance.copy(
            accountId = otherReceivable, accountCode = "SYNTH-OTHER-AR-CONTROL",
            closingDebit = "0", closingCredit = "1",
        ))
-       assertEquals(FinancePeriodReadinessCheck("PERIOD_END_AR_CONTROL_ACCOUNT", "BLOCKED", 2),
-           FinancePeriodObligationBalances(jdbc).read(movedBalance, observed)
-               .single { it.code == "PERIOD_END_AR_CONTROL_ACCOUNT" })
+       val movedDiagnostic = checkNotNull(readiness.read(org, period, observed, movedBalance))
+       val controlCode = "PERIOD_END_AR_CONTROL_ACCOUNT"
+       assertEquals(FinancePeriodReadinessCheck(controlCode, "BLOCKED", 2),
+           movedDiagnostic.checks.single { it.code == controlCode })
+       val byAccount = movedDiagnostic.controlDifferences.filter { it.checkCode == controlCode }.associateBy { it.accountCode }
+       assertEquals(setOf(receivableBalance.accountCode, "SYNTH-OTHER-AR-CONTROL"), byAccount.keys)
+       val originalControl = byAccount.getValue(receivableBalance.accountCode)
+       assertEquals("EGP", originalControl.currency)
+       val expected = receivableBalance.closingDebit.toBigDecimal() - receivableBalance.closingCredit.toBigDecimal()
+       assertEquals(0, expected.compareTo(originalControl.expectedBalance.toBigDecimal()))
+       assertEquals(0, (expected + BigDecimal.ONE).compareTo(checkNotNull(originalControl.postedBalance).toBigDecimal()))
+       assertEquals(0, BigDecimal.ONE.compareTo(checkNotNull(originalControl.difference).toBigDecimal()))
+       assertEquals(FinancePeriodControlDifference(controlCode, "EGP", "SYNTH-OTHER-AR-CONTROL", "0", "-1", "-1"),
+           byAccount.getValue("SYNTH-OTHER-AR-CONTROL"))
        assertTrue(jdbc.queryForList("SELECT * FROM finance_period_source_reconciliation(?, ?, ?)",
            UUID.randomUUID(), period, observed.atOffset(ZoneOffset.UTC)).isEmpty())
        assertFalse(diagnostic.canCertifyCompleteClose)

@@ -134,6 +134,34 @@ class FinanceAccountingDeskApiClientTest {
         assertFalse(financePeriodReadinessMatches(report("REVIEW", 2), org, selectedPeriod))
     }
 
+    @Test
+    fun controlDifferencesRequireExactAmountsAndAFullBlockedCheck() {
+        val code = "PERIOD_END_AR_CONTROL_ACCOUNT"
+        val otherChecks = listOf(
+            "PERIOD_END_AP", "PERIOD_END_AR", "PERIOD_END_TREASURY", "PERIOD_END_EMPLOYEE", "PERIOD_END_PAYROLL",
+            "PERIOD_END_BANK_BALANCE", "PERIOD_END_CASH_COUNT", "PERIOD_END_AP_CONTROL_ACCOUNT",
+        ).map { FinancePeriodReadinessCheckDto(it, "NOT_VERIFIED") }
+        val difference = FinancePeriodControlDifferenceDto(code, "EGP", "AR-TRADE", "-3.25", "-4.25", "-1")
+        val unmapped = FinancePeriodControlDifferenceDto(code, "USD", expectedBalance = "20")
+        val current = full.copy(
+            checks = full.checks + otherChecks + FinancePeriodReadinessCheckDto(code, "BLOCKED", 2),
+            controlDifferences = listOf(difference, unmapped),
+        )
+        assertTrue(financePeriodReadinessMatches(current, org, selectedPeriod))
+        assertTrue(financePeriodReadinessMatches(current.copy(controlDifferences = emptyList()), org, selectedPeriod))
+        assertFalse(financePeriodReadinessMatches(restricted.copy(controlDifferences = current.controlDifferences), org, selectedPeriod))
+        listOf(
+            listOf(difference),
+            listOf(difference, difference),
+            listOf(difference.copy(checkCode = "PERIOD_END_INVENTORY"), unmapped),
+            listOf(difference.copy(difference = "1"), unmapped),
+            listOf(difference.copy(postedBalance = null), unmapped),
+            listOf(difference, unmapped.copy(postedBalance = "0")),
+        ).forEach { rows ->
+            assertFalse(financePeriodReadinessMatches(current.copy(controlDifferences = rows), org, selectedPeriod))
+        }
+    }
+
     @Test fun ledgerReadsAuthenticatedSourceAndPreservesPeriodAndCurrency()=runBlocking {
         val http=HttpClient(MockEngine { call ->
             assertEquals(HttpMethod.Get,call.method)

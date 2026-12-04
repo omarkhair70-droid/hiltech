@@ -17,3 +17,11 @@ The close subject binds the current and prior ledger snapshots, reconciliation e
 Treasury close checks compare mapped GL balances with uniquely matched internally signed bank statements ending on the closing date and witnessed cash counts on that date. A cash count must cover the last voucher movement through the UTC cutoff. Missing or stale evidence requires review. A demonstrated balance difference blocks close preparation.
 
 The supplier and customer control-account checks compare cumulative recorded obligations, opening items, reversals and posted settlements with GL closing balances for each control account and currency. The expected balance follows the exact approved original posting proposal or historical opening schedule. A missing source-to-account link or a nonzero difference blocks closing, including differences on separate accounts that sum to zero in the same currency. An empty recorded basis remains unverified.
+
+The authorized accounting desk lists the affected account code, currency,
+expected balance, posted balance and signed difference for each exception
+shown. An obligation without a valid account link shows the source amount and
+leaves the posted balance and difference unavailable. The checklist counts all
+exceptions and displays up to 25 per control check. The diagnostic uses the
+same full-posted-scope access as the existing readiness report. Approval
+decisions continue to use their existing bound checklist.
