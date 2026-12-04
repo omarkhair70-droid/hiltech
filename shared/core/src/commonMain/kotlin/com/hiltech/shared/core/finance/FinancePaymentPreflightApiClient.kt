@@ -119,6 +119,26 @@ class FinancePaymentPreflightApiClient(
             requestBody=json.encodeToString(PostSupplierCreditDto.serializer(),input),
             decode={json.decodeFromString(SupplierCreditPostingDto.serializer(),it)})
 
+    internal suspend fun supplierCreditAdjustments(org: String, device: String): SupplierCreditAdjustmentPageDto =
+        api.request(HttpMethod.Get, "/v1/finance/organizations/${uuid(org)}/supplier-credit-adjustments",
+            options = HiltechRequestOptions(installationId = device),
+            decode = { json.decodeFromString(SupplierCreditAdjustmentPageDto.serializer(), it) })
+            .also { check(it.organizationId == org) }
+
+    internal suspend fun prepareSupplierCreditAdjustment(org: String, input: SupplierCreditAdjustmentDraftDto, device: String): SupplierCreditAdjustmentRowDto =
+        adjustmentCommand(org, "", input.operationId, json.encodeToString(SupplierCreditAdjustmentDraftDto.serializer(), input), device)
+            .also { check(it.creditId == input.creditId && it.action == input.action) }
+
+    internal suspend fun postSupplierCreditAdjustment(org: String, id: String, operation: String, device: String): SupplierCreditAdjustmentRowDto =
+        adjustmentCommand(org, "/${uuid(id)}/post", operation,
+            json.encodeToString(PostSupplierCreditAdjustmentDto.serializer(), PostSupplierCreditAdjustmentDto(operation)), device)
+            .also { check(it.id == id && it.state == "POSTED" && it.journalId != null) }
+
+    private suspend fun adjustmentCommand(org: String, suffix: String, operation: String, body: String, device: String): SupplierCreditAdjustmentRowDto =
+        api.request(HttpMethod.Post, "/v1/finance/organizations/${uuid(org)}/supplier-credit-adjustments$suffix",
+            options = HiltechRequestOptions(installationId = device, idempotencyKey = uuid(operation)), requestBody = body,
+            decode = { json.decodeFromString(SupplierCreditAdjustmentRowDto.serializer(), it) })
+
     internal suspend fun supplierBankReturns(org:String,device:String):SupplierBankReturnPageDto =
         api.request(HttpMethod.Get,"/v1/finance/organizations/${uuid(org)}/supplier-bank-returns",
             options=HiltechRequestOptions(installationId=device),

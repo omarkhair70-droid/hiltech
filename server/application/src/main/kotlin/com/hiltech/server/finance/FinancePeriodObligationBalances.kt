@@ -120,6 +120,10 @@ private val obligationBalancesSql = """
         SELECT 'AP',j.payable_journal_id,j.currency,-(j.carrying_amount+j.tax_amount)
         FROM finance_supplier_credit_posted j JOIN periods p ON p.organization_id=j.organization_id AND p.id=j.period_id
         WHERE j.posted_at<=p.observed_at
+        UNION ALL
+        SELECT 'AP',j.payable_journal_id,j.currency,j.carrying_amount+j.tax_amount
+        FROM finance_supplier_credit_adjustment_journal j JOIN periods p ON p.organization_id=j.organization_id AND p.id=j.period_id
+        WHERE j.action='REVERSE' AND j.posted_at<=p.observed_at
     ), moves AS (
         SELECT kind, currency, account_id, amount FROM recognized
         UNION ALL
