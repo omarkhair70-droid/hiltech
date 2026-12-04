@@ -45,9 +45,9 @@ jobs:
       - name: Verify configurable test engine and shared client
         run: |
           ./gradlew             :server:application:test               --tests com.hiltech.server.work.FieldEngineeringTestServiceTest             :shared:core:desktopTest               --tests com.hiltech.shared.core.work.FieldEngineeringTestApiClientTest             --no-configuration-cache --console=plain
-      - name: Compile Android with structured engineering tests enabled
+      - name: Compile Android field engineering workspace
         run: |
-          ./gradlew :apps:androidApp:compileDebugKotlin             -Philtech.engineeringTestsEnabled=true             -Philtech.assignedAssetLookupEnabled=true             --no-configuration-cache --console=plain
+          ./gradlew :apps:androidApp:compileDebugKotlin --no-configuration-cache --console=plain
 
   engineering-tests-postgres:
     runs-on: ubuntu-latest

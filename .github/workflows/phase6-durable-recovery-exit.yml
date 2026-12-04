@@ -24,7 +24,7 @@ jobs:
     timeout-minutes: 65
     services:
       postgres:
-        image: postgres:16
+        image: postgres:18.6
         env:
           POSTGRES_DB: hiltech
           POSTGRES_USER: hiltech
@@ -83,16 +83,12 @@ jobs:
             sleep "$((attempt * 20))"
           done
 
-      - name: Android feature-enabled native compile
+      - name: Android native compile
         run: |
           ./gradlew :apps:androidApp:compileDebugKotlin \
-            -Philtech.engineeringTestsEnabled=true \
-            -Philtech.assignedAssetLookupEnabled=true \
-            -Philtech.personalIssuedStockEnabled=true \
-            -Philtech.materialUsageReportingEnabled=true \
             --no-configuration-cache --console=plain
 
-      - name: Windows desktop native Kotlin compile
+      - name: Desktop native Kotlin compile
         run: |
           ./gradlew :apps:desktopApp:compileKotlin \
             --no-configuration-cache --console=plain
@@ -107,7 +103,7 @@ jobs:
           CREATE DATABASE hiltech_s06_drawings;
           SQL
 
-      - name: Verify full database migration through V0038
+      - name: Verify full migration through current database schema
         env:
           HILTECH_DB_CONTRACT_TEST: "1"
           HILTECH_DB_URL: jdbc:postgresql://localhost:5432/hiltech_s06_migration
@@ -143,9 +139,9 @@ jobs:
             exit 1
           fi
 
-      - name: Retain production rollout disabled and patch clean
+      - name: Verify server availability and incident overrides
         run: |
-          grep -Fq 'enabled: ${HILTECH_FIELD_ENGINEERING_TESTS_ENABLED:false}' server/application/src/main/resources/application.yml
-          grep -Fq 'enabled: ${HILTECH_FIELD_WORK_DOCUMENTS_ENABLED:false}' server/application/src/main/resources/application.yml
-          grep -Fq 'enabled: ${HILTECH_FIELD_COMPLETION_ENABLED:false}' server/application/src/main/resources/application.yml
+          ./gradlew :server:application:test \
+            --tests com.hiltech.server.OperationsProfileTest \
+            --no-configuration-cache --console=plain
           git diff --check HEAD^ HEAD

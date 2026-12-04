@@ -47,6 +47,7 @@ class OperationsProfileTest {
         val overridden = environment("operations", mapOf(
             "HILTECH_FIELD_COMPLETION_ENABLED" to "false",
             "HILTECH_FIELD_ENGINEERING_TESTS_ENABLED" to "false",
+            "HILTECH_FIELD_WORK_DOCUMENTS_ENABLED" to "false",
             "HILTECH_PAYROLL_APPROVAL_REQUEST_ENABLED" to "false",
             "hiltech.phase11.handover.enabled" to "false",
         ))
@@ -56,6 +57,7 @@ class OperationsProfileTest {
         assertFalse(capability.engineeringTests)
         assertFalse(capability.operationAvailability.getValue("field.engineering-tests"))
         assertFalse(capability.operationAvailability.getValue("field.completion"))
+        assertFalse(capability.operationAvailability.getValue("field.work-documents"))
         assertFalse(capability.operationAvailability.getValue("payroll.run-review"))
         assertFalse(capability.operationAvailability.getValue("service.handover"))
         assertTrue(capability.operationAvailability.getValue("field.assigned-asset-lookup"))
