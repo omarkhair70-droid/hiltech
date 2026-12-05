@@ -57,6 +57,7 @@ fun main() = runBlocking {
     val fiscalRecordCount=AtomicInteger(0)
     val fiscalRecorded=AtomicBoolean(false)
     val fiscalReadinessAllowed=AtomicBoolean(true)
+    val fiscalUnrecognizedServices=AtomicBoolean(false)
     val fiscalChecks=listOf("POSTED_JOURNAL_INTEGRITY","RECORDED_ACTIVITY","PRIOR_JOURNAL_INTEGRITY",
         "PRIOR_PERIOD_CLOSURES","POSTED_TRIAL_BALANCE","RECORDED_OPENING_BASIS","RECORDED_POSITION_EQUATION",
         "RECORDED_CASH_CLASSIFICATION").map { code -> """{"code":"$code","state":"PASS","count":${if(code=="RECORDED_ACTIVITY") 4 else 0}}""" }+
@@ -83,6 +84,10 @@ fun main() = runBlocking {
     }
     server.createContext("$path/periods/$period/company-certification") { call ->
         fun receipt(): String {
+            if(fiscalUnrecognizedServices.get()) return """{"organizationId":"$organization","periodId":"$period",
+                "dateStart":"2026-11-01","dateEnd":"2026-11-30","checks":[
+                  {"code":"PERIOD_END_ACCEPTED_SERVICES","state":"BLOCKED","count":1}],
+                "snapshot":null,"state":"REVIEW_REQUIRED"}"""
             val recordedId=if(fiscalRecorded.get()) '"'.toString()+certificate+'"' else "null"
             return """{"organizationId":"$organization","periodId":"$period","dateStart":"2026-11-01",
             "dateEnd":"2026-11-30","checks":[],"snapshot":"${"b".repeat(64)}","proposalId":"$certificate",
@@ -354,6 +359,21 @@ fun main() = runBlocking {
                 } finally { certificationScene.close() }
             }
             check(fiscalRecordCount.get()==2)
+            fiscalUnrecognizedServices.set(true)
+            val blocked = ImageComposeScene(650,1260,coroutineContext=coroutineContext) {
+                HiltechLanguageProvider(HiltechLanguage.English) {
+                    HiltechOperationalTheme(dark=false) {
+                        Surface(Modifier.fillMaxSize(),color=LocalHiltechOperationalColors.current.canvas) {desk.content {}}
+                    }
+                }
+            }
+            try {
+                blocked.click("Period close checks")
+                blocked.awaitNode("Accepted services without ledger postings")
+                check(blocked.findNode("Record reconciliation certificate",clickable=true)==null && fiscalRecordCount.get()==2)
+            } finally {blocked.close()}
+            fiscalUnrecognizedServices.set(false)
+            println("HILTECH_PERIOD_SERVICE_COVERAGE_RENDER_PASS")
             fiscalReadinessAllowed.set(false)
             val limited = ImageComposeScene(650,1260,coroutineContext=coroutineContext) {
                 HiltechLanguageProvider(HiltechLanguage.English) {

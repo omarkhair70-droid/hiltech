@@ -21,6 +21,7 @@ import io.opentelemetry.api.OpenTelemetry
 import org.flywaydb.core.Flyway
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assumptions.assumeTrue
@@ -28,6 +29,7 @@ import org.junit.jupiter.api.Test
 import org.mockito.Mockito
 import org.springframework.beans.factory.support.StaticListableBeanFactory
 import org.springframework.context.ApplicationEventPublisher
+import org.springframework.dao.DataIntegrityViolationException
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.jdbc.datasource.DataSourceTransactionManager
 import org.springframework.jdbc.datasource.SingleConnectionDataSource
@@ -144,6 +146,41 @@ class FinanceCompanyPeriodCertificationPostgresContractTest {
                     ApprovalDecisionType.APPROVE,"Independent review","period-proof").state)
                 val operation=UUID.randomUUID()
                 assertThrows(ProductApiException::class.java) {service.record(reviewer,org,period,proposal,operation,"period-proof")}
+                jdbc.execute("""
+                    CREATE TEMP TABLE procurement_service_order (
+                        id uuid,organization_id uuid,currency char(3),total_amount numeric);
+                    CREATE TEMP TABLE procurement_service_acceptance (
+                        id uuid,organization_id uuid,service_order_id uuid,evidence_sha256 char(64),outcome text,reviewed_at timestamptz)
+                """.trimIndent())
+                fun serviceBasis(): Pair<Long,String> = jdbc.query(
+                    "SELECT unrecognized_count,fingerprint FROM finance_period_service_acceptance_basis(?,?,?)",
+                    {row,_->row.getLong(1) to row.getString(2)},org,period,now,
+                ).single()
+                val emptyBasis=serviceBasis()
+                val serviceOrder=UUID.randomUUID()
+                jdbc.update("INSERT INTO procurement_service_order VALUES (?,?,'EGP',125)",serviceOrder,org)
+                jdbc.update("INSERT INTO procurement_service_acceptance VALUES (?,?,?,?,?,?)",
+                    UUID.randomUUID(),org,serviceOrder,"a".repeat(64),"ACCEPTED",now.minusDays(6))
+                val accepted=serviceBasis()
+                assertEquals(1L,accepted.first)
+                assertNotEquals(emptyBasis.second,accepted.second)
+                val priorToDeniedWrite=connection.setSavepoint()
+                try {
+                    assertThrows(DataIntegrityViolationException::class.java) {
+                        jdbc.update("INSERT INTO finance_period_certification_record VALUES (?,?,?,?,?,?)",
+                            proposal,UUID.randomUUID(),org,id,recorder,now)
+                    }
+                } finally {
+                    connection.rollback(priorToDeniedWrite)
+                    connection.releaseSavepoint(priorToDeniedWrite)
+                }
+                jdbc.update("INSERT INTO procurement_service_acceptance VALUES (?,?,?,?,?,?)",
+                    UUID.randomUUID(),org,serviceOrder,"b".repeat(64),"REJECTED",now.minusDays(2))
+                assertEquals(1L,serviceBasis().first)
+                jdbc.update("INSERT INTO procurement_service_acceptance VALUES (?,?,?,?,?,?)",
+                    UUID.randomUUID(),org,serviceOrder,"c".repeat(64),"NEEDS_REWORK",now.minusDays(5))
+                assertEquals(0L,serviceBasis().first)
+                assertNotEquals(accepted.second,serviceBasis().second)
                 assertEquals("CERTIFIED",service.record(recorder,org,period,proposal,operation,"period-proof").state)
                 assertEquals(proposal,service.record(recorder,org,period,proposal,operation,"period-proof").recordedId)
                 assertEquals(proposal,source.currentRecorded(org,period,ledger)?.id)

@@ -117,6 +117,7 @@ internal fun readinessCheckLabel(check: FinancePeriodReadinessCheckDto): String 
         else -> hiltechText("تقييم المخزون في نهاية الفترة", "Period-end inventory valuation")
     }
     "PERIOD_END_ASSET_CERTIFICATION" -> hiltechText("شهادة مطابقة سجل الأصول","Fixed asset reconciliation certificate")
+    "PERIOD_END_ACCEPTED_SERVICES" -> hiltechText("الخدمات المقبولة دون قيد محاسبي","Accepted services without ledger postings")
     "SUBLEDGER_COMPLETENESS" -> hiltechText("اكتمال الدفاتر الفرعية", "Subledger completeness")
     "PERIOD_END_AP" -> hiltechText("مطابقة الموردين حتى نهاية الفترة", "Period-end supplier reconciliation")
     "PERIOD_END_SUPPLIER_SETTLEMENTS" -> hiltechText("أدلة تسويات الموردين والمرتجعات", "Supplier settlement and return evidence")

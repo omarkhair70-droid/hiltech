@@ -51,7 +51,7 @@ internal val companyPeriodCertificationChecks = listOf(
     "PERIOD_ENDED","POSTED_JOURNAL_INTEGRITY","PRIOR_JOURNAL_INTEGRITY","PERIOD_CONTINUITY",
     "POSTED_TRIAL_BALANCE","RECORDED_OPENING_BASIS","PERIOD_END_AP","PERIOD_END_AR","PERIOD_END_PAYROLL","PERIOD_END_EMPLOYEE",
     "PERIOD_END_TREASURY","PERIOD_END_AP_CONTROL_ACCOUNT","PERIOD_END_AR_CONTROL_ACCOUNT","PERIOD_END_INVENTORY",
-    "PERIOD_END_BANK_BALANCE","PERIOD_END_CASH_COUNT","PERIOD_END_ASSET_CERTIFICATION",
+    "PERIOD_END_BANK_BALANCE","PERIOD_END_CASH_COUNT","PERIOD_END_ASSET_CERTIFICATION","PERIOD_END_ACCEPTED_SERVICES",
 )
 
 data class CompanyPeriodCertificationRequest(val operationId: UUID,val snapshot: String,val reviewReference: String)
@@ -93,12 +93,19 @@ class FinanceCompanyPeriodCertificationSource(
         val currentAsset=assets.getObject().view(actor,org,period)
         val assetApproved=currentAsset.state=="CERTIFIED" && currentAsset.balanced &&
             currentAsset.approvalId!=null && currentAsset.approvalSubjectId!=null
+        val checkedAt=clock.instant()
+        val serviceBasis=jdbc.query("""
+            SELECT unrecognized_count,fingerprint FROM finance_period_service_acceptance_basis(?,?,?)
+        """.trimIndent(),{r,_->r.getLong("unrecognized_count") to r.getString("fingerprint")},
+            org,period,checkedAt.atOffset(ZoneOffset.UTC)).singleOrNull() ?: companyPeriodStale()
+        val acceptedServices=FinancePeriodReadinessCheck("PERIOD_END_ACCEPTED_SERVICES",
+            if(serviceBasis.first==0L) "PASS" else "BLOCKED",serviceBasis.first)
         val checks=report.checks.filter {it.code in companyPeriodCertificationChecks || it.code=="PERIOD_END_SUPPLIER_SETTLEMENTS"}+
-            FinancePeriodReadinessCheck("PERIOD_END_ASSET_CERTIFICATION",if(assetApproved) "PASS" else "NOT_VERIFIED")
+            listOf(FinancePeriodReadinessCheck("PERIOD_END_ASSET_CERTIFICATION",if(assetApproved) "PASS" else "NOT_VERIFIED"),
+                acceptedServices)
         val controlled = checks.map { it.code }.containsAll(companyPeriodCertificationChecks) && checks.all {it.state=="PASS"}
         val journal=report.snapshotSha256
         val sources=report.sourceEvidenceSha256
-        val checkedAt=clock.instant()
         val liveSnapshot=if(controlled && journal!=null && sources!=null) {
             val stock=inventory.evidence(balances.balances(org,period,true,true,true),checkedAt)
             if(stock.first.state!="PASS") null else {
@@ -109,7 +116,7 @@ class FinanceCompanyPeriodCertificationSource(
                     JOIN finance_gl_period p ON p.organization_id=i.organization_id AND p.id=?
                     WHERE i.organization_id=? AND i.date_end<p.date_start
                 """.trimIndent(),String::class.java,period,org) ?: companyPeriodStale()
-                IdempotencyKeyContract.fingerprint(listOf(org,period,journal,prior,sources,stock.second,
+                IdempotencyKeyContract.fingerprint(listOf(org,period,journal,prior,sources,stock.second,serviceBasis.second,
                     currentAsset.snapshot,currentAsset.approvalId,currentAsset.approvalSubjectId,
                     checks.sortedBy {it.code}).joinToString("|"))
             }
