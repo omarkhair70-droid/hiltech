@@ -71,7 +71,7 @@ import kotlinx.serialization.json.Json
 private val deskSources=setOf("AP","AR","AP_REVERSAL")
 private val additiveDeskSources=setOf("SUPPLIER_CREDIT","SUPPLIER_PAYMENT_RETURN","SUPPLIER_PAYMENT_RETURN_CORRECTION",
     "SUPPLIER_CREDIT_REVERSAL","SUPPLIER_DISPATCH_CLEAR_EXPENSE","SUPPLIER_CLAIM_RECOGNITION","SUPPLIER_COMMERCIAL_REFUND",
-    "SUPPLIER_CLAIM_WRITE_OFF","OPENING_BALANCE")
+    "SUPPLIER_CLAIM_WRITE_OFF", "SUPPLIER_COMMERCIAL_REFUND_VOID","OPENING_BALANCE")
 private val expandedDeskSources=deskSources+financeSettlementTypes
 private val employeeDeskSources=expandedDeskSources+financeEmployeeSettlementTypes
 internal val payrollDeskSources=setOf("PAYROLL_ACCRUAL","PAYROLL_PAYMENT","PAYROLL_RETURN","PAYROLL_VOID")
@@ -127,7 +127,7 @@ internal fun financeDeskBalancesMatches(data:FinanceDeskBalancesDto,org:String,p
         data.treasurySources.map{listOf(it.currency,it.accountKind,it.sourceKind,it.category)}.distinct().size==data.treasurySources.size &&
         data.treasurySources.all{s->s.sourceKind in data.includedSources&&s.sourceKind!="OPENING_BALANCE"&&
             s.category in cashFlowCategories && ((s.sourceKind in setOf("FINANCING_RECEIPT","FINANCING_REPAYMENT"))==(s.category=="FINANCING")) &&
-            ((s.sourceKind in setOf("BANK_VOID","PAYROLL_VOID","SUPPLIER_PAYMENT_RETURN_CORRECTION"))==(s.category=="ACCOUNTING_ADJUSTMENT")) &&
+            ((s.sourceKind in setOf("BANK_VOID","PAYROLL_VOID","SUPPLIER_PAYMENT_RETURN_CORRECTION","SUPPLIER_COMMERCIAL_REFUND_VOID"))==(s.category=="ACCOUNTING_ADJUSTMENT")) &&
             amount(s.debits)&&amount(s.credits)&&data.treasury.any{it.currency==s.currency&&it.accountKind==s.accountKind}} &&
         data.cashFlow.map{it.currency}.distinct().size==data.cashFlow.size &&
         data.cashFlow.map{it.currency}.toSet()==data.treasury.map{it.currency}.toSet() &&

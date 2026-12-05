@@ -154,6 +154,11 @@ class FinancePaymentPreflightApiClient(
             json.encodeToString(PostSupplierClaimDto.serializer(), PostSupplierClaimDto(operation)), device)
             .also { check(it.id == id && it.state == "POSTED" && it.journalId != null) }
 
+    internal suspend fun correctSupplierRefund(org: String, journal: String, input: CorrectSupplierRefundDto, device: String): SupplierClaimRowDto =
+        claimCommand(org, "/refunds/${uuid(journal)}/correct", input.operationId,
+            json.encodeToString(CorrectSupplierRefundDto.serializer(), input), device)
+            .also { check(it.action == "VOID_REFUND") }
+
     private suspend fun claimCommand(org: String, suffix: String, operation: String, body: String, device: String): SupplierClaimRowDto =
         api.request(HttpMethod.Post, "/v1/finance/organizations/${uuid(org)}/supplier-commercial-claims$suffix",
             options = HiltechRequestOptions(installationId = device, idempotencyKey = uuid(operation)), requestBody = body,

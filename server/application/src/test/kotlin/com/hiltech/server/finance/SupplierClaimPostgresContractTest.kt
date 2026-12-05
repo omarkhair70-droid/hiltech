@@ -67,15 +67,15 @@ class SupplierClaimPostgresContractTest {
                     true,'SINGLE','FINANCE_SUPPLIER_COMMERCIAL_CLAIM_REVIEWER',?,NULL)
             """,org,at.minusDays(1))
 
-            fun proposal(action: String, account: UUID, amount: Int, bankLine: UUID? = null): Pair<UUID,UUID> {
+            fun proposal(action: String, account: UUID, amount: Int, bankLine: UUID? = null, originalRefund: UUID? = null): Pair<UUID,UUID> {
                 val proposed = UUID.randomUUID()
                 val approval = UUID.randomUUID()
                 db.update("""
                     INSERT INTO finance_supplier_claim_proposal(id,organization_id,operation_id,reversal_id,action,period_id,
                         account_id,bank_line_id,amount,document_reference,document_on,reason,policy_version,reviewer_binding_id,
-                        reviewer_binding_version,prepared_by,prepared_at)
-                    VALUES(?,?,?,?,?,?,?,?,?,'Contract proof',?,'Supported commercial claim',1,?,1,?,?)
-                """,proposed,org,UUID.randomUUID(),reversal,action,period,account,bankLine,amount,day,binding,preparer,at)
+                        reviewer_binding_version,prepared_by,prepared_at,original_refund_id)
+                    VALUES(?,?,?,?,?,?,?,?,?,'Contract proof',?,'Supported commercial claim',1,?,1,?,?,?)
+                """,proposed,org,UUID.randomUUID(),reversal,action,period,account,bankLine,amount,day,binding,preparer,at,originalRefund)
                 db.update("""
                     INSERT INTO approval_request VALUES(?,?,'FINANCE_SUPPLIER_COMMERCIAL_CLAIM','FINANCE_SUPPLIER_COMMERCIAL_CLAIM_REVIEW',
                         ?,1,1,?,'APPROVED',?)
@@ -113,6 +113,25 @@ class SupplierClaimPostgresContractTest {
             assertEquals(1,post(writeOff,proposal("WRITE_OFF",expense,45)))
             assertEquals(listOf(Triple(expense,"DEBIT",45),Triple(receivable,"CREDIT",45)),db.lines(writeOff))
             reject { post(UUID.randomUUID(),proposal("WRITE_OFF",expense,1)) }
+            val correction = UUID.randomUUID()
+            reject { post(correction,proposal("VOID_REFUND",receivable,54,creditLine,refund)) }
+            reject { post(correction,proposal("VOID_REFUND",receivable,55,creditLine,recognition)) }
+            val corrected = proposal("VOID_REFUND",receivable,55,creditLine,refund)
+            reject { post(correction,corrected,reviewer) }
+            assertEquals(1,post(correction,corrected))
+            assertEquals(listOf(Triple(receivable,"DEBIT",55),Triple(bank,"CREDIT",55)),db.lines(correction))
+            reject { post(UUID.randomUUID(),proposal("VOID_REFUND",receivable,55,creditLine,refund)) }
+            db.createStatement().use { st ->
+                st.executeQuery("SELECT available_amount FROM finance_supplier_claim_source").use { rows ->
+                    assertEquals(true,rows.next())
+                    assertEquals(55,rows.getBigDecimal(1).intValueExact())
+                }
+                st.executeQuery("SELECT remaining_credit FROM finance_supplier_payment_return_bank_source").use { rows ->
+                    assertEquals(true,rows.next())
+                    assertEquals(60,rows.getBigDecimal(1).intValueExact())
+                }
+            }
+            assertEquals(1,post(UUID.randomUUID(),proposal("REFUND",bank,55,creditLine)))
             db.createStatement().use { st ->
                 st.executeQuery("SELECT available_amount FROM finance_supplier_claim_source").use { rows ->
                     assertEquals(true,rows.next())
@@ -151,14 +170,14 @@ class SupplierClaimPostgresContractTest {
                 CREATE TRIGGER claim_test_post BEFORE INSERT ON finance_supplier_claim_posted
                     FOR EACH ROW EXECUTE FUNCTION public.guard_supplier_claim_posting();
             """)
-            for (suffix in listOf("journal","line","source","basis")) {
+            for (suffix in listOf("journal","line","source","correction","basis")) {
                 if (suffix=="basis") st.execute("""
                     CREATE TEMP VIEW finance_supplier_payment_return_bank_source AS
-                    SELECT b.*,b.amount-coalesce((SELECT sum(j.amount) FROM finance_supplier_claim_journal j
-                        WHERE j.organization_id=b.organization_id AND j.bank_line_id=b.id AND j.action='REFUND'),0) AS remaining_credit
+                    SELECT b.*,b.amount-coalesce((SELECT sum(CASE WHEN j.action='VOID_REFUND' THEN -j.amount ELSE j.amount END) FROM finance_supplier_claim_journal j
+                        WHERE j.organization_id=b.organization_id AND j.bank_line_id=b.id AND j.action IN ('REFUND','VOID_REFUND')),0) AS remaining_credit
                     FROM finance_bank_statement_intake_line b
                 """)
-                val name = "finance_supplier_claim_$suffix"
+                val name = if(suffix=="correction") "finance_supplier_refund_correction_source" else "finance_supplier_claim_$suffix"
                 val definition = st.executeQuery("SELECT pg_get_viewdef('public.$name'::regclass)").use { row ->
                     row.next()
                     row.getString(1).replace("public.","pg_temp.")

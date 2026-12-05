@@ -38,6 +38,9 @@ internal const val SUPPLIER_COMMERCIAL_CLAIM_REVIEW = "FINANCE_SUPPLIER_COMMERCI
     val bankLineId: String? = null, val amount: String, val documentReference: String, val documentOn: String, val reason: String,
 )
 @Serializable internal data class PostSupplierClaimDto(val operationId: String)
+@Serializable internal data class CorrectSupplierRefundDto(
+    val operationId: String, val periodId: String, val documentReference: String, val documentOn: String, val reason: String,
+)
 @Serializable internal data class SupplierClaimSourceDto(
     val reversalId: String, val supplier: String, val creditReference: String, val currency: String,
     val available: String, val openedOn: String, val recognized: Boolean, val sourceAccount: String,
@@ -52,7 +55,7 @@ internal const val SUPPLIER_COMMERCIAL_CLAIM_REVIEW = "FINANCE_SUPPLIER_COMMERCI
     val id: String, val reversalId: String, val action: String, val supplier: String, val creditReference: String,
     val currency: String, val amount: String, val debitAccount: String, val creditAccount: String,
     val bankReference: String? = null, val period: String, val documentReference: String, val documentOn: String, val reason: String,
-    val state: String, val canPost: Boolean, val journalId: String? = null,
+    val state: String, val canPost: Boolean, val journalId: String? = null, val canCorrect: Boolean = false,
 )
 @Serializable internal data class SupplierClaimPageDto(
     val organizationId: String, val canPrepare: Boolean, val sources: List<SupplierClaimSourceDto>,
@@ -129,6 +132,12 @@ private fun SupplierClaimRegister(
                 { selected = it }, allowKnownReference = false, enabled = editable)
             current.rows.singleOrNull { it.id == selected }?.let { row ->
                 ClaimTerms(row)
+                val refund = row.journalId
+                if (row.canCorrect && refund!=null) key(refund) {
+                    RefundCorrectionForm(current.periods,editable,newOperation) { input ->
+                        submit { api.correctSupplierRefund(org,refund,input,device) }
+                    }
+                }
                 if (row.canPost) OutlinedButton(enabled = editable, onClick = {
                     val operation = newOperation()
                     submit { api.postSupplierClaim(org, row.id, operation, device) }
@@ -214,6 +223,30 @@ private fun ClaimTermsDraft(
 }
 
 @Composable
+private fun RefundCorrectionForm(
+    periods: List<SupplierCreditPeriodDto>, editable: Boolean, newOperation: () -> String, submit: (CorrectSupplierRefundDto) -> Unit,
+) {
+    var open by remember { mutableStateOf(false) }
+    OutlinedButton(enabled=editable,onClick={open=!open}) { Text(hiltechText("تصحيح مطابقة رد المورد","Correct supplier refund match")) }
+    if (!open) return
+    var periodId by remember { mutableStateOf("") }
+    var date by remember { mutableStateOf("") }
+    var reference by remember { mutableStateOf("") }
+    var reason by remember { mutableStateOf("") }
+    val period = periods.singleOrNull { it.id==periodId }
+    HiltechRecordPicker(hiltechText("الفترة المفتوحة","Open fiscal period"),periodId,
+        periods.map { HiltechRecordChoice(it.id,"${it.from} – ${it.through}") },
+        {periodId=it},allowKnownReference=false,enabled=editable)
+    HiltechDateField(hiltechText("تاريخ مستند التصحيح","Correction document date"),date,{date=it},optional=false,enabled=editable)
+    ClaimField(hiltechText("مرجع التصحيح","Correction reference"),reference,{reference=it},180,editable)
+    ClaimField(hiltechText("سبب خطأ المطابقة","Reason for correcting the match"),reason,{reason=it},500,editable)
+    OutlinedButton(enabled=editable && period!=null && date>=period.from && date<=period.through &&
+        reference.trim().length>=3 && reason.trim().length>=8, onClick={
+            submit(CorrectSupplierRefundDto(newOperation(),periodId,reference.trim(),date,reason.trim()))
+        }) { Text(hiltechText("إرسال التصحيح للاعتماد","Send correction for approval")) }
+}
+
+@Composable
 private fun ClaimTerms(row: SupplierClaimRowDto) {
     HiltechKeyValue(hiltechText("الإجراء", "Action"), claimActionLabel(row.action))
     HiltechKeyValue(hiltechText("الإشعار الأصلي", "Original credit"), "${row.supplier} · ${row.creditReference}")
@@ -238,6 +271,7 @@ private fun claimActionLabel(action: String) = when (action) {
     "RECOGNIZE" -> hiltechText("إثبات مستحق من المورد", "Recognize supplier receivable")
     "REFUND" -> hiltechText("مطابقة رد من المورد", "Match supplier refund")
     "WRITE_OFF" -> hiltechText("شطب مبلغ مستحق", "Write off receivable")
+    "VOID_REFUND" -> hiltechText("عكس مطابقة رد المورد", "Reverse supplier refund match")
     else -> hiltechText("إجراء غير متاح", "Unavailable action")
 }
 
