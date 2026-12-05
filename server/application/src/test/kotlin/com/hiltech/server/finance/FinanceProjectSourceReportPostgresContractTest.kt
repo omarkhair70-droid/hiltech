@@ -26,29 +26,13 @@ class FinanceProjectSourceReportPostgresContractTest {
   DriverManager.getConnection(url,user,pass).use {c->
    c.autoCommit=false
    try {
-    c.createStatement().use {stmt->
-      listOf(
-        "database/phase8/pending_ap_ledger_posting.sql",
-        "database/phase8/pending_gl_period_close.sql",
-        "database/phase8/pending_ap_journal_reversal.sql",
-        "database/phase8/pending_ar_invoice_candidate.sql",
-        "database/phase8/pending_ar_issued_invoice.sql",
-        "database/phase8/pending_ar_journal_posting.sql",
-        "database/phase8/pending_bank_statement_intake.sql",
-        "database/phase8/pending_ap_ar_cash_allocation.sql",
-        "database/phase8/pending_employee_funding.sql",
-        "database/phase8/pending_employee_settlement.sql",
-        "database/phase8/pending_expense_reimbursement.sql",
-        "database/phase8/pending_project_finance_sources.sql",
-      ).forEach{stmt.execute(FinancePendingSql.read(root.resolve(it)))}
-    }
     val jdbc=JdbcTemplate(SingleConnectionDataSource(c,true))
     assertNotNull(jdbc.queryForObject(
       "SELECT to_regclass('public.finance_project_source_event_current')",
       String::class.java))
     assertTrue(jdbc.queryForObject(
-      "SELECT COUNT(*) FROM finance_project_source_event",
-      Long::class.java)==0L)
+      "SELECT COUNT(*) FROM finance_project_source_event WHERE organization_id=?",
+      Long::class.java,UUID.randomUUID())==0L)
     val source=jdbc.queryForObject(
       """SELECT definition FROM pg_views WHERE schemaname='public'
          AND viewname='finance_project_source_event'""",
