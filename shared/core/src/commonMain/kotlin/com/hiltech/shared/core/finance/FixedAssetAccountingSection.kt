@@ -54,6 +54,10 @@ internal const val FIXED_ASSET_ACCOUNTING_REVIEW = "FINANCE_ASSET_ACCOUNTING"
     val currency: String? = null, val retiredOn: String? = null,
 )
 
+@Serializable internal data class AssetOpeningContraDto(
+    val journalId: String, val line: Int, val accountId: String, val amount: String, val currency: String,
+)
+
 @Serializable internal data class AssetAccountingRowDto(
     val id: String, val assetCode: String, val assetName: String, val ownership: String, val action: String,
     val effectiveOn: String, val documentReference: String, val reason: String, val currency: String, val gross: String,
@@ -62,16 +66,19 @@ internal const val FIXED_ASSET_ACCOUNTING_REVIEW = "FINANCE_ASSET_ACCOUNTING"
     val canPost: Boolean, val journalId: String? = null,
     val assetId: String? = null, val originalDepreciationId: String? = null,
     val canRequestDepreciationReversal: Boolean = false,
+    val openingContraLine: Int? = null, val openingAccumulated: String? = null,
 )
 
 @Serializable internal data class AssetAccountingPageDto(
     val canPrepare: Boolean, val assets: List<AssetAccountingChoiceDto>, val costSources: List<AssetAccountingCostDto>,
     val accounts: List<SupplierClaimAccountDto>, val periods: List<SupplierCreditPeriodDto>, val rows: List<AssetAccountingRowDto>,
+    val openingContraSources: List<AssetOpeningContraDto> = emptyList(),
 )
 
 @Serializable internal data class AssetCapitalizationDto(
     val sourceKind: String, val journalId: String, val sourceLine: Int, val costAccountId: String,
     val contraAccountId: String, val depreciationAccountId: String, val retirementAccountId: String, val residualAmount: String,
+    val openingGrossAmount: String? = null, val openingContraLine: Int? = null, val openingAccumulatedAmount: String? = null,
 )
 
 @Serializable internal data class AssetAccountingDraftDto(
@@ -89,6 +96,14 @@ private data class AssetRegisterCommand(
 
 @Composable
 internal fun FixedAssetAccountingSection(
+    api: FinancePaymentPreflightApiClient, org: String, installation: String, newOperation: () -> String,
+    reauthenticate: () -> Unit,
+) = key(api,org,installation) {
+    FixedAssetRegister(api,org,installation,newOperation,reauthenticate)
+}
+
+@Composable
+private fun FixedAssetRegister(
     api: FinancePaymentPreflightApiClient, org: String, installation: String, newOperation: () -> String,
     reauthenticate: () -> Unit,
 ) {
@@ -273,6 +288,12 @@ private fun AssetTreatmentFields(
     var reason by remember { mutableStateOf("") }
     val cost = page.costSources.singleOrNull { it.key==journal }
     val period = page.periods.singleOrNull { it.id==periodId }
+    var openingGross by remember(journal) { mutableStateOf("") }
+    var openingLine by remember(journal,contraId) { mutableStateOf("") }
+    var openingAccumulated by remember(journal,contraId,openingLine) { mutableStateOf("") }
+    val opening = cost?.kind=="OPENING"
+    val openingLines = page.openingContraSources.filter { it.journalId==cost?.journalId && it.accountId==contraId }
+    val openingCredit = openingLines.singleOrNull { it.line.toString()==openingLine }
     Text(assetAction(action),style=MaterialTheme.typography.titleMedium)
     HiltechKeyValue(hiltechText("الملكية المسجلة","Recorded ownership"),asset.ownership)
     if (capitalize) {
@@ -287,6 +308,24 @@ private fun AssetTreatmentFields(
             AssetAccountPicker(hiltechText("مصروف الإهلاك","Depreciation expense"),depreciationId,depreciationAccounts,{depreciationId=it},editable)
             AssetAccountPicker(hiltechText("خسارة الاستبعاد","Disposal loss"),retirementId,depreciationAccounts,{retirementId=it},editable)
             AssetField(hiltechText("القيمة المتبقية المعتمدة","Approved residual value"),residual,{residual=it},25,editable)
+            if (opening) {
+                HorizontalDivider()
+                Text(hiltechText("ربط بالأرصدة الافتتاحية","Link cutover balances"),style=MaterialTheme.typography.titleSmall)
+                HiltechKeyValue(hiltechText("رصيد التكلفة المتاح للتخصيص","Available gross cost"),"${entry.amount} ${entry.currency}")
+                AssetField(hiltechText("التكلفة الإجمالية للأصل من الكشف","Asset gross cost from the schedule"),
+                    openingGross,{openingGross=it},25,editable)
+                HiltechRecordPicker(hiltechText("الإهلاك قبل الافتتاح","Depreciation before cutover"),openingLine,
+                    listOf(HiltechRecordChoice("none",hiltechText("لا يوجد إهلاك سابق","No prior depreciation"))) +
+                        openingLines.map { HiltechRecordChoice(it.line.toString(),
+                            hiltechText("بند دائن","Credit line")+" ${it.line}"," ${it.amount} ${it.currency}") },
+                    {openingLine=it},allowKnownReference=false,enabled=editable)
+                if (openingCredit!=null) {
+                    HiltechKeyValue(hiltechText("مجمع الإهلاك المتاح للتخصيص","Available accumulated depreciation"),
+                        "${openingCredit.amount} ${openingCredit.currency}")
+                    AssetField(hiltechText("مجمع إهلاك الأصل من الكشف","Asset accumulated depreciation from the schedule"),
+                        openingAccumulated,{openingAccumulated=it},25,editable)
+                }
+            }
         }
     } else {
         HiltechKeyValue(hiltechText("تكلفة الأصل","Gross cost"),"${asset.gross} ${asset.currency}")
@@ -306,11 +345,15 @@ private fun AssetTreatmentFields(
         listOf(contraId,depreciationId,retirementId).all { id ->
             page.accounts.any { it.id==id && (it.currency==null || it.currency==source.currency) }
         } && residual.trim().matches(Regex("[0-9]{1,18}(\\.[0-9]{1,6})?")) }
+    val eligibleOpening = !opening || (settlementCanonicalAmount(openingGross.trim())!=null &&
+        (openingLine=="none" || openingCredit!=null && settlementCanonicalAmount(openingAccumulated.trim())!=null))
     val eligible = period!=null && effectiveOn in period.from..period.through &&
-        (!capitalize || eligibleCost!=null) && (!depreciate || settlementCanonicalAmount(depreciation.trim())!=null)
+        (!capitalize || eligibleCost!=null && eligibleOpening) && (!depreciate || settlementCanonicalAmount(depreciation.trim())!=null)
     OutlinedButton(enabled=editable && eligible && reference.trim().length>=3 && reason.trim().length>=8,onClick={
         val treatment = eligibleCost?.let {
-            AssetCapitalizationDto(it.kind,it.journalId,it.line,it.accountId,contraId,depreciationId,retirementId,residual.trim())
+            AssetCapitalizationDto(it.kind,it.journalId,it.line,it.accountId,contraId,depreciationId,retirementId,residual.trim(),
+                openingGross.trim().takeIf { opening },openingCredit?.line,
+                openingAccumulated.trim().takeIf { openingCredit!=null })
         }
         prepare(AssetAccountingDraftDto(newOperation(),asset.id,periodId,action,effectiveOn,reference.trim(),reason.trim(),
             treatment,depreciation.trim().takeIf{depreciate}))
@@ -357,7 +400,9 @@ private fun AssetAccountingTerms(row: AssetAccountingRowDto) {
             add(label to "$it ${row.currency}")
         }
         add(hiltechText("التكلفة الإجمالية","Gross cost") to "${row.gross} ${row.currency}")
-        add(hiltechText("مجمع الإهلاك قبل المعالجة","Accumulated before treatment") to "${row.accumulated} ${row.currency}")
+        val accumulatedLabel = if (row.openingContraLine!=null) hiltechText("مجمع إهلاك الافتتاح","Opening accumulated depreciation")
+            else hiltechText("مجمع الإهلاك قبل المعالجة","Accumulated before treatment")
+        add(accumulatedLabel to "${row.accumulated} ${row.currency}")
         row.residual?.let { add(hiltechText("القيمة المتبقية","Residual value") to "$it ${row.currency}") }
     })
     HorizontalDivider()
@@ -366,6 +411,7 @@ private fun AssetAccountingTerms(row: AssetAccountingRowDto) {
         add(hiltechText("الملكية","Ownership") to row.ownership)
         row.originalDepreciationId?.let { add(hiltechText("قيد الإهلاك الأصلي","Original depreciation journal") to it) }
         row.source?.let { add(hiltechText("قيد إثبات التكلفة","Original cost journal") to it) }
+        row.openingContraLine?.let { add(hiltechText("بند دائن في نفس قيد الافتتاح","Credit line in the same opening journal") to it.toString()) }
         if (row.action!="DEPRECIATE") add(hiltechText("حساب الأصل","Asset cost account") to row.cost)
         add(hiltechText("حساب مجمع الإهلاك","Accumulated depreciation") to row.contra)
         if (row.action!="DERECOGNIZE") add(hiltechText("حساب مصروف الإهلاك","Depreciation expense") to row.expense)

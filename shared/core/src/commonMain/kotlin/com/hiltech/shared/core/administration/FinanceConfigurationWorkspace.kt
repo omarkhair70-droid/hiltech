@@ -54,6 +54,7 @@ import kotlinx.serialization.json.Json
     "EXPENSE" -> hiltechText("مصروفات","Expenses")
     "INVENTORY_ASSET" -> hiltechText("أصول المخزون","Inventory assets")
     "FIXED_ASSET" -> hiltechText("أصول ثابتة","Fixed assets")
+    "ACCUMULATED_DEPRECIATION" -> hiltechText("مجمع الإهلاك","Accumulated depreciation")
     "TAX_RECOVERABLE" -> hiltechText("ضرائب قابلة للاسترداد","Recoverable taxes")
     "TAX_PAYABLE" -> hiltechText("ضرائب مستحقة","Tax payable")
     "ACCUMULATED_DEPRECIATION" -> hiltechText("مجمع الإهلاك", "Accumulated depreciation")
@@ -407,11 +408,14 @@ private fun FinanceOpeningSection(org:String,client:FinanceConfigurationApiClien
                     val employeeControl=account?.accountKind in openingEmployeeKinds
                     val payrollControl=account?.accountKind=="PAYROLL_PAYABLE"
                     val loanControl=account?.requiresLoanSchedule==true
+                    val assetContra=account?.accountKind=="ACCUMULATED_DEPRECIATION"
                     if(choices.isNotEmpty()&&lines.size<32) {
                         HiltechRecordPicker(hiltechText("الحساب المعتمد","Approved account"),accountId,
                             choices.map{HiltechRecordChoice(it.id,it.name,it.code)},onChange={id->
                                 accountId=id;val picked=choices.singleOrNull{it.id==id}
-                                side=picked?.bankSide?:if(picked?.requiresLoanSchedule==true||picked?.accountKind in setOf("SUPPLIER_PAYABLE","PAYROLL_PAYABLE"))"CREDIT" else "DEBIT";amount=picked?.bankAmount.orEmpty()
+                                side=picked?.bankSide?:if(picked?.requiresLoanSchedule==true||
+                                    picked?.accountKind in setOf("SUPPLIER_PAYABLE","PAYROLL_PAYABLE","ACCUMULATED_DEPRECIATION"))"CREDIT" else "DEBIT"
+                                amount=picked?.bankAmount.orEmpty()
                                 reference=if(picked?.bankStatementId!=null)"APPROVED BANK STATEMENT" else ""
                             },allowKnownReference=false,enabled=editable)
                         if(loanControl&&first!=null){
@@ -488,7 +492,9 @@ private fun FinanceOpeningSection(org:String,client:FinanceConfigurationApiClien
                             }
                             HiltechKeyValue(hiltechText("إجمالي المستحقات","Obligation total"),openingObligationTotal(obligations).orEmpty()+" "+currency)
                         } else if(account?.bankStatementId==null) {
-                            Row(horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+                            if (assetContra) {
+                                Text(hiltechText("دائن · مجمع الإهلاك من كشف الأصول المعتمد","Credit · accumulated depreciation from the approved asset schedule"))
+                            } else Row(horizontalArrangement=Arrangement.spacedBy(6.dp)) {
                                 listOf("DEBIT","CREDIT").forEach{s->FilterChip(selected=side==s,enabled=editable,onClick={side=s},
                                     label={Text(if(s=="DEBIT")hiltechText("مدين","Debit")else hiltechText("دائن","Credit"))})}
                             }
@@ -496,7 +502,7 @@ private fun FinanceOpeningSection(org:String,client:FinanceConfigurationApiClien
                         } else HiltechKeyValue(hiltechText("رصيد البنك المؤيد","Evidenced bank opening"),
                             (if(side=="DEBIT")hiltechText("مدين: ","Debit: ")else hiltechText("دائن: ","Credit: "))+amount+" "+currency)
                         SetupField(hiltechText("مرجع إثبات البند","Line source reference"),reference,editable){reference=it.take(240)}
-                        val line=FinanceOpeningLineDto(accountId,if(loanControl)"CREDIT" else side,when{
+                        val line=FinanceOpeningLineDto(accountId,if(loanControl||assetContra)"CREDIT" else side,when{
                             loanControl->openingLoanTotal(loanObligations).orEmpty()
                             (employeeControl||payrollControl)->openingEmployeeTotal(employeeObligations).orEmpty()
                             inventory->openingStockTotal(stockValues).orEmpty()

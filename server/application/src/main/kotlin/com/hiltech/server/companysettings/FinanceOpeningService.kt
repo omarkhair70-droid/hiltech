@@ -167,7 +167,8 @@ class FinanceOpeningService @org.springframework.beans.factory.annotation.Autowi
                       AND x.account_id=b.account_id AND x.currency=b.currency AND x.date_start=b.date_start)=1
             ) s ON a.account_kind='BANK_ASSET'
             WHERE a.organization_id=? AND a.state='APPROVED' AND (a.currency IS NULL OR a.currency=?)
-            AND a.account_kind IN('FIXED_ASSET','OTHER_ASSET','OTHER_LIABILITY','EQUITY','BANK_ASSET','CUSTOMER_RECEIVABLE','SUPPLIER_PAYABLE','INVENTORY_ASSET','EMPLOYEE_ADVANCE_ASSET','EMPLOYEE_IMPREST_ASSET','PAYROLL_PAYABLE')
+            AND a.account_kind IN('FIXED_ASSET','ACCUMULATED_DEPRECIATION','OTHER_ASSET','OTHER_LIABILITY','EQUITY','BANK_ASSET',
+                'CUSTOMER_RECEIVABLE','SUPPLIER_PAYABLE','INVENTORY_ASSET','EMPLOYEE_ADVANCE_ASSET','EMPLOYEE_IMPREST_ASSET','PAYROLL_PAYABLE')
             AND (a.account_kind<>'BANK_ASSET' OR s.id IS NOT NULL)
             ORDER BY a.account_code,a.id LIMIT 101
         """.trimIndent(),{r,_->

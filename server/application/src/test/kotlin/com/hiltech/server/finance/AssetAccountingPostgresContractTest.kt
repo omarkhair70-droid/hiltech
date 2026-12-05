@@ -28,7 +28,10 @@ class AssetAccountingPostgresContractTest {
             val org = UUID.randomUUID()
             val asset = UUID.randomUUID()
             val secondAsset = UUID.randomUUID()
+            val thirdAsset = UUID.randomUUID()
+            val fourthAsset = UUID.randomUUID()
             val source = UUID.randomUUID()
+            val opening = UUID.randomUUID()
             val period = UUID.randomUUID()
             val cost = UUID.randomUUID()
             val contra = UUID.randomUUID()
@@ -40,9 +43,14 @@ class AssetAccountingPostgresContractTest {
             val binding = UUID.randomUUID()
             val now = OffsetDateTime.parse("2026-12-02T12:00:00Z")
             val date = now.toLocalDate()
-            db.change("INSERT INTO asset VALUES(?,?,'ACTIVE'),(?,?,'ACTIVE')",asset,org,secondAsset,org)
+            db.change("INSERT INTO asset VALUES(?,?,'ACTIVE'),(?,?,'ACTIVE'),(?,?,'ACTIVE'),(?,?,'ACTIVE')",
+                asset,org,secondAsset,org,thirdAsset,org,fourthAsset,org)
             db.change("INSERT INTO finance_ap_posted_journal VALUES(?,?)",source,org)
             db.change("INSERT INTO finance_asset_cost_source VALUES(?,'AP',?,1,?,100,'EGP',?,?)",org,source,cost,now.minusDays(5),source)
+            db.change("INSERT INTO finance_gl_opening_journal VALUES(?,?,'EGP')",opening,org)
+            db.change("INSERT INTO finance_gl_opening_journal_line VALUES(?,?,2,?,'CREDIT',40)",org,opening,contra)
+            db.change("INSERT INTO finance_asset_cost_source VALUES(?,'OPENING',?,1,?,100,'EGP',?,?)",
+                org,opening,cost,now.minusDays(5),opening)
             db.change("INSERT INTO finance_gl_period VALUES(?,?,?,?,'OPEN','Asset proof period',?)",period,org,date.minusDays(1),date.plusDays(7),now)
             for ((id,kind) in listOf(cost to "FIXED_ASSET",contra to "ACCUMULATED_DEPRECIATION",expense to "EXPENSE",disposalLoss to "EXPENSE")) {
                 db.change("INSERT INTO finance_gl_account VALUES(?,?,?,'APPROVED','EGP')",id,org,kind)
@@ -56,7 +64,8 @@ class AssetAccountingPostgresContractTest {
             """,org,now.minusDays(1))
 
             fun proposal(action: String, amount: Int? = null, assetId: UUID = asset, residual: Int = 10,
-                         original: UUID? = null): Pair<UUID,UUID> {
+                         original: UUID? = null, openingGross: Int? = null, openingContra: Int? = null,
+                         openingCreditLine: Int = 2, fromOpening: Boolean = openingGross!=null): Pair<UUID,UUID> {
                 val id = UUID.randomUUID()
                 val approval = UUID.randomUUID()
                 val capitalization = action=="CAPITALIZE"
@@ -64,11 +73,14 @@ class AssetAccountingPostgresContractTest {
                     INSERT INTO finance_asset_accounting_proposal(id,organization_id,operation_id,asset_id,period_id,action,effective_on,
                         source_kind,source_journal_id,source_line_number,cost_account_id,contra_account_id,depreciation_account_id,
                         retirement_account_id,residual_amount,depreciation_amount,document_reference,reason,policy_version,
-                        reviewer_binding_id,reviewer_binding_version,prepared_by,prepared_at,original_depreciation_id)
-                    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'Asset policy proof','Verified fixed asset treatment',1,?,1,?,?,?)
-                """,id,org,UUID.randomUUID(),assetId,period,action,date,"AP".takeIf{capitalization},source.takeIf{capitalization},
+                        reviewer_binding_id,reviewer_binding_version,prepared_by,prepared_at,original_depreciation_id,
+                        opening_gross_amount,opening_contra_line_number,opening_accumulated_amount)
+                    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'Asset policy proof','Verified fixed asset treatment',1,?,1,?,?,?,?,?,?)
+                """,id,org,UUID.randomUUID(),assetId,period,action,date,
+                    (if(fromOpening) "OPENING" else "AP").takeIf{capitalization},(if(fromOpening) opening else source).takeIf{capitalization},
                     1.takeIf{capitalization},cost.takeIf{capitalization},contra.takeIf{capitalization},expense.takeIf{capitalization},
-                    disposalLoss.takeIf{capitalization},residual.takeIf{capitalization},amount,binding,preparer,now,original)
+                    disposalLoss.takeIf{capitalization},residual.takeIf{capitalization},amount,binding,preparer,now,original,
+                    openingGross,openingCreditLine.takeIf { openingContra!=null },openingContra)
                 db.change("""
                     INSERT INTO approval_request VALUES(?,?,'FINANCE_ASSET_ACCOUNTING','FINANCE_ASSET_ACCOUNTING_REVIEW',
                         ?,1,1,?,'APPROVED',?)
@@ -129,6 +141,26 @@ class AssetAccountingPostgresContractTest {
             assertEquals(listOf(Triple(contra,"DEBIT",25),Triple(disposalLoss,"DEBIT",75),Triple(cost,"CREDIT",100)),db.lines(retirement))
             reject { post(proposal("DERECOGNIZE")) }
             reject { post(proposal("DEPR_REVERSAL",original=replacement)) }
+
+            reject { post(proposal("CAPITALIZE",assetId=secondAsset,fromOpening=true)) }
+            reject { post(proposal("CAPITALIZE",assetId=secondAsset,openingGross=60,openingContra=20,openingCreditLine=1)) }
+            val cutover = proposal("CAPITALIZE",assetId=secondAsset,openingGross=60,openingContra=25)
+            reject { post(cutover,actor=preparer) }
+            val openingBinding = UUID.randomUUID()
+            assertEquals(1,post(cutover,openingBinding))
+            assertEquals(emptyList<Triple<UUID,String,Int>>(),db.lines(openingBinding))
+            assertEquals(listOf(60,25),db.assetBasis(secondAsset))
+            reject { post(proposal("CAPITALIZE",assetId=thirdAsset,openingGross=41,openingContra=15)) }
+            reject { post(proposal("CAPITALIZE",assetId=thirdAsset,openingGross=40,openingContra=16)) }
+            assertEquals(1,post(proposal("CAPITALIZE",assetId=thirdAsset,openingGross=40,openingContra=15)))
+            assertEquals(listOf(40,15),db.assetBasis(thirdAsset))
+            assertEquals(listOf("DEBIT:100","CREDIT:40"),db.openingAllocations(opening))
+            reject { post(proposal("CAPITALIZE",assetId=fourthAsset,openingGross=1,residual=0)) }
+            reject { post(proposal("DEPRECIATE",26,assetId=secondAsset)) }
+            val afterOpening = UUID.randomUUID()
+            assertEquals(1,post(proposal("DEPRECIATE",15,assetId=secondAsset),afterOpening))
+            assertEquals(listOf(Triple(expense,"DEBIT",15),Triple(contra,"CREDIT",15)),db.lines(afterOpening))
+            assertEquals(listOf(60,40),db.assetBasis(secondAsset))
         }
     }
 
@@ -137,6 +169,9 @@ class AssetAccountingPostgresContractTest {
             st.execute("""
                 CREATE TEMP TABLE asset(id uuid,organization_id uuid,lifecycle_state text);
                 CREATE TEMP TABLE finance_ap_posted_journal(id uuid,organization_id uuid);
+                CREATE TEMP TABLE finance_gl_opening_journal(id uuid,organization_id uuid,currency text);
+                CREATE TEMP TABLE finance_gl_opening_journal_line(organization_id uuid,journal_id uuid,
+                    line_number int,gl_account_id uuid,side text,amount numeric);
                 CREATE TEMP TABLE finance_asset_cost_source (LIKE public.finance_asset_cost_source);
                 CREATE TEMP TABLE finance_gl_period (LIKE public.finance_gl_period);
                 CREATE TEMP TABLE finance_gl_period_close(organization_id uuid,period_id uuid);
@@ -156,8 +191,8 @@ class AssetAccountingPostgresContractTest {
                 CREATE TRIGGER asset_test_post BEFORE INSERT ON finance_asset_accounting_posted
                     FOR EACH ROW EXECUTE FUNCTION public.guard_finance_asset_accounting_posting();
             """)
-            for (suffix in listOf("history","basis","ready","line")) {
-                val view = "finance_asset_accounting_$suffix"
+            for (view in listOf("finance_asset_opening_contra_source","finance_asset_accounting_history",
+                "finance_asset_opening_allocation","finance_asset_accounting_basis","finance_asset_accounting_ready","finance_asset_accounting_line")) {
                 val definition = st.executeQuery("SELECT pg_get_viewdef('public.$view'::regclass)").use {
                     it.next()
                     it.getString(1)
@@ -166,6 +201,18 @@ class AssetAccountingPostgresContractTest {
             }
         }
     }
+
+    private fun Connection.assetBasis(asset: UUID) =
+        prepareStatement("SELECT gross_amount,accumulated FROM finance_asset_accounting_basis WHERE asset_id=?").use { q ->
+            q.setObject(1,asset)
+            q.executeQuery().use { r -> check(r.next()); listOf(r.getInt(1),r.getInt(2)) }
+        }
+
+    private fun Connection.openingAllocations(journal: UUID) =
+        prepareStatement("SELECT side,amount FROM finance_asset_opening_allocation WHERE journal_id=? ORDER BY line_number").use { q ->
+            q.setObject(1,journal)
+            q.executeQuery().use { r -> buildList { while (r.next()) add("${r.getString(1)}:${r.getInt(2)}") } }
+        }
 
     private fun Connection.change(sql: String,vararg args: Any?): Int = prepareStatement(sql).use { statement ->
         args.forEachIndexed { index,value -> statement.setObject(index+1,value) }
