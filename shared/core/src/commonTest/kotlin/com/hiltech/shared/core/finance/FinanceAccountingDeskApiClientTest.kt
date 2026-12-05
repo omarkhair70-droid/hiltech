@@ -36,7 +36,7 @@ class FinanceAccountingDeskApiClientTest {
     }
 
     @Test
-    fun postedSupplierClaimNavigationAcceptsOnlyTheExactSource() = runBlocking {
+    fun postedSupplierClaimNavigationAcceptsOnlyTheExactSource() = runBlocking<Unit> {
         val posted = SupplierClaimRowDto(
             id = account, reversalId = period, action = "REFUND", supplier = "Test supplier",
             creditReference = "CN-001", currency = "EGP", amount = "55",
