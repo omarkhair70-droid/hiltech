@@ -1,8 +1,13 @@
 package com.hiltech.shared.core.finance
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.material3.Button
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -26,6 +31,8 @@ import com.hiltech.shared.core.design.HiltechKeyValue
 import com.hiltech.shared.core.design.HiltechPanel
 import com.hiltech.shared.core.design.HiltechRecordChoice
 import com.hiltech.shared.core.design.HiltechRecordPicker
+import com.hiltech.shared.core.design.HiltechStateTag
+import com.hiltech.shared.core.design.HiltechStateTone
 import com.hiltech.shared.core.design.hiltechText
 import com.hiltech.shared.core.network.HiltechApiException
 import kotlinx.coroutines.CancellationException
@@ -137,11 +144,17 @@ internal fun FixedAssetAccountingSection(
         }
     }
 
-    HiltechPanel {
+    HiltechPanel(Modifier.fillMaxWidth()) {
         Text(hiltechText("سجل الأصول الثابتة","Fixed asset register"),style=MaterialTheme.typography.titleLarge)
-        AssetField(hiltechText("رمز أو اسم الأصل","Asset code or name"),assetSearch,{assetSearch=it},100,!busy && command==null)
-        AssetField(hiltechText("مرجع فاتورة الشراء أو قيد الافتتاح","Purchase invoice or opening reference"),
-            journalSearch,{journalSearch=it},100,!busy && command==null)
+        AssetColumns(
+            first = {
+                AssetField(hiltechText("رمز أو اسم الأصل","Asset code or name"),assetSearch,{assetSearch=it},100,!busy && command==null)
+            },
+            second = {
+                AssetField(hiltechText("مرجع فاتورة الشراء أو قيد الافتتاح","Purchase invoice or opening reference"),
+                    journalSearch,{journalSearch=it},100,!busy && command==null)
+            },
+        )
         OutlinedButton(enabled=!busy && command==null,onClick={
             filter=assetSearch.trim() to journalSearch.trim()
             revision++
@@ -158,7 +171,7 @@ internal fun FixedAssetAccountingSection(
         }
     }
     page?.let { current ->
-        if (current.canPrepare) HiltechPanel {
+        if (current.canPrepare) HiltechPanel(Modifier.fillMaxWidth()) {
             key(filter,revision) {
                 AssetAccountingForm(current,!busy && command==null,newOperation) { send(AssetRegisterCommand(draft=it)) }
             }
@@ -168,12 +181,14 @@ internal fun FixedAssetAccountingSection(
         }
         if (current.rows.isEmpty() && !busy) Text(hiltechText("لا توجد معاملات مطابقة.","No matching treatments."))
         current.rows.forEach { row ->
-            key(row.id) { HiltechPanel {
-                AssetAccountingTerms(row)
-                if (row.canPost) OutlinedButton(enabled=!busy && command==null,onClick={
-                    send(AssetRegisterCommand(proposal=row.id,postingOperation=newOperation()))
-                }) { Text(hiltechText("ترحيل المعالجة المعتمدة","Post approved treatment")) }
-            } }
+            key(row.id) {
+                HiltechPanel(Modifier.fillMaxWidth()) {
+                    AssetAccountingTerms(row)
+                    if (row.canPost) Button(enabled=!busy && command==null,onClick={
+                        send(AssetRegisterCommand(proposal=row.id,postingOperation=newOperation()))
+                    }) { Text(hiltechText("ترحيل المعالجة المعتمدة","Post approved treatment")) }
+                }
+            }
         }
     }
 }
@@ -258,26 +273,69 @@ private fun AssetTreatmentFields(
 }
 
 @Composable
+private fun AssetColumns(first: @Composable () -> Unit, second: @Composable () -> Unit) {
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        if (maxWidth>=600.dp) {
+            Row(horizontalArrangement=Arrangement.spacedBy(16.dp)) {
+                Column(Modifier.weight(1f)) { first() }
+                Column(Modifier.weight(1f)) { second() }
+            }
+        } else {
+            Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                first()
+                second()
+            }
+        }
+    }
+}
+
+@Composable
 private fun AssetAccountingTerms(row: AssetAccountingRowDto) {
-    Text("${row.assetCode} · ${row.assetName}",style=MaterialTheme.typography.titleMedium)
-    HiltechKeyValue(assetAction(row.action),row.effectiveOn)
-    HiltechKeyValue(hiltechText("الملكية","Ownership"),row.ownership)
-    HiltechKeyValue(hiltechText("التكلفة الإجمالية","Gross cost"),"${row.gross} ${row.currency}")
-    HiltechKeyValue(hiltechText("مجمع الإهلاك قبل المعالجة","Accumulated before treatment"),"${row.accumulated} ${row.currency}")
-    row.residual?.let { HiltechKeyValue(hiltechText("القيمة المتبقية","Residual value"),"$it ${row.currency}") }
-    row.amount?.let { HiltechKeyValue(hiltechText("مصروف المعالجة","Treatment expense"),"$it ${row.currency}") }
-    row.source?.let { HiltechKeyValue(hiltechText("قيد إثبات التكلفة","Original cost journal"),it) }
-    HiltechKeyValue(hiltechText("حساب الأصل","Asset cost account"),row.cost)
-    HiltechKeyValue(hiltechText("حساب مجمع الإهلاك","Accumulated depreciation"),row.contra)
-    HiltechKeyValue(hiltechText("حساب مصروف الإهلاك","Depreciation expense"),row.expense)
-    HiltechKeyValue(hiltechText("حساب خسارة الاستبعاد","Disposal loss"),row.retirementExpense)
-    HiltechKeyValue(hiltechText("مرجع","Reference"),row.documentReference)
+    AssetColumns(
+        first = {
+            Text("${row.assetCode} · ${row.assetName}",style=MaterialTheme.typography.titleMedium)
+            Text("${assetAction(row.action)} · ${row.effectiveOn}",style=MaterialTheme.typography.bodyMedium)
+        },
+        second = {
+            when(row.state) {
+                "POSTED" -> HiltechStateTag(hiltechText("مُرحّلة","Posted"),HiltechStateTone.CURRENT)
+                "PENDING" -> HiltechStateTag(hiltechText("بانتظار الاعتماد","Awaiting approval"),HiltechStateTone.ATTENTION)
+                "APPROVED" -> HiltechStateTag(hiltechText("معتمدة","Approved"),HiltechStateTone.CURRENT)
+                "REJECTED" -> HiltechStateTag(hiltechText("مرفوضة","Rejected"),HiltechStateTone.BLOCKED)
+            }
+        },
+    )
+    AssetFacts(buildList {
+        row.amount?.let { add(hiltechText("مصروف المعالجة","Treatment expense") to "$it ${row.currency}") }
+        add(hiltechText("التكلفة الإجمالية","Gross cost") to "${row.gross} ${row.currency}")
+        add(hiltechText("مجمع الإهلاك قبل المعالجة","Accumulated before treatment") to "${row.accumulated} ${row.currency}")
+        row.residual?.let { add(hiltechText("القيمة المتبقية","Residual value") to "$it ${row.currency}") }
+    })
+    HorizontalDivider()
+    AssetFacts(buildList {
+        add(hiltechText("مرجع المستند","Supporting document") to row.documentReference)
+        add(hiltechText("الملكية","Ownership") to row.ownership)
+        row.source?.let { add(hiltechText("قيد إثبات التكلفة","Original cost journal") to it) }
+        if (row.action!="DEPRECIATE") add(hiltechText("حساب الأصل","Asset cost account") to row.cost)
+        add(hiltechText("حساب مجمع الإهلاك","Accumulated depreciation") to row.contra)
+        if (row.action!="DERECOGNIZE") add(hiltechText("حساب مصروف الإهلاك","Depreciation expense") to row.expense)
+        if (row.action!="DEPRECIATE") add(hiltechText("حساب خسارة الاستبعاد","Disposal loss") to row.retirementExpense)
+    })
     HiltechKeyValue(hiltechText("سبب المعالجة","Treatment reason"),row.reason)
-    when(row.state) {
-        "POSTED" -> Text(hiltechText("معالجة مُرحّلة","Posted treatment"))
-        "PENDING" -> Text(hiltechText("بانتظار الاعتماد","Awaiting approval"))
-        "APPROVED" -> Text(hiltechText("معتمدة","Approved"))
-        "REJECTED" -> Text(hiltechText("مرفوضة","Rejected"))
+}
+
+@Composable
+private fun AssetFacts(facts: List<Pair<String,String>>) {
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val columns = if (maxWidth>=720.dp) 3 else 2
+        Column(verticalArrangement=Arrangement.spacedBy(10.dp)) {
+            facts.chunked(columns).forEach { cells ->
+                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(12.dp)) {
+                    cells.forEach { (label,value) -> HiltechKeyValue(label,value,Modifier.weight(1f)) }
+                    repeat(columns-cells.size) { Spacer(Modifier.weight(1f)) }
+                }
+            }
+        }
     }
 }
 
