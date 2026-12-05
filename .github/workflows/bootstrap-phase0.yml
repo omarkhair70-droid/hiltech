@@ -331,6 +331,7 @@ jobs:
             --tests com.hiltech.server.companysettings.FinanceConfigurationPostgresContractTest \
             --tests com.hiltech.server.finance.FinanceCashboxOpeningPostgresContractTest \
             --tests com.hiltech.server.finance.SupplierClaimPostgresContractTest \
+            --tests com.hiltech.server.finance.AssetAccountingPostgresContractTest \
             --tests com.hiltech.server.finance.SupplierCreditAdjustmentPostgresContractTest \
             --tests com.hiltech.server.finance.FinanceMixedBankCashPostgresContractTest \
             --tests com.hiltech.server.procurement.PurchaseOrderReviewPostgresContractTest \

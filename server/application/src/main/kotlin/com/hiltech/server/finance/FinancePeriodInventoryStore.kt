@@ -92,15 +92,15 @@ private val periodInventorySql = """
             WHEN 'COST_FLOW_ALLOCATED' THEN f.id IS NOT NULL
             WHEN 'SUPPLIER_REPLACEMENT_COST_TRANSFERRED' THEN f.id IS NOT NULL
             WHEN 'SUPPLIER_RETURN_CREDIT_POSTED' THEN m.quantity=(
-                SELECT sum(x.quantity) FROM supplier_credits x WHERE x.organization_id=m.organization_id
+                SELECT coalesce(sum(x.quantity),0) FROM supplier_credits x WHERE x.organization_id=m.organization_id
                   AND x.dispatch_movement_id=m.id
             )
             WHEN 'SUPPLIER_DISPATCH_LOSS_POSTED' THEN m.quantity=(
-                SELECT sum(x.quantity) FROM supplier_losses x WHERE x.organization_id=m.organization_id
+                SELECT coalesce(sum(x.quantity),0) FROM supplier_losses x WHERE x.organization_id=m.organization_id
                   AND x.dispatch_movement_id=m.id
             )
             WHEN 'SUPPLIER_RETURN_COST_SETTLED' THEN m.quantity=(
-                SELECT sum(x.quantity) FROM (
+                SELECT coalesce(sum(x.quantity),0) FROM (
                     SELECT c.quantity FROM supplier_credits c WHERE c.organization_id=m.organization_id
                       AND c.dispatch_movement_id=m.id
                     UNION ALL

@@ -47,7 +47,7 @@ class SupplierClaimPostgresContractTest {
             val day = at.toLocalDate()
             db.update("INSERT INTO organization VALUES(?,?)",supplier,"Test supplier")
             db.update("INSERT INTO finance_supplier_credit_note_intake VALUES(?,?,?,?)",note,org,supplier,"CN-ORIGINAL")
-            db.update("INSERT INTO finance_supplier_credit_posted VALUES(?,?,?)",credit,org,note)
+            db.update("INSERT INTO finance_supplier_credit_posted(id,organization_id,note_id) VALUES(?,?,?)",credit,org,note)
             db.update("INSERT INTO finance_ap_posted_journal VALUES(?,?)",payable,org)
             db.update("INSERT INTO finance_gl_period VALUES(?,?,?,?,'OPEN')",period,org,day.minusDays(7),day.plusDays(2))
             listOf(clearing to "OTHER_ASSET",receivable to "SUPPLIER_RECEIVABLE",expense to "EXPENSE",bank to "BANK_ASSET",wrongBank to "BANK_ASSET")
@@ -145,15 +145,40 @@ class SupplierClaimPostgresContractTest {
             val original = UUID.randomUUID()
             val item = UUID.randomUUID()
             val inventory = UUID.randomUUID()
-            db.update("INSERT INTO stock_item VALUES(?,?)",item,org)
+            val receivingLine = UUID.randomUUID()
+            val physicalDispatch = UUID.randomUUID()
+            val returnClaim = UUID.randomUUID()
+            val location = UUID.randomUUID()
+            val replacement = UUID.randomUUID()
+            val purchasedAt = at.minusDays(3)
+            val dispatchedAt = at.minusDays(2)
+            db.update("INSERT INTO stock_item VALUES(?,?,'Item',false,false)",item,org)
             db.update("INSERT INTO finance_gl_account VALUES(?,?,?,'INVENTORY_ASSET','APPROVED','EGP',NULL)",
                 inventory,org,"ORIGINAL_INVENTORY")
+            db.update("INSERT INTO procurement_supplier_return_claim VALUES(?,?,?,4)",returnClaim,org,receivingLine)
+            db.update("INSERT INTO procurement_supplier_return_dispatch VALUES(?,?,?)",physicalDispatch,org,returnClaim)
+            db.update("INSERT INTO procurement_supplier_return_response VALUES(?,?,?,?,'Supplier refused quantity','REFUSED',2,?)",
+                response,org,physicalDispatch,supplier,at.minusHours(1))
             db.update("""
-                INSERT INTO pending_dispatch_loss(organization_id,response_id,supplier_organization_id,refused_at,
-                    dispatch_movement_id,dispatched_at,stock_item_id,source_movement_id,payable_journal_id,inventory_account_id,
-                    currency,acquisition_posted_at,quantity,amount)
-                VALUES(?,?,?,?,?,?,?,?,?,?,'EGP',?,2,38)
-            """,org,response,supplier,at.minusHours(1),dispatch,at.minusDays(2),item,original,payable,inventory,at.minusDays(3))
+                INSERT INTO stock_movement VALUES(?,?,NULL,'RECEIVE',5,?,'EA',?,NULL,NULL,?,?),
+                    (?, ?,?,'SUPPLIER_RETURN',4,?,'EA',NULL,?, ?,?,?)
+            """,original,org,item,location,purchasedAt,purchasedAt,dispatch,org,physicalDispatch,item,location,
+                receivingLine,dispatchedAt,dispatchedAt)
+            db.update("UPDATE stock_movement SET receiving_line_id=? WHERE id=?",receivingLine,original)
+            db.update("INSERT INTO finance_stock_ap_acquisition_basis VALUES(?,?,?,?,'EGP',?,'AP-ACQUISITION')",
+                org,original,payable,inventory,purchasedAt)
+            db.update("INSERT INTO finance_stock_cost_input_layer VALUES(?,?,?,?,?,5,95,2,3,57)",org,original,original,payable,item)
+            db.update("""
+                INSERT INTO finance_supplier_credit_posted(id,organization_id,note_id,dispatch_movement_id,quantity,
+                    carrying_amount,currency,inventory_account_id,source_movement_id,payable_journal_id)
+                VALUES(?,?,?,?,1,19,'EGP',?,?,?)
+            """,UUID.randomUUID(),org,note,dispatch,inventory,original,payable)
+            db.update("""
+                INSERT INTO finance_supplier_replacement_cost_current VALUES(?,?,?,1,19,'EGP',?,?,?)
+            """,replacement,org,dispatch,inventory,original,payable)
+            db.update("INSERT INTO finance_stock_cost_pool_event VALUES(?,?,?,'EA','LOCATION',?,?,?)",
+                org,original,item,location,purchasedAt,purchasedAt)
+            db.update("INSERT INTO finance_stock_cost_resolved_movement VALUES(?,?)",org,original)
             fun loss(amount: Int, quantity: Int = 2, account: UUID = expense): Pair<UUID,UUID> {
                 val prepared = proposal("DISPATCH_LOSS",account,amount)
                 db.update("""
@@ -170,13 +195,36 @@ class SupplierClaimPostgresContractTest {
             val lossApproval = loss(38)
             reject { post(lossJournal,lossApproval,preparer) }
             reject { post(lossJournal,lossApproval,reviewer) }
+            db.update("UPDATE stock_item SET serialized=true WHERE id=?",item)
+            reject { post(lossJournal,lossApproval) }
+            db.update("UPDATE stock_item SET serialized=false,lot_tracked=true WHERE id=?",item)
+            reject { post(lossJournal,lossApproval) }
+            db.update("UPDATE stock_item SET lot_tracked=false WHERE id=?",item)
+            db.update("DELETE FROM finance_stock_cost_resolved_movement WHERE movement_id=?",original)
+            reject { post(lossJournal,lossApproval) }
+            db.update("INSERT INTO finance_stock_cost_resolved_movement VALUES(?,?)",org,original)
             db.update("INSERT INTO finance_gl_period_close VALUES(?,?)",org,period)
             reject { post(lossJournal,lossApproval) }
             db.update("DELETE FROM finance_gl_period_close")
+            db.createStatement().use { st ->
+                st.executeQuery("SELECT count(*) FROM finance_supplier_dispatch_credit_coverage").use { rows ->
+                    assertEquals(true,rows.next())
+                    assertEquals(0,rows.getInt(1))
+                }
+            }
             assertEquals(1,post(lossJournal,lossApproval))
             assertEquals(listOf(Triple(expense,"DEBIT",38),Triple(inventory,"CREDIT",38)),db.lines(lossJournal))
             reject { post(UUID.randomUUID(),loss(38)) }
             db.createStatement().use { st ->
+                st.executeQuery("SELECT quantity,amount,has_replacement,has_loss,only_loss FROM finance_supplier_dispatch_credit_coverage").use { rows ->
+                    assertEquals(true,rows.next())
+                    assertEquals(4,rows.getBigDecimal(1).intValueExact())
+                    assertEquals(76,rows.getBigDecimal(2).intValueExact())
+                    assertEquals(true,rows.getBoolean(3))
+                    assertEquals(true,rows.getBoolean(4))
+                    assertEquals(false,rows.getBoolean(5))
+                    assertEquals(false,rows.next())
+                }
                 st.executeQuery("SELECT response_id,dispatch_movement_id,quantity FROM finance_supplier_dispatch_loss_posted").use { rows ->
                     assertEquals(true,rows.next())
                     assertEquals(response,rows.getObject(1,UUID::class.java))
@@ -193,14 +241,35 @@ class SupplierClaimPostgresContractTest {
         db.createStatement().use { st ->
             st.execute("""
                 CREATE TEMP TABLE organization(id uuid,display_name text);
-                CREATE TEMP TABLE stock_item(id uuid,organization_id uuid);
+                CREATE TEMP TABLE stock_item(id uuid,organization_id uuid,name text,serialized boolean,lot_tracked boolean);
+                CREATE TEMP TABLE stock_movement(id uuid,organization_id uuid,supplier_return_dispatch_id uuid,movement_type text,
+                    quantity numeric,stock_item_id uuid,unit_code text,to_storage_location_id uuid,from_storage_location_id uuid,
+                    receiving_line_id uuid,occurred_at timestamptz,recorded_at timestamptz);
+                CREATE TEMP TABLE procurement_supplier_return_response(id uuid,organization_id uuid,dispatch_id uuid,
+                    supplier_organization_id uuid,document_reference text,response_kind text,quantity numeric,recorded_at timestamptz);
+                CREATE TEMP TABLE procurement_supplier_return_dispatch(id uuid,organization_id uuid,claim_id uuid);
+                CREATE TEMP TABLE procurement_supplier_return_claim(id uuid,organization_id uuid,receiving_line_id uuid,quantity numeric);
+                CREATE TEMP TABLE finance_stock_ap_acquisition_basis(organization_id uuid,movement_id uuid,journal_id uuid,
+                    inventory_account_id uuid,currency char(3),posted_at timestamptz,invoice_number text);
+                CREATE TEMP TABLE finance_stock_cost_input_layer(organization_id uuid,movement_id uuid,root_movement_id uuid,
+                    root_journal_id uuid,stock_item_id uuid,quantity numeric,amount numeric,used_quantity numeric,
+                    remaining_quantity numeric,remaining_amount numeric);
+                CREATE TEMP TABLE finance_stock_cost_flow(organization_id uuid,movement_id uuid,source_movement_id uuid);
+                CREATE TEMP TABLE finance_supplier_replacement_source(organization_id uuid,movement_id uuid,
+                    dispatch_recorded_at timestamptz,dispatch_movement_id uuid);
+                CREATE TEMP TABLE finance_stock_cost_pool_event(organization_id uuid,movement_id uuid,stock_item_id uuid,unit_code text,
+                    pool_kind text,pool_id uuid,recorded_at timestamptz,occurred_at timestamptz);
+                CREATE TEMP TABLE finance_stock_cost_resolved_movement(organization_id uuid,movement_id uuid);
+                CREATE TEMP TABLE finance_supplier_replacement_cost_current(id uuid,organization_id uuid,dispatch_movement_id uuid,
+                    quantity numeric,amount numeric,currency char(3),inventory_account_id uuid,source_movement_id uuid,root_journal_id uuid);
                 CREATE TEMP TABLE finance_supplier_credit_note_intake(id uuid,organization_id uuid,supplier_organization_id uuid,credit_note_reference text);
                 CREATE TEMP TABLE finance_ap_posted_journal(id uuid,organization_id uuid);
                 CREATE TEMP TABLE finance_gl_period(id uuid,organization_id uuid,date_start date,date_end date,state text);
                 CREATE TEMP TABLE finance_gl_period_close(organization_id uuid,period_id uuid);
                 CREATE TEMP TABLE finance_gl_account(id uuid,organization_id uuid,account_code text,account_kind text,state text,currency text,
                     treasury_bank_account_id uuid);
-                CREATE TEMP TABLE finance_supplier_credit_posted(id uuid,organization_id uuid,note_id uuid);
+                CREATE TEMP TABLE finance_supplier_credit_posted(id uuid,organization_id uuid,note_id uuid,dispatch_movement_id uuid,
+                    quantity numeric,carrying_amount numeric,currency char(3),inventory_account_id uuid,source_movement_id uuid,payable_journal_id uuid);
                 CREATE TEMP TABLE finance_supplier_credit_adjustment_posted(organization_id uuid,credit_id uuid,action text);
                 CREATE TEMP TABLE finance_supplier_credit_adjustment_journal(id uuid,organization_id uuid,credit_id uuid,payable_journal_id uuid,
                     account_id uuid,action text,carrying_amount numeric,currency text,posted_at timestamptz);
@@ -216,26 +285,19 @@ class SupplierClaimPostgresContractTest {
                 CREATE TEMP TABLE finance_supplier_claim_proposal (LIKE public.finance_supplier_claim_proposal INCLUDING ALL);
                 CREATE TEMP TABLE finance_supplier_claim_posted (LIKE public.finance_supplier_claim_posted INCLUDING ALL);
                 CREATE TEMP TABLE finance_supplier_dispatch_loss_source (LIKE public.finance_supplier_dispatch_loss_source INCLUDING ALL);
-                CREATE TEMP TABLE pending_dispatch_loss (LIKE public.finance_supplier_dispatch_loss_candidate);
                 CREATE TRIGGER claim_test_post BEFORE INSERT ON finance_supplier_claim_posted
                     FOR EACH ROW EXECUTE FUNCTION public.guard_supplier_claim_posting();
             """)
-            for (suffix in listOf("dispatch_loss_posted","dispatch_loss_ready","journal","line","source","correction","basis")) {
+            for (suffix in listOf("dispatch_loss_posted","dispatch_loss_candidate","dispatch_loss_ready","dispatch_credit_coverage","journal","line","source","correction","basis")) {
                 if (suffix=="basis") st.execute("""
                     CREATE TEMP VIEW finance_supplier_payment_return_bank_source AS
                     SELECT b.*,b.amount-coalesce((SELECT sum(CASE WHEN j.action='VOID_REFUND' THEN -j.amount ELSE j.amount END) FROM finance_supplier_claim_journal j
                         WHERE j.organization_id=b.organization_id AND j.bank_line_id=b.id AND j.action IN ('REFUND','VOID_REFUND')),0) AS remaining_credit
                     FROM finance_bank_statement_intake_line b
                 """)
-                if (suffix=="dispatch_loss_ready") st.execute("""
-                    CREATE TEMP VIEW finance_supplier_dispatch_loss_candidate AS
-                    SELECT pending.* FROM pending_dispatch_loss pending
-                    WHERE NOT EXISTS (SELECT 1 FROM finance_supplier_dispatch_loss_posted posted
-                        WHERE posted.organization_id=pending.organization_id AND posted.response_id=pending.response_id)
-                """)
                 val name = when {
                     suffix=="correction" -> "finance_supplier_refund_correction_source"
-                    suffix.startsWith("dispatch_loss_") -> "finance_supplier_$suffix"
+                    suffix.startsWith("dispatch_") -> "finance_supplier_$suffix"
                     else -> "finance_supplier_claim_$suffix"
                 }
                 val definition = st.executeQuery("SELECT pg_get_viewdef('public.$name'::regclass)").use { row ->
