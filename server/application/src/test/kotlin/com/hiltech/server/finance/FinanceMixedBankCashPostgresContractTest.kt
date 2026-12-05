@@ -562,7 +562,8 @@ class FinanceMixedBankCashPostgresContractTest {
        val desk=FinanceAccountingDeskReadStore(jdbc)
        val report=desk.ledger(org,period,0)
        assertEquals(listOf("AP","AR","AP_REVERSAL","SUPPLIER_CREDIT","SUPPLIER_PAYMENT_RETURN","SUPPLIER_PAYMENT_RETURN_CORRECTION",
-           "SUPPLIER_CREDIT_REVERSAL","SUPPLIER_DISPATCH_CLEAR_EXPENSE"),report.includedSources)
+           "SUPPLIER_CREDIT_REVERSAL","SUPPLIER_DISPATCH_CLEAR_EXPENSE",
+           "SUPPLIER_CLAIM_RECOGNITION","SUPPLIER_COMMERCIAL_REFUND","SUPPLIER_CLAIM_WRITE_OFF"),report.includedSources)
        assertEquals(false,report.isCompanyWideTrialBalance)
        assertEquals(journal,report.journals.single().id)
        assertEquals(issuedInvoice,report.journals.single().sourceId)

@@ -494,6 +494,7 @@ private fun workflowLabel(workflow: String): String = when (workflow) {
     "FINANCE_GL_PERIOD_CLOSE" -> hiltechText("اعتماد إغلاق الفترة المحاسبية", "Accounting period close approval")
     "PROJECT_PROGRESS_CERTIFICATE" -> hiltechText("اعتماد مستخلص المشروع", "Project progress certificate approval")
     "FINANCE_SUPPLIER_BANK_RETURN" -> hiltechText("اعتماد رد البنك لدفعة مورد", "Supplier bank return approval")
+    "FINANCE_SUPPLIER_COMMERCIAL_CLAIM" -> hiltechText("اعتماد مستحقات الموردين وردّها", "Supplier receivable and refund review")
     "FINANCE_SUPPLIER_CREDIT_ADJUSTMENT" -> hiltechText("اعتماد تصحيح الإشعار الدائن للمورد", "Supplier credit adjustment review")
     "FINANCE_SUPPLIER_CREDIT_NOTE" -> hiltechText("اعتماد الإشعار الدائن للمورد", "Supplier credit note review")
     "FINANCE_SUPPLIER_PAYMENT" -> hiltechText("تعيين مفوّض اعتماد صرف الموردين", "Supplier payment signatory")

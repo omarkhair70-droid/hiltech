@@ -139,6 +139,26 @@ class FinancePaymentPreflightApiClient(
             options = HiltechRequestOptions(installationId = device, idempotencyKey = uuid(operation)), requestBody = body,
             decode = { json.decodeFromString(SupplierCreditAdjustmentRowDto.serializer(), it) })
 
+    internal suspend fun supplierClaims(org: String, device: String): SupplierClaimPageDto =
+        api.request(HttpMethod.Get, "/v1/finance/organizations/${uuid(org)}/supplier-commercial-claims",
+            options = HiltechRequestOptions(installationId = device),
+            decode = { json.decodeFromString(SupplierClaimPageDto.serializer(), it) })
+            .also { check(it.organizationId == org) }
+
+    internal suspend fun prepareSupplierClaim(org: String, input: SupplierClaimDraftDto, device: String): SupplierClaimRowDto =
+        claimCommand(org, "", input.operationId, json.encodeToString(SupplierClaimDraftDto.serializer(), input), device)
+            .also { check(it.reversalId == input.reversalId && it.action == input.action) }
+
+    internal suspend fun postSupplierClaim(org: String, id: String, operation: String, device: String): SupplierClaimRowDto =
+        claimCommand(org, "/${uuid(id)}/post", operation,
+            json.encodeToString(PostSupplierClaimDto.serializer(), PostSupplierClaimDto(operation)), device)
+            .also { check(it.id == id && it.state == "POSTED" && it.journalId != null) }
+
+    private suspend fun claimCommand(org: String, suffix: String, operation: String, body: String, device: String): SupplierClaimRowDto =
+        api.request(HttpMethod.Post, "/v1/finance/organizations/${uuid(org)}/supplier-commercial-claims$suffix",
+            options = HiltechRequestOptions(installationId = device, idempotencyKey = uuid(operation)), requestBody = body,
+            decode = { json.decodeFromString(SupplierClaimRowDto.serializer(), it) })
+
     internal suspend fun supplierBankReturns(org:String,device:String):SupplierBankReturnPageDto =
         api.request(HttpMethod.Get,"/v1/finance/organizations/${uuid(org)}/supplier-bank-returns",
             options=HiltechRequestOptions(installationId=device),

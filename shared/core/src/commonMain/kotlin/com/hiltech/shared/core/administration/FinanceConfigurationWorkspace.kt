@@ -56,6 +56,7 @@ import kotlinx.serialization.json.Json
     "FIXED_ASSET" -> hiltechText("أصول ثابتة","Fixed assets")
     "TAX_RECOVERABLE" -> hiltechText("ضرائب قابلة للاسترداد","Recoverable taxes")
     "TAX_PAYABLE" -> hiltechText("ضرائب مستحقة","Tax payable")
+    "SUPPLIER_RECEIVABLE" -> hiltechText("مستحقات عند الموردين", "Supplier receivables")
     "OTHER_ASSET" -> hiltechText("أصول أخرى","Other assets")
     "BANK_ASSET" -> hiltechText("حساب بنك محاسبي","Bank ledger account")
     "CASH_ASSET" -> hiltechText("حساب خزنة محاسبي","Cashbox ledger account")

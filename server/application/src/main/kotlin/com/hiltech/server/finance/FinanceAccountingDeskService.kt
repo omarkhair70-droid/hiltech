@@ -109,7 +109,7 @@ data class FinancePostedSupplierBalance(
 )
 
 private const val PAGE_SIZE = 50
-private val assetKinds=setOf("INVENTORY_ASSET","FIXED_ASSET","TAX_RECOVERABLE","OTHER_ASSET",
+private val assetKinds=setOf("INVENTORY_ASSET","FIXED_ASSET","TAX_RECOVERABLE","OTHER_ASSET","SUPPLIER_RECEIVABLE",
     "CUSTOMER_RECEIVABLE","BANK_ASSET","CASH_ASSET","EMPLOYEE_ADVANCE_ASSET","EMPLOYEE_IMPREST_ASSET")
 private val liabilityKinds=setOf("SUPPLIER_PAYABLE","TAX_PAYABLE","PAYROLL_PAYABLE","PAYROLL_DEDUCTION_PAYABLE","OTHER_LIABILITY")
 private val expenseKinds=setOf("EXPENSE","PAYROLL_EXPENSE")
@@ -265,6 +265,13 @@ internal class FinanceAccountingDeskReadStore(private val jdbc: JdbcTemplate) {
             FROM period_scope s JOIN finance_supplier_credit_adjustment_journal j ON j.organization_id=s.org AND j.period_id=s.period
             JOIN finance_supplier_credit_adjustment_line l ON l.organization_id=s.org AND l.journal_id=j.id
             UNION ALL
+            SELECT CASE j.action WHEN 'RECOGNIZE' THEN 'SUPPLIER_CLAIM_RECOGNITION'
+                WHEN 'REFUND' THEN 'SUPPLIER_COMMERCIAL_REFUND' ELSE 'SUPPLIER_CLAIM_WRITE_OFF' END,
+                j.id,j.posted_at,j.currency,l.line_number,l.gl_account_id,l.side,l.amount,s.current_period,
+                j.proposal_id,j.reversal_id,j.approval_request_id
+            FROM period_scope s JOIN finance_supplier_claim_journal j ON j.organization_id=s.org AND j.period_id=s.period
+            JOIN finance_supplier_claim_line l ON l.organization_id=s.org AND l.journal_id=j.id
+            UNION ALL
             SELECT CASE WHEN j.correction_of IS NULL THEN 'SUPPLIER_PAYMENT_RETURN' ELSE 'SUPPLIER_PAYMENT_RETURN_CORRECTION' END,
                 j.id,j.posted_at,j.currency,l.line_number,l.gl_account_id,l.side,l.amount,s.current_period,
                 j.bank_statement_line_id,coalesce(j.correction_of,j.original_payment_journal_id),j.approval_request_id
@@ -342,7 +349,8 @@ internal class FinanceAccountingDeskReadStore(private val jdbc: JdbcTemplate) {
         }
         return FinanceDeskLedger(org,period,offset,page.size>PAGE_SIZE,movements,page.take(PAGE_SIZE),
             includedSources=listOf("AP","AR","AP_REVERSAL","SUPPLIER_CREDIT","SUPPLIER_PAYMENT_RETURN","SUPPLIER_PAYMENT_RETURN_CORRECTION",
-                "SUPPLIER_CREDIT_REVERSAL","SUPPLIER_DISPATCH_CLEAR_EXPENSE")+
+                "SUPPLIER_CREDIT_REVERSAL","SUPPLIER_DISPATCH_CLEAR_EXPENSE",
+                "SUPPLIER_CLAIM_RECOGNITION","SUPPLIER_COMMERCIAL_REFUND","SUPPLIER_CLAIM_WRITE_OFF")+
                 (if(includeSettlements) listOf("BANK_ALLOCATION","CASH_VOUCHER","BANK_VOID","FINANCING_RECEIPT","FINANCING_REPAYMENT","STOCK_CONSUMPTION","STOCKTAKE_ADJUSTMENT") else emptyList())+
                 (if(includeSettlements && includeEmployee) listOf("EMPLOYEE_FUNDING","EMPLOYEE_RETURN","IMPREST_EXPENSE","EXPENSE_REIMBURSEMENT","PAYROLL_RECOVERY","PAYROLL_OPENING_PAYMENT") else emptyList())+
                 (if(includePayroll) listOf("PAYROLL_ACCRUAL","PAYROLL_PAYMENT","PAYROLL_RETURN","PAYROLL_VOID") else emptyList())+
@@ -421,6 +429,7 @@ internal class FinanceAccountingDeskReadStore(private val jdbc: JdbcTemplate) {
                 SELECT l.currency,a.account_kind,l.kind,l.side,l.amount,
                   CASE
                     WHEN l.kind IN('BANK_VOID','PAYROLL_VOID','SUPPLIER_PAYMENT_RETURN_CORRECTION') THEN 'ACCOUNTING_ADJUSTMENT'
+                    WHEN l.kind='SUPPLIER_COMMERCIAL_REFUND' THEN 'OPERATING'
                     WHEN l.kind IN('FINANCING_RECEIPT','FINANCING_REPAYMENT') THEN 'FINANCING'
                     WHEN l.kind IN('PAYROLL_PAYMENT','PAYROLL_RETURN','PAYROLL_RECOVERY','PAYROLL_OPENING_PAYMENT') THEN 'OPERATING'
                     WHEN l.kind IN('BANK_ALLOCATION','CASH_VOUCHER') AND settlement.source_kind='AR' THEN 'OPERATING'
@@ -468,7 +477,8 @@ internal class FinanceAccountingDeskReadStore(private val jdbc: JdbcTemplate) {
             {r,_->r.getString(1).trim()},org,java.sql.Date.valueOf(coverage.start))
         return FinanceDeskBalances(org,period,coverage.start,coverage.end,
             listOf("AP","AR","AP_REVERSAL","SUPPLIER_CREDIT","SUPPLIER_PAYMENT_RETURN","SUPPLIER_PAYMENT_RETURN_CORRECTION",
-                "SUPPLIER_CREDIT_REVERSAL","SUPPLIER_DISPATCH_CLEAR_EXPENSE")+
+                "SUPPLIER_CREDIT_REVERSAL","SUPPLIER_DISPATCH_CLEAR_EXPENSE",
+                "SUPPLIER_CLAIM_RECOGNITION","SUPPLIER_COMMERCIAL_REFUND","SUPPLIER_CLAIM_WRITE_OFF")+
                 (if(includeSettlements)listOf("BANK_ALLOCATION","CASH_VOUCHER","BANK_VOID","FINANCING_RECEIPT","FINANCING_REPAYMENT","STOCK_CONSUMPTION","STOCKTAKE_ADJUSTMENT")else emptyList())+
                 (if(includeSettlements&&includeEmployee)listOf("EMPLOYEE_FUNDING","EMPLOYEE_RETURN","IMPREST_EXPENSE","EXPENSE_REIMBURSEMENT","PAYROLL_RECOVERY","PAYROLL_OPENING_PAYMENT")else emptyList())+
                 (if(includePayroll)listOf("PAYROLL_ACCRUAL","PAYROLL_PAYMENT","PAYROLL_RETURN","PAYROLL_VOID")else emptyList())+listOf("OPENING_BALANCE"),
