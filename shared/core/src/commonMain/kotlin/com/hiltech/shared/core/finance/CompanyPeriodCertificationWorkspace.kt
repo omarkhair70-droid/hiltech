@@ -70,9 +70,11 @@ private fun CompanyPeriodCertificationContent(
     var pending by remember {mutableStateOf<CompanyCertificationCommand?>(null)}
     var busy by remember {mutableStateOf(false)}
     var error by remember {mutableStateOf(false)}
+    var readError by remember {mutableStateOf(false)}
     var revision by remember {mutableIntStateOf(0)}
     LaunchedEffect(pending) {onWriteLocked(pending!=null)}
     LaunchedEffect(revision) {
+        readError=false
         try {
             page=client.api.request(HttpMethod.Get,path,HiltechRequestOptions(installationId=device)) {
                 json.decodeFromString(CompanyPeriodCertificationDto.serializer(),it).also {row->
@@ -83,8 +85,8 @@ private fun CompanyPeriodCertificationContent(
         catch(e:HiltechApiException) {
             if(e.httpStatus in setOf(403,404)) page=null
             else if(e.httpStatus==401 || e.code=="REAUTH_REQUIRED") reauthenticate()
-            else error=true
-        } catch(_:Exception) {error=true}
+            else readError=true
+        } catch(_:Exception) {readError=true}
     }
     fun send(command: CompanyCertificationCommand) {
         pending=command
@@ -112,9 +114,22 @@ private fun CompanyPeriodCertificationContent(
             catch(e:HiltechApiException) {
                 if(e.httpStatus==401 || e.code=="REAUTH_REQUIRED") reauthenticate()
                 if(e.httpStatus in setOf(400,403,404,409,422)) pending=null
+                if(e.httpStatus in setOf(403,404,409)) {
+                    page=null
+                    revision++
+                }
                 error=true
             } catch(_:Exception) {error=true}
             finally {busy=false}
+        }
+    }
+    if(readError) {
+        HiltechPanel(Modifier.fillMaxWidth()) {
+            Text(hiltechText("تعذر تحميل حالة شهادة المطابقة.","The reconciliation certificate status could not be loaded."),
+                color=MaterialTheme.colorScheme.error)
+            OutlinedButton(enabled=!busy && pending==null,onClick={revision++}) {
+                Text(hiltechText("إعادة تحميل حالة الشهادة","Reload certificate status"))
+            }
         }
     }
     val data=page ?: return

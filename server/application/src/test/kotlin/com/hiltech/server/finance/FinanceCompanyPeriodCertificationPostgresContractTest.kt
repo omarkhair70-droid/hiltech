@@ -21,6 +21,7 @@ import io.opentelemetry.api.OpenTelemetry
 import org.flywaydb.core.Flyway
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
@@ -145,9 +146,11 @@ class FinanceCompanyPeriodCertificationPostgresContractTest {
                 assertThrows(ProductApiException::class.java) {service.record(reviewer,org,period,proposal,operation,"period-proof")}
                 assertEquals("CERTIFIED",service.record(recorder,org,period,proposal,operation,"period-proof").state)
                 assertEquals(proposal,service.record(recorder,org,period,proposal,operation,"period-proof").recordedId)
+                assertEquals(proposal,source.currentRecorded(org,period,ledger)?.id)
                 Mockito.doReturn(live.copy(view=live.view.copy(snapshot="c".repeat(64)))).`when`(source).basis(maker,org,period)
                 assertEquals("RECONCILED",service.view(maker,org,period).state)
                 assertFalse(service.view(maker,org,period).canRecord)
+                assertNull(source.currentRecorded(org,period,ledger))
             }
         }
     }

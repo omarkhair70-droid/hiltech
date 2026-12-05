@@ -97,6 +97,9 @@ internal fun FinanceGlPeriodCloseReviewSection(
             HiltechKeyValue(hiltechText("الفترة المحاسبية", "Accounting period"), "${current.dateStart} – ${current.dateEnd}")
             HiltechKeyValue(hiltechText("عدد القيود المرحلة", "Posted journals"), current.snapshot.journalCount.toString())
             HiltechKeyValue(hiltechText("بصمة الدفتر", "Ledger fingerprint"), current.snapshot.ledgerSnapshotSha256)
+            current.snapshot.companyCertificationId?.let {
+                HiltechKeyValue(hiltechText("شهادة مطابقة الفترة", "Period reconciliation certificate"), it)
+            }
             current.snapshot.checklistSha256?.let { digest ->
                 HiltechKeyValue(hiltechText("بصمة قائمة الفحوصات", "Checklist fingerprint"), digest)
                 FinancePeriodChecks(current.snapshot.checks)

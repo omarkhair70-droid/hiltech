@@ -141,6 +141,21 @@ class FinanceCompanyPeriodCertificationSource(
             it.assetProposal==p.assetProposal && it.assetApproval==p.assetApproval}
     }
 
+    internal fun currentRecorded(org: UUID,period: UUID,ledger: String): PeriodCertificateProposal? {
+        val candidates=jdbc.query("""
+            SELECT p.id FROM finance_period_certification_proposal p
+            JOIN finance_period_certification_record r ON r.organization_id=p.organization_id AND r.proposal_id=p.id
+            WHERE p.organization_id=? AND p.period_id=? AND p.ledger_sha256=?
+            ORDER BY r.recorded_at DESC,p.id
+        """.trimIndent(),{r,_->r.certUuid("id")},org,period,ledger)
+        return candidates.asSequence().mapNotNull {proposal(org,it)}.firstOrNull { row->
+            if(matchedPolicy(row)==null) return@firstOrNull false
+            val live=try {basis(row.preparer,org,period)} catch(_:ProductApiException){return@firstOrNull false}
+            live.view.canRequest && live.view.snapshot==row.snapshot && live.ledger==row.ledger &&
+                live.assetProposal==row.assetProposal && live.assetApproval==row.assetApproval
+        }
+    }
+
     override fun supports(subjectType: String) = subjectType==SUBJECT
     override fun isCurrent(subject: ApprovalSubjectRef) = supports(subject.subjectType) && subject.subjectVersion==1L &&
         proposal(subject.organizationId,subject.subjectId)?.let(::current)!=null

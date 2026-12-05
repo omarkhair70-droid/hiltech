@@ -21,6 +21,7 @@ data class FinanceGlPeriodCloseReviewSnapshotDto(
     val policyKey: String,
     val policyVersion: Int,
     val checklistSha256: String? = null,
+    val companyCertificationId: String? = null,
     val checks: List<FinancePeriodReadinessCheckDto> = emptyList(),
 )
 
@@ -61,6 +62,7 @@ data class FinanceGlPeriodCloseReceiptDto(
     val moneyTransferred:Boolean=false,
     val bankReconciled:Boolean=false,
     val checklistSha256: String? = null,
+    val companyCertificationId: String? = null,
 )
 
 /**

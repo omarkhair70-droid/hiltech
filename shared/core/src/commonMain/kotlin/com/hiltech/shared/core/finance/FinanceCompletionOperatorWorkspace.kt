@@ -98,8 +98,13 @@ private fun FinanceExpenseReimbursementReceiptDto.completionSource() = FinanceCo
 
 private fun FinanceGlPeriodCloseReceiptDto.completionSource() = FinanceCompletionSource(
     FinanceCompletionKind.PERIOD_CLOSE, periodId, organizationId, state, approvalRequestId, periodClosureId,
-    listOf(ledgerSnapshotSha256.toString(), journalCount.toString(), sourceVersion.toString()),
-    listOf("عدد القيود: " + journalCount, "بصمة الدفتر: " + ledgerSnapshotSha256, "نسخة المصدر: " + sourceVersion),
+    listOf(ledgerSnapshotSha256, journalCount.toString(), sourceVersion.toString()) + listOfNotNull(companyCertificationId),
+    buildList {
+        add("عدد القيود: " + journalCount)
+        add("بصمة الدفتر: " + ledgerSnapshotSha256)
+        add("نسخة المصدر: " + sourceVersion)
+        companyCertificationId?.let { add("شهادة مطابقة الفترة · Period reconciliation certificate · $it") }
+    },
 )
 
 private fun FinanceCashAllocationReceiptDto.completionSource() = FinanceCompletionSource(

@@ -126,6 +126,14 @@ company monetary treatment preconfigured.
 
 ## Settlement journal coverage
 
+Period reconciliation has its own independent company approval and recording
+step. Finance records the reviewed reconciliation for the exact period ledger,
+inventory valuation, prior periods, asset certification, and AP, AR, employee,
+payroll, bank and cash evidence. A new close request requires a current recorded
+certificate. The close operation checks it again under the fiscal-period lock
+and returns its reference on the immutable close receipt. The full-ledger
+readiness gate remains subject to separate posting-coverage verification.
+
 The existing daily finance desk now includes source-bound settlement posting.
 Company settings create an approved bank/cashbox ledger account tied to its
 actual instrument and currency. AP/AR allocations, physical vouchers and

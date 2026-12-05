@@ -177,22 +177,14 @@ class FinanceGlPeriodCloseApprovedPostgresContractTest {
                 ).single()
                 assertEquals(0L,snapshot.first)
                 assertEquals(64,snapshot.second.length)
-                assertEquals(1,jdbc.update(
-                    """
+                val closeSql="""
                     INSERT INTO finance_gl_period_close(
                         id,operation_id,organization_id,period_id,
                         approval_request_id,policy_key,subject_version,
                         snapshot_sha256,journal_count,closed_by_user_id,
-                        closed_at,correlation_id)
-                    VALUES(?,?,?,?,?,?,31337,?,0,?,?,'PG-period-close-test')
-                    """.trimIndent(),
-                    closure,UUID.randomUUID(),org,period,approval,
-                    policy,snapshot.second,operator,closedAt,
-                ))
-                assertEquals(1,jdbc.queryForObject(
-                    "SELECT COUNT(*) FROM finance_gl_period_close WHERE id=?",
-                    Int::class.java,closure,
-                ))
+                        closed_at,correlation_id,company_certification_id)
+                    VALUES(?,?,?,?,?,?,31337,?,0,?,?,'PG-period-close-test',?)
+                    """.trimIndent()
                 fun fails23514(block:()->Unit) {
                     val sp=connection.setSavepoint()
                     try {
@@ -202,6 +194,22 @@ class FinanceGlPeriodCloseApprovedPostgresContractTest {
                         connection.rollback(sp)
                     }
                 }
+                fails23514 {
+                    connection.prepareStatement(closeSql).use { ps->
+                        listOf(closure,UUID.randomUUID(),org,period,approval,policy,snapshot.second,operator,closedAt,null)
+                            .forEachIndexed { index,value->ps.setObject(index+1,value) }
+                        ps.executeUpdate()
+                    }
+                }
+                val certificate=recordCertificate(
+                    jdbc,org,period,prep,reviewer,operator,t0,completed,snapshot.second,
+                )
+                assertEquals(1,jdbc.update(closeSql,closure,UUID.randomUUID(),org,period,approval,policy,
+                    snapshot.second,operator,closedAt,certificate))
+                assertEquals(certificate,jdbc.queryForObject(
+                    "SELECT company_certification_id FROM finance_gl_period_close WHERE id=?",
+                    UUID::class.java,closure,
+                ))
                 fails23514 {
                     connection.prepareStatement(
                         "UPDATE finance_gl_period_close SET journal_count=7 WHERE id=?",
@@ -243,5 +251,75 @@ class FinanceGlPeriodCloseApprovedPostgresContractTest {
                 connection.rollback()
             }
         }
+    }
+
+    private fun recordCertificate(
+        jdbc: JdbcTemplate,org: UUID,period: UUID,preparer: UUID,reviewer: UUID,operator: UUID,
+        initial: OffsetDateTime,approvedAt: OffsetDateTime,ledger: String,
+    ): UUID {
+        val asset=UUID.randomUUID()
+        val certificate=UUID.randomUUID()
+        val assetApproval=UUID.randomUUID()
+        val certificateApproval=UUID.randomUUID()
+        val assetBinding=UUID.randomUUID()
+        val certificateBinding=UUID.randomUUID()
+        val assetSubject="FINANCE_ASSET_CERTIFICATION"
+        val certificateSubject="FINANCE_COMPANY_PERIOD_CERTIFICATION"
+        for((subject,binding) in listOf(assetSubject to assetBinding,certificateSubject to certificateBinding)) {
+            jdbc.update("""
+                INSERT INTO approval_authority_binding(id,organization_id,authority_key,principal_type,
+                    principal_user_id,effective_from,created_by_user_id,created_at)
+                VALUES (?,?,?,'USER',?,?,?,?)
+            """.trimIndent(),binding,org,"${subject}_REVIEWER",reviewer,initial,preparer,initial)
+            jdbc.update("""
+                INSERT INTO approval_policy_version(id,organization_id,policy_key,version_number,lifecycle_state,
+                    approval_required,step_mode,authority_key,effective_from,created_by_user_id,created_at)
+                VALUES (?,?,?,1,'ACTIVE',true,'SINGLE',?,?,?,?)
+            """.trimIndent(),UUID.randomUUID(),org,"${subject}_REVIEW","${subject}_REVIEWER",initial,preparer,initial)
+        }
+        jdbc.update("""
+            INSERT INTO finance_asset_certification_proposal(id,organization_id,period_id,operation_id,snapshot_sha256,
+                prepared_by,prepared_at,policy_version,reviewer_binding_id,reviewer_binding_version)
+            VALUES (?,?,?,?,?,?,?,1,?,1)
+        """.trimIndent(),asset,org,period,UUID.randomUUID(),"a".repeat(64),preparer,initial,assetBinding)
+        for((subject,id,approval) in listOf(
+            Triple(assetSubject,asset,assetApproval),
+            Triple(certificateSubject,certificate,certificateApproval),
+        )) {
+            val submitted=if(subject==assetSubject) initial else approvedAt.minusHours(1)
+            val reviewedAt=if(subject==assetSubject) approvedAt.minusDays(1) else approvedAt
+            jdbc.update("""
+                INSERT INTO approval_request(id,organization_id,subject_type,subject_id,subject_version,policy_key,
+                    policy_version,requester_user_id,state,reason_code,created_at,completed_at)
+                VALUES (?,?,?,?,1,?,1,?,'APPROVED',?,?,?)
+            """.trimIndent(),approval,org,subject,id,"${subject}_REVIEW",preparer,"SYNTHETIC_RECONCILIATION",submitted,reviewedAt)
+            val step=UUID.randomUUID()
+            val assignment=UUID.randomUUID()
+            jdbc.update("INSERT INTO approval_step(id,approval_request_id,sequence_number,mode,authority_key,state) VALUES (?,?,1,'SINGLE',?,'COMPLETED')",
+                step,approval,"${subject}_REVIEWER")
+            jdbc.update("""
+                INSERT INTO approval_assignment(id,approval_request_id,approval_step_id,principal_type,
+                    principal_user_id,state,assigned_at,acted_at)
+                VALUES (?,?,?,'USER',?,'ACTED',?,?)
+            """.trimIndent(),assignment,approval,step,reviewer,submitted,reviewedAt)
+            jdbc.update("""
+                INSERT INTO approval_decision(id,approval_request_id,approval_assignment_id,actor_user_id,
+                    decision,decided_at,subject_version,operation_id)
+                VALUES (?,?,?,?,'APPROVE',?,1,?)
+            """.trimIndent(),UUID.randomUUID(),approval,assignment,reviewer,reviewedAt,UUID.randomUUID())
+        }
+        jdbc.update("""
+            INSERT INTO finance_period_certification_proposal(id,operation_id,organization_id,period_id,ledger_sha256,
+                reconciliation_sha256,asset_certification_proposal_id,asset_approval_id,company_review_reference,
+                policy_version,reviewer_binding_id,reviewer_binding_version,prepared_by,prepared_at)
+            VALUES (?,?,?,?,?,?,?,?,?,1,?,1,?,?)
+        """.trimIndent(),certificate,UUID.randomUUID(),org,period,ledger,"b".repeat(64),asset,assetApproval,
+            "Synthetic period reconciliation",certificateBinding,preparer,approvedAt.minusHours(1))
+        jdbc.update("""
+            INSERT INTO finance_period_certification_record(proposal_id,operation_id,organization_id,
+                approval_id,recorded_by,recorded_at)
+            VALUES (?,?,?,?,?,?)
+        """.trimIndent(),certificate,UUID.randomUUID(),org,certificateApproval,operator,approvedAt)
+        return certificate
     }
 }

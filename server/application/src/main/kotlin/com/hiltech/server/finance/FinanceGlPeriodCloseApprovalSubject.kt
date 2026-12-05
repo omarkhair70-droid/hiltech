@@ -6,6 +6,7 @@ import com.hiltech.server.approval.ApprovalPersistencePort
 import com.hiltech.server.approval.ApprovalPolicyMode
 import com.hiltech.server.approval.ApprovalSubjectRef
 import com.hiltech.server.approval.ApprovalSubjectVersionSource
+import org.springframework.beans.factory.ObjectProvider
 import org.springframework.core.env.Environment
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.stereotype.Component
@@ -30,6 +31,7 @@ data class FinancePeriodCloseSnapshot(
     val policyVersion: Int,
     val checklistSha256: String? = null,
     val checks: List<FinancePeriodReadinessCheck> = emptyList(),
+    val companyCertificationId: UUID? = null,
 )
 
 /**
@@ -43,6 +45,7 @@ class FinanceGlPeriodCloseApprovalSubject(
     private val approvals: ApprovalPersistencePort,
     private val environment: Environment,
     private val clock: Clock,
+    private val companyCertification: ObjectProvider<FinanceCompanyPeriodCertificationSource>? = null,
 ) : ApprovalSubjectVersionSource {
     override fun supports(subjectType: String): Boolean =
         subjectType == FINANCE_GL_PERIOD_CLOSE_SUBJECT
@@ -117,11 +120,14 @@ class FinanceGlPeriodCloseApprovalSubject(
             """.trimIndent(), String::class.java, periodId, org,
         ) ?: return null
         val checklist = financeCloseChecklistDigest(readiness, priorDigest)
+        val certification=companyCertification?.getIfAvailable()
+            ?.currentRecorded(org,periodId,actual.sha256) ?: return null
 
         val input = listOf(
-            "FINANCE_GL_PERIOD_CLOSE_APPROVAL_V2",org,periodId,
+            "FINANCE_GL_PERIOD_CLOSE_APPROVAL_V3",org,periodId,
             actual.journalCount,actual.sha256,checklist,
             policyKey,policy.versionNumber,reviewer.id,reviewer.version,
+            certification.id,certification.snapshot,
         ).joinToString("|")
         val bytes = MessageDigest.getInstance("SHA-256")
             .digest(input.toByteArray(Charsets.UTF_8))
@@ -135,6 +141,7 @@ class FinanceGlPeriodCloseApprovalSubject(
             policyVersion = policy.versionNumber,
             checklistSha256 = checklist,
             checks = readiness.checks,
+            companyCertificationId = certification.id,
         )
     }
 
