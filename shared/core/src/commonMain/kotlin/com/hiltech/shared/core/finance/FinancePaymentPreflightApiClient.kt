@@ -208,6 +208,15 @@ class FinancePaymentPreflightApiClient(
             options=HiltechRequestOptions(installationId=device),
             decode={json.decodeFromString(AssetAccountingPageDto.serializer(),it)})
 
+    internal suspend fun assetCertification(org: String, period: String, device: String,
+        request: AssetCertificationRequestDto? = null): AssetCertificationDto =
+        api.request(if(request==null) HttpMethod.Get else HttpMethod.Post,
+            "/v1/finance/organizations/${uuid(org)}/asset-certification/${uuid(period)}",
+            options=HiltechRequestOptions(installationId=device,idempotencyKey=request?.operationId?.let(::uuid)),
+            requestBody=request?.let { json.encodeToString(AssetCertificationRequestDto.serializer(),it) },
+            decode={json.decodeFromString(AssetCertificationDto.serializer(),it)})
+            .also { check(it.organizationId==org && it.periodId==period) }
+
     internal suspend fun prepareFixedAsset(org: String, input: AssetAccountingDraftDto, device: String): AssetAccountingRowDto =
         fixedAssetCommand(org,"",input.operationId,json.encodeToString(AssetAccountingDraftDto.serializer(),input),device)
 

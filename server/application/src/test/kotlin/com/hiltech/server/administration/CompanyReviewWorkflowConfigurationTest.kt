@@ -13,10 +13,13 @@ class CompanyReviewWorkflowConfigurationTest {
         val environment = MockEnvironment()
         val catalog = CompanyReviewWorkflowConfiguration(environment)
         assertEquals(23, CompanyReviewPolicyKeys.defaults.size)
-        assertEquals(40, CompanyReviewWorkflow.entries.size)
+        assertEquals(41, CompanyReviewWorkflow.entries.size)
         val adjustment = CompanyReviewWorkflow.FINANCE_SUPPLIER_CREDIT_ADJUSTMENT
         assertEquals("FINANCE_SUPPLIER_CREDIT_ADJUSTMENT_REVIEW", catalog.key(adjustment))
         assertEquals("FINANCE_SUPPLIER_CREDIT_ADJUSTMENT_REVIEWER", catalog.authorityKey(adjustment))
+        val certification = CompanyReviewWorkflow.FINANCE_ASSET_CERTIFICATION
+        assertEquals("FINANCE_ASSET_CERTIFICATION_REVIEW", catalog.key(certification))
+        assertEquals("FINANCE_ASSET_CERTIFICATION_REVIEWER", catalog.authorityKey(certification))
         CompanyReviewWorkflow.entries.forEach { workflow ->
             assertEquals(workflow.policyKey, catalog.key(workflow))
             assertEquals(listOf(workflow), catalog.group(workflow))

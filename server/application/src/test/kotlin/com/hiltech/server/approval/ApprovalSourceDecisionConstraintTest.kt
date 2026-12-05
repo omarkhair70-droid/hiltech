@@ -1,6 +1,10 @@
 package com.hiltech.server.approval
 
 import com.hiltech.server.audit.AuditEventWriter
+import com.hiltech.server.finance.AssetCertificationProposal
+import com.hiltech.server.finance.AssetCertificationView
+import com.hiltech.server.finance.FinanceAccountingDeskService
+import com.hiltech.server.finance.FinanceAssetCertificationSource
 import com.hiltech.server.payroll.Payroll9aAuthorityPort
 import com.hiltech.server.payroll.PayrollReviewDecisionConstraint
 import com.hiltech.server.payroll.PayrollRunPolicyConfiguration
@@ -136,6 +140,35 @@ class ApprovalSourceDecisionConstraintTest {
         Mockito.verify(fixture.persistence).supersede(fixture.context, fixture.now)
     }
 
+    @Test fun assetCertificationDecisionNeedsTheCurrentSnapshotAndIndependentReviewerBinding() {
+        val fixture = Fixture("FINANCE_ASSET_CERTIFICATION", "FINANCE_ASSET_CERTIFICATION_REVIEW",
+            "FINANCE_ASSET_CERTIFICATION_REVIEWER")
+        val constraint = fixture.assetConstraint()
+        val current = requireNotNull(constraint.snapshot(fixture.org, fixture.context.subjectId))
+
+        Mockito.doReturn(current.copy(snapshot = "b".repeat(64))).`when`(constraint)
+            .snapshot(fixture.org, fixture.context.subjectId)
+        fixture.rejects(constraint)
+
+        Mockito.doReturn(current.copy(canRequest = false)).`when`(constraint)
+            .snapshot(fixture.org, fixture.context.subjectId)
+        fixture.rejects(constraint)
+
+        Mockito.doReturn(current).`when`(constraint).snapshot(fixture.org, fixture.context.subjectId)
+        Mockito.`when`(fixture.persistence.resolveCurrentAuthority(fixture.org, fixture.binding.authorityKey, fixture.now))
+            .thenReturn(fixture.binding.copy(version = fixture.binding.version + 1))
+        fixture.rejects(constraint)
+
+        Mockito.`when`(fixture.persistence.resolveCurrentAuthority(fixture.org, fixture.binding.authorityKey, fixture.now))
+            .thenReturn(fixture.binding.copy(principalId = fixture.maker))
+        fixture.rejects(constraint)
+
+        Mockito.`when`(fixture.persistence.resolveCurrentAuthority(fixture.org, fixture.binding.authorityKey, fixture.now))
+            .thenReturn(fixture.binding)
+        assertEquals(ApprovalRequestState.APPROVED, fixture.decide(constraint).state)
+        assertEquals(1, fixture.decisions())
+    }
+
     private class Fixture(type: String, key: String, authorityKey: String) {
         val actor = UUID.randomUUID()
         val org = UUID.randomUUID()
@@ -195,6 +228,21 @@ class ApprovalSourceDecisionConstraintTest {
                 Mockito.eq(context.subjectId) ?: context.subjectId, Mockito.eq(org) ?: org)).thenAnswer { listOf(maker) }
             return ProcurementIndependentReviewDecisionConstraint(jdbc, persistence,
                 ProcurementCandidateReviewEligibilityPort { _, _ -> eligible }, environment, clock)
+        }
+
+        fun assetConstraint(): FinanceAssetCertificationSource {
+            val source = Mockito.spy(FinanceAssetCertificationSource(Mockito.mock(JdbcTemplate::class.java),
+                Mockito.mock(FinanceAccountingDeskService::class.java), persistence, clock))
+            val stamp = "a".repeat(64)
+            val period = context.subjectId
+            maker = context.requesterUserId
+            Mockito.`when`(persistence.resolveCurrentAuthority(org, binding.authorityKey, now)).thenReturn(binding)
+            Mockito.`when`(persistence.isActiveOrganizationMember(org, actor, now)).thenReturn(true)
+            Mockito.doReturn(AssetCertificationProposal(context.subjectId, org, period, stamp, maker,
+                policy.versionNumber, binding.id, binding.version)).`when`(source).proposal(org, context.subjectId)
+            Mockito.doReturn(AssetCertificationView(org, period, "2026-10-01", "2026-10-31",
+                stamp, true, true, "RECONCILED", emptyList(), emptyList())).`when`(source).snapshot(org, period)
+            return source
         }
 
         fun decide(constraint: ApprovalDecisionConstraint, decision: ApprovalDecisionType = ApprovalDecisionType.APPROVE,

@@ -145,6 +145,7 @@ private fun FinanceAccountingDesk(client:FinanceAccountingDeskApiClient,org:Stri
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf(false) }
     var selectedJournal by remember { mutableStateOf<Pair<String,String>?>(null) }
+    var assetCertificationOpen by remember { mutableStateOf(false) }
     val selectedPeriod = periods?.records?.singleOrNull { it.id == periodId }
 
     LaunchedEffect(client,org,installation,ledgerEnabled,revision) {
@@ -199,6 +200,12 @@ private fun FinanceAccountingDesk(client:FinanceAccountingDeskApiClient,org:Stri
             Text(hiltechText("تحديث من المصدر","Refresh from source"))
         }
         if(tab=="FIXED_ASSETS" && supplierClaims!=null && newOperationId!=null) {
+            OutlinedButton(onClick={assetCertificationOpen=!assetCertificationOpen}) {
+                Text(if(assetCertificationOpen) hiltechText("إخفاء مطابقة الأصول","Hide asset reconciliation")
+                    else hiltechText("مطابقة الأصول مع الدفتر","Reconcile assets to ledger"))
+            }
+            if(assetCertificationOpen) AssetCertificationRegister(supplierClaims,org,installation,
+                periods?.records.orEmpty(),newOperationId,onReauthenticate)
             FixedAssetAccountingSection(supplierClaims,org,installation,newOperationId,onReauthenticate)
         }
         if(tab=="LEDGER"||tab=="BALANCES"||tab=="PERIOD_READINESS") {

@@ -1,18 +1,121 @@
 package com.hiltech.server.finance
 
+import com.hiltech.server.approval.ApprovalAuthorizationPort
+import com.hiltech.server.approval.ApprovalCursorCodec
+import com.hiltech.server.approval.ApprovalDecisionType
+import com.hiltech.server.approval.ApprovalEngineService
+import com.hiltech.server.approval.ApprovalReadService
+import com.hiltech.server.approval.ApprovalRequestState
+import com.hiltech.server.approval.ApprovalSubjectVersionGuard
+import com.hiltech.server.approval.JdbcApprovalPersistence
+import com.hiltech.server.audit.AuditEventWriter
+import com.hiltech.server.platform.ProductApiException
+import com.hiltech.server.platform.command.JdbcIdempotentCommandExecutor
+import com.hiltech.server.security.AuthorizationProjectionIntentWriter
+import com.hiltech.server.telemetry.HiltechTelemetryRuntime
+import io.opentelemetry.api.OpenTelemetry
 import org.flywaydb.core.Flyway
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
+import org.mockito.Mockito
+import org.springframework.context.ApplicationEventPublisher
+import org.springframework.jdbc.core.JdbcTemplate
+import org.springframework.jdbc.datasource.DataSourceTransactionManager
+import org.springframework.jdbc.datasource.SingleConnectionDataSource
+import org.springframework.transaction.support.TransactionTemplate
 import java.nio.file.Path
 import java.sql.Connection
 import java.sql.DriverManager
 import java.sql.SQLException
+import java.time.Clock
 import java.time.OffsetDateTime
+import java.time.ZoneOffset
 import java.util.UUID
 
 class AssetAccountingPostgresContractTest {
+    @Test
+    fun independentlyCertifiesOnlyTheCurrentAssetBasis() {
+        assumeTrue(System.getenv("HILTECH_DB_CONTRACT_TEST") == "1")
+        val url = System.getenv("HILTECH_DB_URL") ?: "jdbc:postgresql://localhost:5432/hiltech"
+        val user = System.getenv("HILTECH_DB_USER") ?: "hiltech"
+        val password = System.getenv("HILTECH_DB_PASSWORD") ?: "hiltech"
+        val migrations = System.getenv("HILTECH_MIGRATIONS_PATH")
+            ?: Path.of(System.getenv("HILTECH_REPO_ROOT") ?: ".", "database", "migrations").toAbsolutePath().toString()
+        Flyway.configure().dataSource(url,user,password).locations("filesystem:$migrations").load().migrate()
+        DriverManager.getConnection(url,user,password).use { db ->
+            val dataSource = SingleConnectionDataSource(db,true)
+            val transactions = DataSourceTransactionManager(dataSource)
+            val jdbc = JdbcTemplate(dataSource)
+            val now = OffsetDateTime.parse("2026-12-05T12:00:00Z")
+            val clock = Clock.fixed(now.toInstant(),ZoneOffset.UTC)
+            val org = UUID.randomUUID()
+            val period = UUID.randomUUID()
+            val maker = UUID.randomUUID()
+            val reviewer = UUID.randomUUID()
+            val key = "FINANCE_ASSET_CERTIFICATION_REVIEW"
+            val authority = "FINANCE_ASSET_CERTIFICATION_REVIEWER"
+            val approvals = JdbcApprovalPersistence(jdbc)
+            val desk = Mockito.mock(FinanceAccountingDeskService::class.java)
+            val source = Mockito.spy(FinanceAssetCertificationSource(jdbc,desk,approvals,clock))
+            val access = Mockito.mock(ApprovalAuthorizationPort::class.java) { invocation ->
+                invocation.arguments.firstOrNull() == reviewer
+            }
+            val telemetry = HiltechTelemetryRuntime(OpenTelemetry.noop(), {})
+            val commands = JdbcIdempotentCommandExecutor(jdbc,transactions,clock,telemetry)
+            val engine = ApprovalEngineService(approvals,commands,AuthorizationProjectionIntentWriter {},access,
+                ApprovalSubjectVersionGuard(source::isCurrent),AuditEventWriter.NOOP,ApplicationEventPublisher {},clock,
+                decisionConstraints=listOf(source))
+            val reads = ApprovalReadService(approvals,access,ApprovalCursorCodec(""),clock)
+            val service = FinanceAssetCertification(jdbc,desk,source,engine,approvals,reads,commands,AuditEventWriter.NOOP,clock)
+            TransactionTemplate(transactions).executeWithoutResult { tx ->
+                tx.setRollbackOnly()
+                jdbc.update("""INSERT INTO organization(id,organization_code,legal_name,display_name,organization_type,status,created_at)
+                    VALUES (?,?,'Asset proof','Asset proof','HILTECH','ACTIVE',?)""",org,"ASSET-$org",now)
+                for (actor in listOf(maker,reviewer)) {
+                    jdbc.update("""INSERT INTO user_identity(id,auth_provider,auth_subject,status,primary_organization_id,created_at)
+                        VALUES (?,'synthetic',?,'ACTIVE',?,?)""",actor,actor.toString(),org,now)
+                    jdbc.update("""INSERT INTO organization_membership(id,organization_id,user_identity_id,membership_type,state,valid_from)
+                        VALUES (?,?,?,'EMPLOYEE','ACTIVE',?)""",UUID.randomUUID(),org,actor,now.minusDays(1))
+                }
+                jdbc.update("""INSERT INTO finance_gl_period(id,organization_id,date_start,date_end,state,approved_company_period_reference,created_at)
+                    VALUES (?,?,'2026-11-01','2026-11-30','OPEN','SYNTHETIC-PERIOD',?)""",period,org,now)
+                val empty = requireNotNull(source.snapshot(org,period))
+                assertFalse(empty.balanced)
+                assertFalse(empty.canRequest)
+                val basis = empty.copy(snapshot="a".repeat(64),balanced=true,canRequest=true,state="RECONCILED",
+                    totals=listOf(AssetCertificationTotal("EGP","100","30","70")))
+                Mockito.doReturn(basis).`when`(source).snapshot(org,period)
+                assertFalse(service.view(maker,org,period).canRequest)
+                jdbc.update("""INSERT INTO approval_authority_binding(id,organization_id,authority_key,principal_type,
+                    principal_user_id,effective_from,created_by_user_id,created_at)
+                    VALUES (?,?,?,'USER',?,?,?,?)""",UUID.randomUUID(),org,authority,reviewer,now.minusDays(1),maker,now)
+                jdbc.update("""INSERT INTO approval_policy_version(id,organization_id,policy_key,version_number,lifecycle_state,
+                    approval_required,step_mode,authority_key,effective_from,created_by_user_id,created_at)
+                    VALUES (?,?,?,1,'ACTIVE',true,'SINGLE',?,?,?,?)""",UUID.randomUUID(),org,key,authority,now.minusDays(1),maker,now)
+
+                assertTrue(service.view(maker,org,period).canRequest)
+                assertFalse(service.view(reviewer,org,period).canRequest)
+                val command = AssetCertificationRequest(UUID.randomUUID(),basis.snapshot)
+                val pending = service.request(maker,org,period,command,"synthetic-asset-certification")
+                assertEquals("PENDING",pending.state)
+                assertEquals(pending,service.request(maker,org,period,command,"synthetic-asset-certification"))
+                val id = requireNotNull(pending.approvalId)
+                assertThrows(ProductApiException::class.java) { service.review(maker,id) }
+                assertEquals(basis.totals,service.review(reviewer,id).totals)
+                assertEquals(ApprovalRequestState.APPROVED,engine.decide(reviewer,UUID.randomUUID(),id,
+                    ApprovalDecisionType.APPROVE,"Independent asset reconciliation","synthetic-asset-certification").state)
+                assertEquals("CERTIFIED",service.view(maker,org,period).state)
+                Mockito.doReturn(basis.copy(snapshot="b".repeat(64))).`when`(source).snapshot(org,period)
+                assertEquals("RECONCILED",service.view(maker,org,period).state)
+                assertTrue(service.view(maker,org,period).canRequest)
+            }
+        }
+    }
+
     @Test
     fun approvedAssetTreatmentPostsDepreciationAndClearsRetiredCostExactlyOnce() {
         assumeTrue(System.getenv("HILTECH_DB_CONTRACT_TEST") == "1")
@@ -50,9 +153,9 @@ class AssetAccountingPostgresContractTest {
             val date = now.toLocalDate()
             db.change("INSERT INTO asset VALUES(?,?,'ACTIVE'),(?,?,'ACTIVE'),(?,?,'ACTIVE'),(?,?,'ACTIVE')",
                 asset,org,secondAsset,org,thirdAsset,org,fourthAsset,org)
-            db.change("INSERT INTO finance_ap_posted_journal VALUES(?,?)",source,org)
+            db.change("INSERT INTO finance_ap_posted_journal VALUES(?,?,?)",source,org,period)
             db.change("INSERT INTO finance_asset_cost_source VALUES(?,'AP',?,1,?,100,'EGP',?,?)",org,source,cost,now.minusDays(5),source)
-            db.change("INSERT INTO finance_gl_opening_journal VALUES(?,?,'EGP')",opening,org)
+            db.change("INSERT INTO finance_gl_opening_journal VALUES(?,?,'EGP',?)",opening,org,period)
             db.change("INSERT INTO finance_gl_opening_journal_line VALUES(?,?,2,?,'CREDIT',40)",org,opening,contra)
             db.change("INSERT INTO finance_asset_cost_source VALUES(?,'OPENING',?,1,?,100,'EGP',?,?)",
                 org,opening,cost,now.minusDays(5),opening)
@@ -209,6 +312,19 @@ class AssetAccountingPostgresContractTest {
                 Triple(disposalLoss,"DEBIT",5)),db.lines(saleLoss))
             assertEquals(listOf(30,36),db.saleAmounts(gainInvoice))
             assertEquals(listOf(20,24),db.saleAmounts(lossInvoice))
+            db.prepareStatement("""
+                SELECT count(*),sum(gross_delta),sum(accumulated_delta) FROM finance_asset_register_movement
+                WHERE organization_id=? AND period_id=? AND currency='EGP'
+            """.trimIndent()).use { query ->
+                query.setObject(1,org)
+                query.setObject(2,period)
+                query.executeQuery().use { rows ->
+                    check(rows.next())
+                    assertEquals(0,rows.getInt(2))
+                    assertEquals(0,rows.getInt(3))
+                    assertEquals(10,rows.getInt(1))
+                }
+            }
         }
     }
 
@@ -216,8 +332,8 @@ class AssetAccountingPostgresContractTest {
         createStatement().use { st ->
             st.execute("""
                 CREATE TEMP TABLE asset(id uuid,organization_id uuid,lifecycle_state text);
-                CREATE TEMP TABLE finance_ap_posted_journal(id uuid,organization_id uuid);
-                CREATE TEMP TABLE finance_gl_opening_journal(id uuid,organization_id uuid,currency text);
+                CREATE TEMP TABLE finance_ap_posted_journal(id uuid,organization_id uuid,fiscal_period_id uuid);
+                CREATE TEMP TABLE finance_gl_opening_journal(id uuid,organization_id uuid,currency text,period_id uuid);
                 CREATE TEMP TABLE finance_gl_opening_journal_line(organization_id uuid,journal_id uuid,
                     line_number int,gl_account_id uuid,side text,amount numeric);
                 CREATE TEMP TABLE finance_ar_issued_invoice(id uuid,organization_id uuid,invoice_number text);
@@ -245,7 +361,8 @@ class AssetAccountingPostgresContractTest {
                     FOR EACH ROW EXECUTE FUNCTION public.guard_finance_asset_accounting_posting();
             """)
             for (view in listOf("finance_asset_opening_contra_source","finance_asset_sale_proceeds","finance_asset_accounting_history",
-                "finance_asset_opening_allocation","finance_asset_accounting_basis","finance_asset_accounting_ready","finance_asset_accounting_line")) {
+                "finance_asset_opening_allocation","finance_asset_accounting_basis","finance_asset_accounting_ready","finance_asset_accounting_line",
+                "finance_asset_register_movement")) {
                 val definition = st.executeQuery("SELECT pg_get_viewdef('public.$view'::regclass)").use {
                     it.next()
                     it.getString(1)

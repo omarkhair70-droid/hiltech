@@ -82,7 +82,8 @@ internal fun ProjectFinanceSources(
     var failure by remember { mutableStateOf<Exception?>(null) }
     var loading by remember { mutableStateOf(true) }
     val project = selected
-    LaunchedEffect(project, search, choiceOffset, eventOffset, revision) {
+    var billingOpen by remember(client,org,installation,project?.id) { mutableStateOf(false) }
+    LaunchedEffect(client, org, installation, project, search, choiceOffset, eventOffset, revision) {
         choices = null
         report = null
         failure = null
@@ -96,6 +97,11 @@ internal fun ProjectFinanceSources(
             failure = error
         }
         loading = false
+    }
+
+    if (billingOpen && project!=null && report?.projectId==project.id && report?.canReadBilling==true) {
+        ProjectBillingWorkspace(client,org,project,installation,onReauthenticate) { billingOpen=false }
+        return
     }
 
     key(project?.id, choiceOffset, eventOffset) {
@@ -185,6 +191,9 @@ internal fun ProjectFinanceSources(
                     report?.takeIf { it.projectId == project?.id }?.let { page ->
                         item {
                             HiltechKeyValue(hiltechText("آخر قراءة من الخادم", "Source observed at"), page.observedAt)
+                            if (page.canReadBilling) OutlinedButton(onClick = { billingOpen=true }) {
+                                Text(hiltechText("العقود والفوترة", "Contracts and billing"))
+                            }
                             TextButton(onClick = { eventOffset = 0; revision += 1 }) {
                                 Text(hiltechText("تحديث السجلات", "Refresh records"))
                             }

@@ -71,6 +71,7 @@ data class FinanceProjectEventsDto(
     val isBankReconciliation: Boolean,
     val mixesDifferentCurrencies: Boolean,
     val postedContribution: List<FinanceProjectPostedContributionDto>? = null,
+    val canReadBilling: Boolean = false,
 )
 
 class FinanceProjectSourceApiClient(private val api: HiltechApiClient) {
@@ -126,6 +127,35 @@ class FinanceProjectSourceApiClient(private val api: HiltechApiClient) {
                         obligation.dueDate?.let { check(parseHiltechDate(it) != null) }
                     }
                     Instant.parse(event.sourceRecordedAt)
+                }
+            }
+        }
+    }
+
+    suspend fun billing(org: String, project: String, offset: Int, installation: String): FinanceProjectBillingDto {
+        require(projectUuid.matches(org) && projectUuid.matches(project) && offset in 0..100_000)
+        return api.request(
+            HttpMethod.Get,"/v1/finance/organizations/$org/projects/$project/billing?offset=$offset",
+            HiltechRequestOptions(installationId=installation),
+        ) { body ->
+            json.decodeFromString<FinanceProjectBillingDto>(body).also { page ->
+                check(page.organizationId==org && page.projectId==project && page.offset==offset)
+                check(page.contracts.size<=PROJECT_PAGE_SIZE && page.certificates.size<=PROJECT_PAGE_SIZE)
+                check(page.contracts.distinctBy { it.contractId }.size==page.contracts.size)
+                check(page.certificates.distinctBy { it.id }.size==page.certificates.size)
+                page.contracts.forEach { row ->
+                    check(projectUuid.matches(row.contractId) && currencyPattern.matches(row.currency))
+                    check(row.invoiceCount>=0 && row.invoiceExceptions in 0..row.invoiceCount)
+                    check(listOfNotNull(row.effectiveDate,row.endDate,row.priorEndDate).all { parseHiltechDate(it)!=null })
+                    check(listOfNotNull(row.awardedAmount,row.signedVariations,row.certifiedAmount,row.issuedAmount,
+                        row.postedAmount,row.allocatedAmount,row.outstandingAmount).all(signedAmountPattern::matches))
+                }
+                page.certificates.forEach { row ->
+                    check(projectUuid.matches(row.id) && currencyPattern.matches(row.currency))
+                    check(parseHiltechDate(row.publishedOn)!=null)
+                    check(row.journalId?.let(projectUuid::matches)!=false)
+                    check(listOfNotNull(row.grossValue,row.deduction,row.tax,row.billableAmount,row.issuedAmount,
+                        row.allocatedAmount,row.outstandingAmount).all(amountPattern::matches))
                 }
             }
         }

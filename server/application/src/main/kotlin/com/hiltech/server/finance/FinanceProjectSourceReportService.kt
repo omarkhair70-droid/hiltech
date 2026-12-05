@@ -71,6 +71,7 @@ data class FinanceProjectSourceReport(
     val observedAt: String,
     val offset: Int,
     val postedContribution: List<FinanceProjectPostedContribution>? = null,
+    val canReadBilling: Boolean = false,
 )
 
 data class FinanceProjectSourceChoice(val id: UUID, val code: String, val name: String)
@@ -147,7 +148,20 @@ class FinanceProjectSourceReportService @org.springframework.beans.factory.annot
         )
         return FinanceProjectSourceReport(org,project,
             data.take(limit),data.size>limit,observedAt = observedAt.toString(),offset = offset,
-            postedContribution = if (includeContribution) postedProjectContribution(jdbc,org,project) else null)
+            postedContribution = if (includeContribution) postedProjectContribution(jdbc,org,project) else null,
+            canReadBilling = canReadObligations && hasBillingAwardAuthority(actor,org,observedAt))
+    }
+
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    fun billing(actor: UUID, org: UUID, project: UUID, offset: Int): FinanceProjectBillingReport {
+        val at = clock.instant()
+        requireReader(actor,org,at)
+        if (offset !in 0..100_000 ||
+            !hasReadAuthority(actor,org,"hiltech.finance.ap-ar-balances",at) ||
+            !hasBillingAwardAuthority(actor,org,at) ||
+            jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM project WHERE organization_id=? AND id=?)",
+                Boolean::class.java,org,project)!=true) denied()
+        return readProjectBilling(jdbc,org,project,offset)
     }
 
     @Transactional(readOnly = true)
@@ -182,6 +196,14 @@ class FinanceProjectSourceReportService @org.springframework.beans.factory.annot
         val property = "$prefix.reader-authority-key"
         return currentOperationalAuthority(operationalAuthority, approvals, actor, org, property,
             environment.getProperty(property), at) != null
+    }
+
+    private fun hasBillingAwardAuthority(actor: UUID, org: UUID, at: Instant): Boolean {
+        if (!environment.getProperty("hiltech.finance.receivables.sales-award-source-readiness.enabled",
+                Boolean::class.java,false)) return false
+        val property = "hiltech.finance.receivables.sales-award-source-review-authority-key"
+        return currentOperationalAuthority(operationalAuthority,approvals,actor,org,property,
+            environment.getProperty(property),at)!=null
     }
 
     private fun denied():Nothing=throw ProductApiException(
@@ -239,6 +261,13 @@ class FinanceProjectSourceReportController(
         @RequestParam(defaultValue = "0") offset: Int,
     ): ResponseEntity<FinanceProjectSourceChoices> = ResponseEntity.ok().cacheControl(CacheControl.noStore())
         .body(reports.choices(actor(http), orgId, search, offset))
+
+    @GetMapping("/v1/finance/organizations/{orgId}/projects/{projectId}/billing")
+    fun billing(
+        http: HttpServletRequest, @PathVariable orgId: UUID, @PathVariable projectId: UUID,
+        @RequestParam(defaultValue="0") offset: Int,
+    ): ResponseEntity<FinanceProjectBillingReport> = ResponseEntity.ok().cacheControl(CacheControl.noStore())
+        .body(reports.billing(actor(http),orgId,projectId,offset))
     private fun actor(http:HttpServletRequest):UUID =
         HiltechRequestContext.current(http).identityId
             ?.let{runCatching{UUID.fromString(it)}.getOrNull()}

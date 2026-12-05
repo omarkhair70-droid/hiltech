@@ -20,6 +20,8 @@ import org.jetbrains.skia.EncodedImageFormat
 import java.net.InetSocketAddress
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 private const val organization = "11111111-1111-4111-8111-111111111111"
 private const val project = "22222222-2222-4222-8222-222222222222"
@@ -32,6 +34,8 @@ fun main() = runBlocking {
     Files.createDirectories(output)
     val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
     val path = "/v1/finance/organizations/$organization"
+    val canReadBilling = AtomicBoolean(true)
+    val billingRequests = AtomicInteger(0)
     server.createContext("$path/project-source-choices") { call ->
         val body = """{"organizationId":"$organization","projects":[{"id":"$project","code":"HT-QA-04","name":"Site north / الموقع الشمالي"}],
             "offset":0,"hasMore":false}""".encodeToByteArray()
@@ -46,12 +50,29 @@ fun main() = runBlocking {
             "status":"GL_STOCK_COST_POSTED","journalId":"$journal","sourceRecordId":"$movement",
             "fiscalPeriodStart":"2026-12-01","fiscalPeriodEnd":"2026-12-31"}],
             "hasMore":false,"offset":0,"observedAt":"2026-12-04T11:00:00Z",
-            "isAProfitAndLossStatement":false,"isBankReconciliation":false,"mixesDifferentCurrencies":false,
+            "isAProfitAndLossStatement":false,"isBankReconciliation":false,"mixesDifferentCurrencies":false,"canReadBilling":${canReadBilling.get()},
             "postedContribution":[{"periodId":"55555555-5555-4555-8555-555555555555",
                "periodStart":"2026-12-01","periodEnd":"2026-12-31","currency":"EGP",
                "revenue":"12000.00","directCost":"4825.00","contribution":"7175.00","journalCount":2,"journalsNeedingReview":0}]}""".encodeToByteArray()
         call.responseHeaders.set("Content-Type", "application/json")
         call.sendResponseHeaders(200, body.size.toLong())
+        call.responseBody.use { it.write(body) }
+    }
+    server.createContext("$path/projects/$project/billing") { call ->
+        billingRequests.incrementAndGet()
+        val body = """{"organizationId":"$organization","projectId":"$project","offset":0,
+            "contractsHaveMore":false,"certificatesHaveMore":false,
+            "contracts":[{"contractId":"$project","contractCode":"SERVICE-024","contractState":"SIGNED","currency":"EGP",
+              "effectiveDate":"2026-12-01","endDate":"2027-12-01","priorContractCode":"SERVICE-023","priorEndDate":"2026-12-04",
+              "renewalDates":"OVERLAP","awardedAmount":"45000.00","signedVariations":"1250.00","certifiedAmount":"8000.00",
+              "invoiceCount":1,"issuedAmount":"8000.00","postedAmount":"8000.00","allocatedAmount":"3250.00",
+              "outstandingAmount":"4750.00","invoiceExceptions":0}],
+            "certificates":[{"id":"$journal","reference":"CERT-024","currency":"EGP","publishedOn":"2026-12-03",
+              "grossValue":"8200.00","deduction":"200.00","tax":"0","billableAmount":"8000.00",
+              "billingState":"RECEIVABLE_POSTED","invoiceNumber":"INV-024","issuedAmount":"8000.00",
+              "journalId":"$movement","allocatedAmount":"3250.00","outstandingAmount":"4750.00"}]}""".encodeToByteArray()
+        call.responseHeaders.set("Content-Type","application/json")
+        call.sendResponseHeaders(200,body.size.toLong())
         call.responseBody.use { it.write(body) }
     }
     server.start()
@@ -81,10 +102,40 @@ fun main() = runBlocking {
                         scene.render().use { image ->
                             requireNotNull(image.encodeToData(EncodedImageFormat.PNG)).use { png -> Files.write(file, png.bytes) }
                         }
+                        scene.awaitNode(language.text("العقود والفوترة","Contracts and billing"),clickable=true)
+                            .config[SemanticsActions.OnClick].action!!.invoke()
+                        scene.awaitNode("SERVICE-024")
+                        scene.awaitNode(language.text("مدد العقود متداخلة","Contract dates overlap"))
+                        scene.awaitNode("4750.00 EGP")
+                        scene.render().use { image ->
+                            requireNotNull(image.encodeToData(EncodedImageFormat.PNG)).use { png ->
+                                Files.write(output.resolve("project-billing-${language.code}-$width.png"),png.bytes)
+                            }
+                        }
+                        scene.awaitNode(language.text("الرجوع إلى السجلات المالية","Back to finance records"),clickable=true)
+                            .config[SemanticsActions.OnClick].action!!.invoke()
+                        scene.awaitNode("Site north / الموقع الشمالي")
+                        scene.awaitNode("7175.00")
                     } finally {
                         scene.close()
                     }
                 }
+            }
+            val beforeDenied = billingRequests.get()
+            canReadBilling.set(false)
+            val denied = ImageComposeScene(420, 1280, coroutineContext = coroutineContext) {
+                HiltechLanguageProvider(HiltechLanguage.English) {
+                    HiltechOperationalTheme(dark = false) { workspace.content {} }
+                }
+            }
+            try {
+                denied.awaitNode("Site north / الموقع الشمالي", clickable = true)
+                    .config[SemanticsActions.OnClick].action!!.invoke()
+                denied.awaitNode("Posted project contribution")
+                check(denied.findNode("Contracts and billing", clickable = true) == null)
+                check(beforeDenied == billingRequests.get())
+            } finally {
+                denied.close()
             }
         }
     } finally {
@@ -95,16 +146,21 @@ fun main() = runBlocking {
 
 @OptIn(ExperimentalComposeUiApi::class)
 private suspend fun ImageComposeScene.awaitNode(label: String, clickable: Boolean = false): SemanticsNode {
+    repeat(40) {
+        render().close()
+        findNode(label, clickable)?.let { return it }
+        delay(50)
+    }
+    error("Missing rendered text: $label")
+}
+
+@OptIn(ExperimentalComposeUiApi::class)
+private fun ImageComposeScene.findNode(label: String, clickable: Boolean): SemanticsNode? {
     fun find(node: SemanticsNode): SemanticsNode? =
         node.takeIf {
             it.config.getOrNull(SemanticsProperties.Text)?.any { text -> text.text == label } == true &&
                 (!clickable || it.config.getOrNull(SemanticsActions.OnClick) != null)
         }
             ?: node.children.firstNotNullOfOrNull(::find)
-    repeat(40) {
-        render().close()
-        semanticsOwners.firstNotNullOfOrNull { find(it.rootSemanticsNode) }?.let { return it }
-        delay(50)
-    }
-    error("Missing rendered text: $label")
+    return semanticsOwners.firstNotNullOfOrNull { find(it.rootSemanticsNode) }
 }

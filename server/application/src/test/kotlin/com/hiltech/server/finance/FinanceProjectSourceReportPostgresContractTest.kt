@@ -13,6 +13,84 @@ import java.sql.DriverManager
 import java.util.UUID
 
 class FinanceProjectSourceReportPostgresContractTest {
+ @Test fun billingKeepsContractCertificateInvoiceAndReceiptStagesDistinct() {
+  assumeTrue(System.getenv("HILTECH_DB_CONTRACT_TEST")=="1")
+  val url=System.getenv("HILTECH_DB_URL")?:"jdbc:postgresql://localhost:5432/hiltech"
+  val user=System.getenv("HILTECH_DB_USER")?:"hiltech"
+  val pass=System.getenv("HILTECH_DB_PASSWORD")?:"hiltech"
+  val root=Path.of(System.getenv("HILTECH_REPO_ROOT")?:".").toAbsolutePath()
+  val migrations=System.getenv("HILTECH_MIGRATIONS_PATH")?:root.resolve("database/migrations").toString()
+  Flyway.configure().dataSource(url,user,pass).locations("filesystem:$migrations").load().migrate()
+  DriverManager.getConnection(url,user,pass).use { c ->
+   val jdbc=JdbcTemplate(SingleConnectionDataSource(c,true))
+   jdbc.execute("""
+       CREATE TEMP TABLE commercial_finance_award_source(organization_id uuid,project_id uuid,opportunity_id uuid,
+         contract_id uuid,currency char(3),total_price numeric);
+       CREATE TEMP TABLE commercial_contract(id uuid,organization_id uuid,opportunity_id uuid,contract_code text,state text,
+         effective_date date,end_date date);
+       CREATE TEMP TABLE commercial_service_renewal(opportunity_id uuid,source_contract_id uuid);
+       CREATE TEMP TABLE commercial_project_issued_variation_value(organization_id uuid,project_id uuid,contract_id uuid,
+         currency char(3),signed_contract_value_change numeric);
+       CREATE TEMP TABLE project_progress_certificate_release(organization_id uuid,project_id uuid,certificate_id uuid,published_at timestamptz);
+       CREATE TEMP TABLE project_progress_certificate(id uuid,organization_id uuid,project_id uuid,opportunity_id uuid,currency char(3),
+         certificate_reference text,gross_value numeric,due_percentage numeric,deduction numeric,tax_amount numeric,billable_amount numeric);
+       CREATE TEMP TABLE finance_ar_invoice_candidate(id uuid,organization_id uuid,project_id uuid,opportunity_id uuid,
+         signed_contract_id uuid,currency char(3),progress_certificate_id uuid);
+       CREATE TEMP TABLE finance_ar_issued_invoice(id uuid,organization_id uuid,candidate_id uuid,currency char(3),invoice_number text,gross_amount numeric);
+       CREATE TEMP TABLE finance_ar_posted_journal(id uuid,organization_id uuid,issued_invoice_id uuid,currency char(3),gross_amount numeric);
+       CREATE TEMP TABLE finance_ap_ar_source_balance(organization_id uuid,journal_id uuid,currency char(3),source_kind text,
+         allocated_amount numeric,outstanding_amount numeric,reversed boolean,gross_amount numeric);
+   """.trimIndent())
+   for (view in listOf("finance_project_billing_certificate","finance_project_billing_contract")) {
+       val sql=jdbc.queryForObject("SELECT pg_get_viewdef('public.$view'::regclass)",String::class.java)!!
+       jdbc.execute("CREATE TEMP VIEW $view AS "+sql.replace("public.","pg_temp."))
+   }
+   val org=UUID.randomUUID()
+   val project=UUID.randomUUID()
+   val opportunity=UUID.randomUUID()
+   val contract=UUID.randomUUID()
+   val prior=UUID.randomUUID()
+   val certificate=UUID.randomUUID()
+   val draft=UUID.randomUUID()
+   val invoice=UUID.randomUUID()
+   val journal=UUID.randomUUID()
+   jdbc.update("INSERT INTO commercial_finance_award_source VALUES (?,?,?,?,'EGP',1000)",org,project,opportunity,contract)
+   jdbc.update("""
+       INSERT INTO commercial_contract VALUES (?,?,?,'Renewal','SIGNED','2026-12-01','2027-12-01'),
+       (?,?,?,'Original','SIGNED','2025-12-02','2026-12-02')
+   """.trimIndent(),contract,org,opportunity,prior,org,UUID.randomUUID())
+   jdbc.update("INSERT INTO commercial_service_renewal VALUES (?,?)",opportunity,prior)
+   jdbc.update("INSERT INTO commercial_project_issued_variation_value VALUES (?,?,?,'EGP',25)",org,project,contract)
+   jdbc.update("INSERT INTO project_progress_certificate VALUES (?,?,?,?,'EGP','CERT-2026',105,100,5,0,100)",
+       certificate,org,project,opportunity)
+   jdbc.update("INSERT INTO project_progress_certificate_release VALUES (?,?,?,'2026-12-03T00:00:00Z')",
+       org,project,certificate)
+   assertEquals("CERTIFICATE_RELEASED",readProjectBilling(jdbc,org,project,0).certificates.single().billingState)
+   jdbc.update("INSERT INTO finance_ar_invoice_candidate VALUES (?,?,?,?,?,'EGP',?)",draft,org,project,opportunity,contract,certificate)
+   assertEquals("CANDIDATE_DRAFT",readProjectBilling(jdbc,org,project,0).certificates.single().billingState)
+   jdbc.update("INSERT INTO finance_ar_issued_invoice VALUES (?,?,?,'EGP','INV-001',100)",invoice,org,draft)
+   assertEquals("INVOICE_ISSUED",readProjectBilling(jdbc,org,project,0).certificates.single().billingState)
+   jdbc.update("INSERT INTO finance_ar_posted_journal VALUES (?,?,?,'EGP',100)",journal,org,invoice)
+   jdbc.update("INSERT INTO finance_ap_ar_source_balance VALUES (?,?,'EGP','AR',45,55,false,100)",org,journal)
+   val result=readProjectBilling(jdbc,org,project,0)
+   val term=result.contracts.single()
+   assertEquals("OVERLAP",term.renewalDates)
+   assertEquals(listOf("1000","25","100","100","100","45","55"),listOf(term.awardedAmount,term.signedVariations,
+       term.certifiedAmount,term.issuedAmount,term.postedAmount,term.allocatedAmount,term.outstandingAmount))
+   val billed=result.certificates.single()
+   assertEquals(listOf("RECEIVABLE_POSTED","INV-001","5","45","55"),listOf(billed.billingState,billed.invoiceNumber,
+       billed.deduction,billed.allocatedAmount,billed.outstandingAmount))
+   assertEquals(journal,billed.journalId)
+   jdbc.update("UPDATE finance_ap_ar_source_balance SET allocated_amount=110,outstanding_amount=-10 WHERE journal_id=?",journal)
+   val exception=readProjectBilling(jdbc,org,project,0)
+   assertEquals(1L,exception.contracts.single().invoiceExceptions)
+   assertEquals(null,exception.contracts.single().allocatedAmount)
+   assertEquals("REVIEW_REQUIRED",exception.certificates.single().billingState)
+   assertEquals(null,exception.certificates.single().outstandingAmount)
+   assertTrue(readProjectBilling(jdbc,UUID.randomUUID(),project,0).contracts.isEmpty())
+  }
+ }
+
  @Test fun projectCashAndPostedArApHaveOnlyVerifiedSourceJoinPaths() {
   assumeTrue(System.getenv("HILTECH_DB_CONTRACT_TEST")=="1")
   val url=System.getenv("HILTECH_DB_URL")?:"jdbc:postgresql://localhost:5432/hiltech"
