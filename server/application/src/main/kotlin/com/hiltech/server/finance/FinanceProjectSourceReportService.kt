@@ -48,6 +48,18 @@ data class FinanceProjectSourceEvent(
     val fiscalPeriodEnd: String? = null,
     val obligation: FinanceProjectObligation? = null,
 )
+data class FinanceProjectPostedContribution(
+    val periodId: UUID,
+    val periodStart: String,
+    val periodEnd: String,
+    val currency: String,
+    val revenue: String,
+    val directCost: String,
+    val contribution: String,
+    val journalCount: Long,
+    val journalsNeedingReview: Long,
+)
+
 data class FinanceProjectSourceReport(
     val organizationId:UUID,
     val projectId:UUID,
@@ -58,6 +70,7 @@ data class FinanceProjectSourceReport(
     val mixesDifferentCurrencies:Boolean=false,
     val observedAt: String,
     val offset: Int,
+    val postedContribution: List<FinanceProjectPostedContribution>? = null,
 )
 
 data class FinanceProjectSourceChoice(val id: UUID, val code: String, val name: String)
@@ -69,7 +82,7 @@ data class FinanceProjectSourceChoices(
     val hasMore: Boolean,
 )
 
-/** Source facts only, no guessed procurement/warehouse costs or gross margin. */
+/** Exact project journals and their posted direct contribution. */
 @Service
 class FinanceProjectSourceReportService @org.springframework.beans.factory.annotation.Autowired constructor(
     private val jdbc:JdbcTemplate,
@@ -80,7 +93,7 @@ class FinanceProjectSourceReportService @org.springframework.beans.factory.annot
 ) {
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     fun read(
-        actor:UUID,org:UUID,project:UUID,limit:Int=100,offset:Int=0,
+        actor:UUID,org:UUID,project:UUID,limit:Int=100,offset:Int=0, includeContribution:Boolean=false,
     ):FinanceProjectSourceReport {
         val observedAt = clock.instant()
         requireReader(actor, org, observedAt)
@@ -133,7 +146,8 @@ class FinanceProjectSourceReportService @org.springframework.beans.factory.annot
             )},org,project,limit+1,offset,canReadObligations,
         )
         return FinanceProjectSourceReport(org,project,
-            data.take(limit),data.size>limit,observedAt = observedAt.toString(),offset = offset)
+            data.take(limit),data.size>limit,observedAt = observedAt.toString(),offset = offset,
+            postedContribution = if (includeContribution) postedProjectContribution(jdbc,org,project) else null)
     }
 
     @Transactional(readOnly = true)
@@ -176,6 +190,33 @@ class FinanceProjectSourceReportService @org.springframework.beans.factory.annot
         HttpStatus.NOT_FOUND,
     )
 }
+internal fun postedProjectContribution(jdbc: JdbcTemplate, org: UUID, project: UUID): List<FinanceProjectPostedContribution> =
+    jdbc.query("""
+        WITH latest_periods AS (
+            SELECT p.organization_id,p.id,p.date_start,p.date_end
+            FROM finance_gl_period p
+            WHERE p.organization_id=? AND EXISTS (
+                SELECT 1 FROM finance_project_posted_contribution_line l
+                WHERE l.organization_id=p.organization_id AND l.period_id=p.id AND l.project_id=?
+            )
+            ORDER BY p.date_end DESC,p.id LIMIT 12
+        )
+        SELECT p.id,p.date_start,p.date_end,l.currency,sum(l.revenue) revenue,sum(l.direct_cost) direct_cost,
+               sum(l.revenue-l.direct_cost) contribution,count(DISTINCT l.journal_id) journal_count,
+               count(DISTINCT l.journal_id) FILTER(WHERE l.needs_review) journals_needing_review
+        FROM latest_periods p
+        JOIN finance_project_posted_contribution_line l ON l.organization_id=p.organization_id AND l.period_id=p.id
+        WHERE l.project_id=?
+        GROUP BY p.id,p.date_start,p.date_end,l.currency
+        ORDER BY p.date_end DESC,p.id,l.currency
+    """.trimIndent(), { row,_ ->
+        FinanceProjectPostedContribution(
+            row.getObject("id",UUID::class.java),row.getDate("date_start").toString(),row.getDate("date_end").toString(),
+            row.getString("currency").trim(),row.getBigDecimal("revenue").toPlainString(),row.getBigDecimal("direct_cost").toPlainString(),
+            row.getBigDecimal("contribution").toPlainString(),row.getLong("journal_count"),row.getLong("journals_needing_review"),
+        )
+    },org,project,project)
+
 @RestController
 class FinanceProjectSourceReportController(
     private val reports:FinanceProjectSourceReportService,
@@ -186,8 +227,9 @@ class FinanceProjectSourceReportController(
         @PathVariable projectId:UUID,
         @RequestParam(defaultValue="100") limit:Int,
         @RequestParam(defaultValue="0") offset:Int,
+        @RequestParam(defaultValue="false") includeContribution:Boolean,
     ):ResponseEntity<FinanceProjectSourceReport> = ResponseEntity.ok().cacheControl(CacheControl.noStore())
-        .body(reports.read(actor(http),orgId,projectId,limit,offset))
+        .body(reports.read(actor(http),orgId,projectId,limit,offset,includeContribution))
 
     @GetMapping("/v1/finance/organizations/{orgId}/project-source-choices")
     fun choices(

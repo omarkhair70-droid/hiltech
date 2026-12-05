@@ -76,6 +76,24 @@ class FinanceProjectSourceApiClientTest {
         }
     }
 
+    @Test
+    fun preservesNegativePeriodAmountsAndRejectsDuplicateCurrencyResults() = runBlocking {
+        var duplicate = false
+        HttpClient(MockEngine { request ->
+            assertEquals("true", request.url.parameters["includeContribution"])
+            val line = """{"periodId":"$installation","periodStart":"2026-11-01","periodEnd":"2026-11-30",
+                "currency":"EGP","revenue":"0","directCost":"-25","contribution":"25","journalCount":1,"journalsNeedingReview":0}"""
+            val totals = if (duplicate) "$line,$line" else line
+            respond("""{"organizationId":"$org","projectId":"$project","records":[],"hasMore":false,"offset":0,
+                "observedAt":"2026-12-04T12:00:00Z","isAProfitAndLossStatement":false,"isBankReconciliation":false,
+                "mixesDifferentCurrencies":false,"postedContribution":[$totals]}""")
+        }).use { http ->
+            assertEquals("-25",client(http).events(org,project,0,installation).postedContribution?.single()?.directCost)
+            duplicate = true
+            assertFailsWith<IllegalStateException> { client(http).events(org,project,0,installation) }
+        }
+    }
+
     private fun client(http: HttpClient) = FinanceProjectSourceApiClient(
         HiltechApiClient(http, "https://finance.hiltech.test", { "fixture" }, { "finance-project-test" }),
     )

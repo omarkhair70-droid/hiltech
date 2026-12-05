@@ -3083,6 +3083,8 @@ fun main() {
                                 organizationId = org.organizationId,
                                 installationId = runtime.physicalWarehouseInstallationId,
                                 newOperationId = { java.util.UUID.randomUUID().toString() },
+                                projectFinance = projectFinance.takeIf { operationAvailable(ProductOperation.FINANCE_PROJECT_SOURCES) },
+                                onReauthenticate = { signIn(true) },
                                 pickLogo = {
                                     kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                                         val chosen = java.util.concurrent.atomic.AtomicReference<java.io.File?>()

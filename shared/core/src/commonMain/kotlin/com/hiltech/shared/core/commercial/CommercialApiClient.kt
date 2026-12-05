@@ -247,6 +247,9 @@ data class CommercialHandoffSummaryDto(
     @SerialName("quote_version_id") val quoteVersionId: String,
     @SerialName("contract_id") val contractId: String,
     @SerialName("client_po_id") val clientPoId: String,
+    @SerialName("project_code") val projectCode: String? = null,
+    @SerialName("project_name") val projectName: String? = null,
+    @SerialName("contract_state") val contractState: String? = null,
 )
 
 @Serializable

@@ -136,8 +136,8 @@ internal fun ProjectFinanceSources(
                             Text(project.code, style = MaterialTheme.typography.bodyMedium)
                             Text(
                                 hiltechText(
-                                    "مبالغ المستندات والقيود المرتبطة بالمشروع. ربحية المشروع تحتاج تغطية محاسبية كاملة.",
-                                    "Source amounts and posted entries tied to this project. Profitability requires complete accounting coverage.",
+                                    "المستندات والقيود المرتبطة بالمشروع ومساهمته من الإيراد والتكلفة المباشرة المرحّلة.",
+                                    "Project documents, posted entries, and contribution from posted revenue and direct costs.",
                                 ),
                                 style = MaterialTheme.typography.bodySmall,
                             )
@@ -189,6 +189,9 @@ internal fun ProjectFinanceSources(
                                 Text(hiltechText("تحديث السجلات", "Refresh records"))
                             }
                         }
+                        page.postedContribution?.let { rows ->
+                            item { ProjectPostedContribution(rows) }
+                        }
                         if (page.records.isEmpty()) item {
                             Text(hiltechText("لا توجد سجلات مالية ضمن المصادر المعروضة لهذا المشروع.", "No records are available for this project in the covered sources."))
                         }
@@ -201,6 +204,64 @@ internal fun ProjectFinanceSources(
             }
         }
     }
+}
+
+@Composable
+private fun ProjectPostedContribution(rows: List<FinanceProjectPostedContributionDto>) {
+    var expanded by remember { mutableStateOf(false) }
+    val latestPeriod = rows.firstOrNull()?.periodId
+    val visibleRows = if (expanded) rows else rows.filter { it.periodId == latestPeriod }
+    HiltechPanel(Modifier.fillMaxWidth()) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(hiltechText("مساهمة المشروع المرحّلة", "Posted project contribution"), style = MaterialTheme.typography.titleMedium)
+            if (rows.isEmpty()) {
+                Text(hiltechText("مفيش قيود إيراد أو تكلفة مباشرة مرحّلة ضمن المصادر المغطاة.",
+                    "No posted revenue or direct costs in the covered sources."))
+            } else {
+                Text(hiltechText("إيراد المبيعات بعد استبعاد الضريبة، مطروح منه المصروف المباشر المرحّل في نفس الفترة والعملة.",
+                    "Sales revenue excluding tax, less posted direct expense in the same period and currency."),
+                    style = MaterialTheme.typography.bodySmall)
+                visibleRows.forEach { row ->
+                    key(row.periodId, row.currency) {
+                        Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                            Text("${hiltechDateText(row.periodStart)} – ${hiltechDateText(row.periodEnd)} · ${row.currency}",
+                                style = MaterialTheme.typography.titleSmall)
+                            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                                if (maxWidth >= 560.dp) {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                                        PostedContributionFacts(row, Modifier.weight(1f))
+                                    }
+                                } else {
+                                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        PostedContributionFacts(row, Modifier)
+                                    }
+                                }
+                            }
+                            if (row.journalsNeedingReview > 0) HiltechStateTag(
+                                hiltechText("قيود تكلفة مصدرها يحتاج مراجعة ${row.journalsNeedingReview}",
+                                    "Cost journals with sources needing review ${row.journalsNeedingReview}"),
+                                HiltechStateTone.ATTENTION,
+                            )
+                        }
+                    }
+                }
+                if (rows.any { it.periodId != latestPeriod }) TextButton(onClick = { expanded = !expanded }) {
+                    Text(if (expanded) hiltechText("إخفاء الفترات الأقدم", "Hide older periods")
+                        else hiltechText("عرض الفترات الأقدم", "Show older periods"))
+                }
+                Text(hiltechText("المصروفات المشتركة والعمالة غير المخصّصة والقيود غير المرحّلة خارج الإجمالي.",
+                    "Shared expenses, unallocated labor, and unposted entries are outside these totals."),
+                    style = MaterialTheme.typography.bodySmall)
+            }
+        }
+    }
+}
+
+@Composable
+private fun PostedContributionFacts(row: FinanceProjectPostedContributionDto, modifier: Modifier) {
+    HiltechKeyValue(hiltechText("الإيراد", "Revenue"), row.revenue, modifier)
+    HiltechKeyValue(hiltechText("التكلفة المباشرة", "Direct cost"), row.directCost, modifier)
+    HiltechKeyValue(hiltechText("المساهمة", "Contribution"), row.contribution, modifier)
 }
 
 @Composable

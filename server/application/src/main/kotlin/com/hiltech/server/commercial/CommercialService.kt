@@ -316,8 +316,13 @@ class CommercialService(
                    JOIN commercial_opportunity o ON o.id=c.opportunity_id AND o.organization_id=c.organization_id
                    WHERE r.opportunity_id=?""",id),
             "handoff" to jdbc.queryForList(
-                """SELECT project_id,quote_version_id,contract_id,client_po_id
-                   FROM commercial_project_handoff WHERE opportunity_id=?""",id),
+                """SELECT h.project_id,h.quote_version_id,h.contract_id,h.client_po_id,
+                          p.project_code,p.name AS project_name,c.state AS contract_state
+                   FROM commercial_project_handoff h
+                   JOIN project p ON p.id=h.project_id AND p.organization_id=h.organization_id
+                   JOIN commercial_contract c ON c.id=h.contract_id AND c.organization_id=h.organization_id
+                       AND c.opportunity_id=h.opportunity_id
+                   WHERE h.opportunity_id=?""",id),
         )
     }
 

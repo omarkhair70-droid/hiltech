@@ -567,6 +567,8 @@ class MainActivity : ComponentActivity() {
                                 organizationId = org.organizationId,
                                 installationId = hiltechApplication.installationId,
                                 newOperationId = { java.util.UUID.randomUUID().toString() },
+                                projectFinance = projectFinance.takeIf { operationAvailable(ProductOperation.FINANCE_PROJECT_SOURCES) },
+                                onReauthenticate = ::startReauthentication,
                                 pickLogo = { selectCommercialLogo() },
                                 exportPdf = { filename, bytes ->
                                     val safe = filename.replace(Regex("[^A-Za-z0-9._-]"), "_")

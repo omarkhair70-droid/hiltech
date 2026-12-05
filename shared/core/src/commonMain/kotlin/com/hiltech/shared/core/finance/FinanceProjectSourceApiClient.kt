@@ -47,6 +47,19 @@ data class FinanceProjectEventDto(
 )
 
 @Serializable
+data class FinanceProjectPostedContributionDto(
+    val periodId: String,
+    val periodStart: String,
+    val periodEnd: String,
+    val currency: String,
+    val revenue: String,
+    val directCost: String,
+    val contribution: String,
+    val journalCount: Long,
+    val journalsNeedingReview: Long,
+)
+
+@Serializable
 data class FinanceProjectEventsDto(
     val organizationId: String,
     val projectId: String,
@@ -57,6 +70,7 @@ data class FinanceProjectEventsDto(
     val isAProfitAndLossStatement: Boolean,
     val isBankReconciliation: Boolean,
     val mixesDifferentCurrencies: Boolean,
+    val postedContribution: List<FinanceProjectPostedContributionDto>? = null,
 )
 
 class FinanceProjectSourceApiClient(private val api: HiltechApiClient) {
@@ -83,7 +97,7 @@ class FinanceProjectSourceApiClient(private val api: HiltechApiClient) {
         require(limit in 1..EVENT_PAGE_SIZE)
         return api.request(
             HttpMethod.Get,
-            "/v1/finance/organizations/$org/projects/$project/source-events?limit=$limit&offset=$offset",
+            "/v1/finance/organizations/$org/projects/$project/source-events?limit=$limit&offset=$offset&includeContribution=${offset == 0}",
             HiltechRequestOptions(installationId = installation),
         ) { body ->
             json.decodeFromString<FinanceProjectEventsDto>(body).also { page ->
@@ -91,6 +105,16 @@ class FinanceProjectSourceApiClient(private val api: HiltechApiClient) {
                 check(!page.isAProfitAndLossStatement && !page.isBankReconciliation && !page.mixesDifferentCurrencies)
                 check(page.records.size <= limit)
                 Instant.parse(page.observedAt)
+                page.postedContribution?.let { rows ->
+                    check(offset == 0 && rows.map { it.periodId }.distinct().size <= 12)
+                    check(rows.map { it.periodId to it.currency }.distinct().size == rows.size)
+                    rows.forEach { row ->
+                        check(projectUuid.matches(row.periodId) && currencyPattern.matches(row.currency))
+                        check(parseHiltechDate(row.periodStart) != null && parseHiltechDate(row.periodEnd) != null)
+                        check(row.periodStart <= row.periodEnd && row.journalCount > 0 && row.journalsNeedingReview in 0..row.journalCount)
+                        check(listOf(row.revenue,row.directCost,row.contribution).all(signedAmountPattern::matches))
+                    }
+                }
                 page.records.forEach { event ->
                     check(projectUuid.matches(event.sourceId) && currencyPattern.matches(event.currency))
                     check(amountPattern.matches(event.originalAmount))
@@ -112,6 +136,7 @@ class FinanceProjectSourceApiClient(private val api: HiltechApiClient) {
         const val EVENT_PAGE_SIZE = 25
         private val projectUuid = Regex("[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}")
         private val currencyPattern = Regex("[A-Z]{3}")
+        private val signedAmountPattern = Regex("-?[0-9]+(\\.[0-9]+)?")
         private val amountPattern = Regex("[0-9]+(\\.[0-9]+)?")
     }
 }
