@@ -67,6 +67,12 @@ import com.hiltech.shared.core.finance.SupplierClaimReview
 import com.hiltech.shared.core.finance.FIXED_ASSET_ACCOUNTING_REVIEW
 import com.hiltech.shared.core.finance.FixedAssetAccountingReview
 import com.hiltech.shared.core.finance.AssetCertificationReview
+import com.hiltech.shared.core.finance.RENEWAL_BILLING_SUBJECT
+import com.hiltech.shared.core.finance.RenewalBillingApproval
+import com.hiltech.shared.core.finance.CONTRACT_TERMINATION_SUBJECT
+import com.hiltech.shared.core.finance.ContractTerminationApproval
+import com.hiltech.shared.core.finance.PROJECT_RETENTION_SUBJECT
+import com.hiltech.shared.core.finance.ProjectRetentionApproval
 import com.hiltech.shared.core.finance.ASSET_CERTIFICATION_REVIEW
 import com.hiltech.shared.core.finance.SUPPLIER_CREDIT_REVIEW
 import com.hiltech.shared.core.finance.SUPPLIER_BANK_RETURN_REVIEW
@@ -361,6 +367,24 @@ fun InboxWorkspace(
                         }
                     } else if (approval.subjectType == FIXED_ASSET_ACCOUNTING_REVIEW && item.actionable) {
                         FixedAssetAccountingReview(approvals, approval, installationId, newOperationId, onReauthenticate) { state ->
+                            detail = entry.copy(item = item.copy(actionable = false, state = "RESOLVED"), approval = approval.copy(state = state))
+                            items = if (filter == InboxFilter.Attention) items.filterNot { it.inboxItemId == item.inboxItemId }
+                                else items.map { if (it.inboxItemId == item.inboxItemId) it.copy(actionable = false, state = "RESOLVED") else it }
+                        }
+                    } else if (approval.subjectType == PROJECT_RETENTION_SUBJECT && item.actionable) {
+                        ProjectRetentionApproval(approvals,approval,installationId,newOperationId,onReauthenticate) { state ->
+                            detail = entry.copy(item = item.copy(actionable = false, state = "RESOLVED"), approval = approval.copy(state = state))
+                            items = if (filter == InboxFilter.Attention) items.filterNot { it.inboxItemId == item.inboxItemId }
+                                else items.map { if (it.inboxItemId == item.inboxItemId) it.copy(actionable = false, state = "RESOLVED") else it }
+                        }
+                    } else if (approval.subjectType == CONTRACT_TERMINATION_SUBJECT && item.actionable) {
+                        ContractTerminationApproval(approvals,approval,installationId,newOperationId,onReauthenticate) { state ->
+                            detail = entry.copy(item = item.copy(actionable = false, state = "RESOLVED"), approval = approval.copy(state = state))
+                            items = if (filter == InboxFilter.Attention) items.filterNot { it.inboxItemId == item.inboxItemId }
+                                else items.map { if (it.inboxItemId == item.inboxItemId) it.copy(actionable = false, state = "RESOLVED") else it }
+                        }
+                    } else if (approval.subjectType == RENEWAL_BILLING_SUBJECT && item.actionable) {
+                        RenewalBillingApproval(approvals,approval,installationId,newOperationId,onReauthenticate) { state ->
                             detail = entry.copy(item = item.copy(actionable = false, state = "RESOLVED"), approval = approval.copy(state = state))
                             items = if (filter == InboxFilter.Attention) items.filterNot { it.inboxItemId == item.inboxItemId }
                                 else items.map { if (it.inboxItemId == item.inboxItemId) it.copy(actionable = false, state = "RESOLVED") else it }

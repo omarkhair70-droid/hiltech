@@ -96,6 +96,34 @@ recorded allocations and corrections. A reversed or overallocated item does
 not present an amount as collectible or payable. Overallocations and
 reversed items with unmatched allocations surface a review state.
 
+### Signed contract billing actions
+
+The Finance invoice preparation workspace uses the same approved award,
+certificate, invoice and actual collection records for these actions.
+
+- For a renewal, select the released certificate and its verified milestone
+  document. Record a completed milestone in the signed, non-overlapping term.
+  The configured independent reviewer decides the exact packet. Finance
+  activates the approved milestone and prepares an invoice through the existing
+  issuance and posting steps. Drafting and issuance both check current evidence.
+- For termination, use the signed agreement, its effective date and either the
+  exact settled final invoice or an explicit no-additional-effect treatment.
+  Unresolved scoped work, issued or unposted receivables, and held retention
+  prevent recording. Recording the approved termination closes subsequent
+  billing and preserves prior invoices, journals and receipts. Existing unissued
+  drafts remain in history, and their issuance is closed with the contract.
+- For a signed variation, select the exact issued client change and its billing
+  evidence. Issuance consumes the outstanding variation value and checks the
+  signed contract ceiling again under the same opportunity lock.
+- For retention, identify the part of an existing certified deduction evidenced
+  as retention and submit the signed release terms and amount. Approved release
+  installments cannot exceed the recorded held amount. A released installment
+  supports one supplemental invoice without using the progress quantity again.
+
+Verify these commands with their separate company review bindings and named
+preparer and reviewer sessions. The source ships with no active reviewer or
+company monetary treatment preconfigured.
+
 ## Settlement journal coverage
 
 The existing daily finance desk now includes source-bound settlement posting.

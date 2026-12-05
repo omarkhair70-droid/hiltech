@@ -225,6 +225,7 @@ class FinanceArInvoiceIssuanceService @org.springframework.beans.factory.annotat
             ).singleOrNull() ?: stale()
             if(locked!=snap.candidateId || subject.current(org,proposal)!=snap)
                 stale()
+            requireCurrentContractInvoice(jdbc,org,snap.candidateId,clock.instant().atOffset(ZoneOffset.UTC))
             val original=FinanceArIssuanceSnapshot(
                 org,snap.candidateId,snap.customerOrganizationId,
                 snap.invoiceNumber,snap.documentEvidenceId,snap.commercialSourceHash,

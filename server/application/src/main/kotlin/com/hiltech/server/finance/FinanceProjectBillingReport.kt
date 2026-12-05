@@ -25,12 +25,14 @@ data class FinanceProjectBillingReport(
 internal fun readProjectBilling(jdbc: JdbcTemplate, org: UUID, project: UUID, offset: Int): FinanceProjectBillingReport {
     val pageSize = 25
     val contracts = jdbc.query("""
-        SELECT * FROM finance_project_billing_contract
-        WHERE organization_id=? AND project_id=?
-        ORDER BY effective_date DESC NULLS LAST,contract_id LIMIT 26 OFFSET ?
+        SELECT b.*,CASE WHEN t.proposal_id IS NOT NULL THEN 'TERMINATED' ELSE b.contract_state END AS lifecycle_state
+        FROM finance_project_billing_contract b LEFT JOIN finance_contract_termination t
+            ON t.organization_id=b.organization_id AND t.contract_id=b.contract_id
+        WHERE b.organization_id=? AND b.project_id=?
+        ORDER BY b.effective_date DESC NULLS LAST,b.contract_id LIMIT 26 OFFSET ?
     """.trimIndent(), { r,_ ->
         FinanceProjectBillingContract(r.getObject("contract_id",UUID::class.java),r.getString("contract_code"),
-            r.getString("contract_state"),r.getString("currency").trim(),r.getDate("effective_date")?.toString(),
+            r.getString("lifecycle_state"),r.getString("currency").trim(),r.getDate("effective_date")?.toString(),
             r.getDate("end_date")?.toString(),r.getString("prior_contract_code"),r.getDate("prior_end_date")?.toString(),
             r.getString("renewal_dates"),r.getBigDecimal("awarded_amount").toPlainString(),
             r.getBigDecimal("signed_variations").toPlainString(),r.getBigDecimal("certified_amount").toPlainString(),

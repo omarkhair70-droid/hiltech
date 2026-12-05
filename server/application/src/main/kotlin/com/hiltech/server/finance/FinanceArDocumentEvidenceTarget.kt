@@ -15,6 +15,7 @@ class FinanceArDocumentEvidenceTarget(
     private val candidate: FinanceArInvoiceCandidateService,
     private val issuance: FinanceArInvoiceIssuanceService,
     private val supplierPayment: SupplierPaymentApprovalSource,
+    private val termination: FinanceContractTerminationSource,
 ) : FinanceArDocumentEvidenceTargetPort {
     override fun authorizedSource(actor: UUID, type: FinanceArDocumentTarget, id: UUID): FinanceArDocumentSource? =
         try {
@@ -26,6 +27,7 @@ class FinanceArDocumentEvidenceTarget(
                     ).singleOrNull()
                     org?.let { FinanceArDocumentSource(it, candidate.billingDocumentSource(actor, it, id)) }
                 }
+                FinanceArDocumentTarget.FINANCE_CONTRACT_TERMINATION -> termination.documentSource(actor,id)
                 FinanceArDocumentTarget.FINANCE_AR_ISSUED_INVOICE -> issuance.invoiceDocumentSource(actor, id)
                 FinanceArDocumentTarget.FINANCE_SUPPLIER_CREDIT_NOTE_PDF -> jdbc.query("""
                     SELECT n.organization_id,j.ledger_fingerprint_sha256 FROM finance_supplier_credit_note_current n

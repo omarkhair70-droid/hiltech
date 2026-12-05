@@ -38,6 +38,8 @@ data class FinanceArCreateCandidateRequest(
     val invoiceIssueDate:LocalDate,
     val invoiceDueDate:LocalDate,
     val progressCertificateId: UUID? = null,
+    val retentionReleaseId: UUID? = null,
+    val variationId: UUID? = null,
 )
 data class FinanceArCandidateReceipt(
     val candidateId:UUID,
@@ -54,8 +56,12 @@ data class FinanceArCandidateReceipt(
     val cashCollected:Boolean=false,
     val bankReconciled:Boolean=false,
     val progressCertificateId: UUID? = null,
+    val retentionReleaseId: UUID? = null,
+    val variationId: UUID? = null,
 )
 data class FinanceProgressCertificate(val id: UUID, val reference: String, val currency: String, val amount: String)
+data class FinanceBillableVariation(val id: UUID,val reference: String,val currency: String,val authorizedAmount: String,
+    val availableAmount: String)
 
 /**
  * Source-bound AR **draft only**. No tax invoice number is reserved, no
@@ -81,6 +87,8 @@ class FinanceArInvoiceCandidateService @org.springframework.beans.factory.annota
         // This also rejects missing P10 canonical source and requires its
         // separate company-assigned Sales->Finance source read authority.
         val released=award.detail(actor,org,opportunity)
+        if(listOfNotNull(request.progressCertificateId,request.retentionReleaseId,request.variationId).size>1) unavailable()
+        val variation=request.variationId?.let { variationChoices(released,it).singleOrNull() ?: stale() }
         val amount=runCatching { BigDecimal(request.requestedAmount) }
             .getOrNull() ?: unavailable()
         val validated=runCatching { FinanceArInvoiceCandidateRules.validate(
@@ -91,7 +99,7 @@ class FinanceArInvoiceCandidateService @org.springframework.beans.factory.annota
                 contractId=released.contractId,
                 clientPurchaseOrderId=released.clientPoId,
                 commercialCurrency=released.currency,
-                awardedAmount=BigDecimal(released.sellAmount),
+                awardedAmount=BigDecimal(variation?.authorizedAmount ?: released.sellAmount),
                 requestedInvoiceAmount=amount,
                 billingEvidenceId=request.billingMilestoneEvidenceId,
                 legalTaxReviewReference=request.legalTaxReviewReference,
@@ -136,7 +144,7 @@ class FinanceArInvoiceCandidateService @org.springframework.beans.factory.annota
                 request.billingMilestoneEvidenceId,validated.amount,
                 request.invoiceIssueDate,request.invoiceDueDate,
                 request.legalTaxReviewReference.trim(),
-                request.contractualBillableReference.trim()) + listOfNotNull(request.progressCertificateId)).joinToString("|"),
+                request.contractualBillableReference.trim()) + listOfNotNull(request.progressCertificateId,request.retentionReleaseId?.let { "retention:$it" },request.variationId?.let { "variation:$it" })).joinToString("|"),
         )
         val outcome=idempotency.execute(IdempotentCommandSpec(
             request.operationId,actor,"FINANCE_AR_CANDIDATE_CREATED",
@@ -156,6 +164,21 @@ class FinanceArInvoiceCandidateService @org.springframework.beans.factory.annota
                 if (certificate.amount.toBigDecimal().compareTo(validated.amount) != 0 ||
                     !certificate.reference.equals(request.contractualBillableReference.trim(), true)) stale()
             }
+            requireOpenContractBilling(jdbc,org,released.contractId)
+            if(variation!=null) {
+                val current=variationChoices(released,variation.id).singleOrNull() ?: stale()
+                if(current.availableAmount.toBigDecimal()<validated.amount ||
+                    !current.reference.equals(request.contractualBillableReference.trim(),true)) stale()
+            }
+            val retained = request.retentionReleaseId
+            if(retained!=null && jdbc.queryForObject("""
+                SELECT EXISTS (SELECT 1 FROM finance_retention_billing_release r
+                    WHERE r.organization_id=? AND r.opportunity_id=? AND r.contract_id=? AND r.id=?
+                     AND r.award_sha256=? AND r.evidence_id=? AND r.amount=? AND r.release_on<=?
+                     AND lower(r.release_reference)=lower(?)
+                     AND NOT EXISTS (SELECT 1 FROM finance_ar_invoice_candidate i WHERE i.retention_release_id=r.id))
+            """.trimIndent(),Boolean::class.java,org,opportunity,released.contractId,retained,released.sourceFingerprintSha256,
+                request.billingMilestoneEvidenceId,validated.amount,request.invoiceIssueDate,request.contractualBillableReference.trim())!=true) stale()
             val at=clock.instant().atOffset(ZoneOffset.UTC)
             check(jdbc.update(
                 """
@@ -166,8 +189,8 @@ class FinanceArInvoiceCandidateService @org.springframework.beans.factory.annota
                     billing_milestone_evidence_id,
                     contractual_billable_reference,legal_tax_review_reference,
                     invoice_issue_date,invoice_due_date,currency,requested_amount,
-                    state,created_by_user_id,created_at,correlation_id,progress_certificate_id
-                ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'DRAFT',?,?,?,?)
+                    state,created_by_user_id,created_at,correlation_id,progress_certificate_id,retention_release_id,variation_id
+                ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'DRAFT',?,?,?,?,?,?)
                 """.trimIndent(),
                 draftId,request.operationId,org,opportunity,released.projectId,
                 released.clientOrganizationId,released.contractId,
@@ -176,7 +199,7 @@ class FinanceArInvoiceCandidateService @org.springframework.beans.factory.annota
                 request.contractualBillableReference.trim(),
                 request.legalTaxReviewReference.trim(),
                 request.invoiceIssueDate,request.invoiceDueDate,
-                released.currency,validated.amount,actor,at,correlation,request.progressCertificateId,
+                released.currency,validated.amount,actor,at,correlation,request.progressCertificateId,request.retentionReleaseId,request.variationId,
             )==1)
             audit.append(AuditEventRecord(
                 actorUserId=actor,action="FINANCE_AR_CANDIDATE_CREATED",
@@ -191,7 +214,7 @@ class FinanceArInvoiceCandidateService @org.springframework.beans.factory.annota
         return FinanceArCandidateReceipt(
             draftId,org,opportunity,released.clientOrganizationId,
             released.sourceFingerprintSha256,validated.amount.toPlainString(),
-            released.currency,replayed=outcome.replayed,progressCertificateId=request.progressCertificateId,
+            released.currency,replayed=outcome.replayed,progressCertificateId=request.progressCertificateId,retentionReleaseId=request.retentionReleaseId,variationId=request.variationId,
         )
     }
     fun status(actor:UUID,org:UUID,id:UUID):FinanceArCandidateReceipt {
@@ -200,7 +223,7 @@ class FinanceArInvoiceCandidateService @org.springframework.beans.factory.annota
             """
             SELECT id,organization_id,opportunity_id,
                customer_organization_id,commercial_source_sha256,
-               requested_amount,currency,progress_certificate_id
+               requested_amount,currency,progress_certificate_id,retention_release_id,variation_id
             FROM finance_ar_invoice_candidate
             WHERE id=? AND organization_id=? AND state='DRAFT'
             """.trimIndent(),
@@ -213,6 +236,8 @@ class FinanceArInvoiceCandidateService @org.springframework.beans.factory.annota
                 rs.getBigDecimal("requested_amount").toPlainString(),
                 rs.getString("currency"),
                 progressCertificateId=rs.getObject("progress_certificate_id",UUID::class.java),
+                retentionReleaseId=rs.getObject("retention_release_id",UUID::class.java),
+                variationId=rs.getObject("variation_id",UUID::class.java),
             ) },id,org,
         ).singleOrNull() ?: unavailable()
     }
@@ -233,6 +258,24 @@ class FinanceArInvoiceCandidateService @org.springframework.beans.factory.annota
         """.trimIndent(), { row, _ -> FinanceProgressCertificate(row.getObject(1,UUID::class.java),row.getString(2),
             row.getString(3).trim(),row.getBigDecimal(4).stripTrailingZeros().toPlainString()) },
             org,award.projectId,award.opportunityId,award.quoteVersionId,award.currency,id,id)
+    fun variations(actor: UUID,org: UUID,opportunity: UUID):List<FinanceBillableVariation> {
+        requireFinance(actor,org)
+        return variationChoices(award.detail(actor,org,opportunity),null)
+    }
+
+    private fun variationChoices(award: FinanceClientAwardSourceRow,id: UUID?):List<FinanceBillableVariation> =
+        jdbc.query("""
+            SELECT variation_id,client_reference,currency,contract_value_change,available_amount
+            FROM finance_ar_billable_variation
+            WHERE organization_id=? AND opportunity_id=? AND contract_id=? AND project_id=? AND currency=?
+              AND ((CAST(? AS uuid) IS NULL AND available_amount>0) OR variation_id=?)
+              AND finance_contract_billing_open(organization_id,contract_id)
+            ORDER BY recorded_at DESC,variation_id LIMIT 50
+        """.trimIndent(),{ r,_->FinanceBillableVariation(r.getObject("variation_id",UUID::class.java),
+            r.getString("client_reference"),r.getString("currency").trim(),r.getBigDecimal("contract_value_change").toPlainString(),
+            r.getBigDecimal("available_amount").toPlainString()) },
+            award.organizationId,award.opportunityId,award.contractId,award.projectId,award.currency,id,id)
+
     internal fun billingDocumentSource(actor: UUID, org: UUID, opportunity: UUID): String {
         requireFinance(actor, org)
         if (!environment.getProperty("hiltech.finance.receivables.canonical-billing-evidence-ready",
@@ -265,6 +308,10 @@ class FinanceArInvoiceCandidateController(
     fun certificates(http: HttpServletRequest, @PathVariable orgId: UUID, @PathVariable opportunityId: UUID) =
         org.springframework.http.ResponseEntity.ok().cacheControl(org.springframework.http.CacheControl.noStore())
             .body(service.certificates(actor(http),orgId,opportunityId))
+    @GetMapping("/v1/finance/organizations/{orgId}/client-award-sources/{opportunityId}/billable-variations")
+    fun variations(http:HttpServletRequest,@PathVariable orgId:UUID,@PathVariable opportunityId:UUID) =
+        org.springframework.http.ResponseEntity.ok().cacheControl(org.springframework.http.CacheControl.noStore())
+            .body(service.variations(actor(http),orgId,opportunityId))
     @PostMapping("/v1/finance/organizations/{orgId}/client-award-sources/{opportunityId}/invoice-candidates")
     fun create(http:HttpServletRequest,@PathVariable orgId:UUID,
         @PathVariable opportunityId:UUID,@RequestBody body:FinanceArCreateCandidateRequest

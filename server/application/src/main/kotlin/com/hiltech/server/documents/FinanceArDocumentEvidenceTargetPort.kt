@@ -5,6 +5,7 @@ import java.util.UUID
 enum class FinanceArDocumentTarget {
     FINANCE_CLIENT_BILLING_MILESTONE,
     FINANCE_AR_ISSUED_INVOICE,
+    FINANCE_CONTRACT_TERMINATION,
     FINANCE_SUPPLIER_CREDIT_NOTE_PDF;
 
     companion object {

@@ -2971,6 +2971,7 @@ class EvidenceLifecycleService @org.springframework.beans.factory.annotation.Aut
 
             FinanceArDocumentTarget.FINANCE_CLIENT_BILLING_MILESTONE.name,
             FinanceArDocumentTarget.FINANCE_SUPPLIER_CREDIT_NOTE_PDF.name,
+            FinanceArDocumentTarget.FINANCE_CONTRACT_TERMINATION.name,
             FinanceArDocumentTarget.FINANCE_AR_ISSUED_INVOICE.name -> {
                 val type = FinanceArDocumentTarget.valueOf(record.targetType)
                 val port = financeArDocumentTargetProvider?.ifAvailable ?: return false

@@ -15,6 +15,9 @@ import com.hiltech.shared.core.finance.SupplierBankReturnDto
 import com.hiltech.shared.core.finance.SupplierCreditAdjustmentRowDto
 import com.hiltech.shared.core.finance.AssetAccountingRowDto
 import com.hiltech.shared.core.finance.AssetCertificationDto
+import com.hiltech.shared.core.finance.RenewalBillingMilestoneDto
+import com.hiltech.shared.core.finance.TerminationReviewDto
+import com.hiltech.shared.core.finance.RetentionReviewDto
 import com.hiltech.shared.core.finance.SupplierClaimRowDto
 import com.hiltech.shared.core.finance.SupplierCreditProofPageDto
 import io.ktor.http.HttpMethod
@@ -33,6 +36,27 @@ class ApprovalApiClient(
         return api.request(HttpMethod.Get, "/v1/payroll/final-pay-scope-reviews/$id",
             options = HiltechRequestOptions(installationId = installation),
             decode = { json.decodeFromString(com.hiltech.shared.core.payroll.PayrollFinalPayScopeReviewDto.serializer(), it) })
+    }
+
+    internal suspend fun projectRetentionReview(id: String, installation: String): RetentionReviewDto {
+        require(APPROVAL_ID_PATTERN.matches(id))
+        return api.request(HttpMethod.Get, "/v1/finance/project-retention-reviews/$id",
+            options=HiltechRequestOptions(installationId=installation),
+            decode={ json.decodeFromString(RetentionReviewDto.serializer(),it) })
+    }
+
+    internal suspend fun contractTerminationReview(id: String, installation: String): TerminationReviewDto {
+        require(APPROVAL_ID_PATTERN.matches(id))
+        return api.request(HttpMethod.Get, "/v1/finance/contract-termination-reviews/$id",
+            options=HiltechRequestOptions(installationId=installation),
+            decode={ json.decodeFromString(TerminationReviewDto.serializer(),it) })
+    }
+
+    internal suspend fun renewalBillingReview(id: String, installation: String): RenewalBillingMilestoneDto {
+        require(APPROVAL_ID_PATTERN.matches(id))
+        return api.request(HttpMethod.Get, "/v1/finance/renewal-billing-reviews/$id",
+            options=HiltechRequestOptions(installationId=installation),
+            decode={ json.decodeFromString(RenewalBillingMilestoneDto.serializer(),it) })
     }
 
     internal suspend fun supplierCreditAdjustmentReview(id: String, installation: String): SupplierCreditAdjustmentRowDto {
