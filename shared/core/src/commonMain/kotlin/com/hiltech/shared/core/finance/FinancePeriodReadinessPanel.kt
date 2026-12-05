@@ -100,7 +100,7 @@ internal fun FinancePeriodChecks(
 }
 
 @Composable
-private fun readinessCheckLabel(check: FinancePeriodReadinessCheckDto): String = when (check.code) {
+internal fun readinessCheckLabel(check: FinancePeriodReadinessCheckDto): String = when (check.code) {
     "PERIOD_ENDED" -> hiltechText("انتهاء الفترة", "Period ended")
     "POSTED_JOURNAL_INTEGRITY" -> hiltechText("سلامة قيود الفترة · عدد القيود المخالفة", "Journal integrity · invalid journals")
     "RECORDED_ACTIVITY" -> hiltechText("الحركة المسجلة · عدد القيود", "Recorded activity · journals")
@@ -116,6 +116,7 @@ private fun readinessCheckLabel(check: FinancePeriodReadinessCheckDto): String =
         "PASS", "BLOCKED" -> hiltechText("مخزون نهاية الفترة · فروق الحساب والعملة", "Period-end inventory · account and currency differences")
         else -> hiltechText("تقييم المخزون في نهاية الفترة", "Period-end inventory valuation")
     }
+    "PERIOD_END_ASSET_CERTIFICATION" -> hiltechText("شهادة مطابقة سجل الأصول","Fixed asset reconciliation certificate")
     "SUBLEDGER_COMPLETENESS" -> hiltechText("اكتمال الدفاتر الفرعية", "Subledger completeness")
     "PERIOD_END_AP" -> hiltechText("مطابقة الموردين حتى نهاية الفترة", "Period-end supplier reconciliation")
     "PERIOD_END_SUPPLIER_SETTLEMENTS" -> hiltechText("أدلة تسويات الموردين والمرتجعات", "Supplier settlement and return evidence")

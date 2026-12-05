@@ -439,7 +439,7 @@ internal fun stocktakeSurplusDocumentMatches(d:StocktakeSurplusReviewDetailDto,f
     f.sha256==d.proposal.evidenceSha256&&f.contentType==d.contentType&&f.sizeBytes==d.sizeBytes&&
     f.base64.length.toLong()==((f.sizeBytes+2)/3)*4
 
-class FinanceAccountingDeskApiClient(private val api:HiltechApiClient,
+class FinanceAccountingDeskApiClient(internal val api:HiltechApiClient,
     private val json:Json=Json { ignoreUnknownKeys=true; explicitNulls=false }) {
     private fun path(org:String):String {
         require(financeLookupIdIsUuid(org))

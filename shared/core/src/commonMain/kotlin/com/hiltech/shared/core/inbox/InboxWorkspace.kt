@@ -67,6 +67,8 @@ import com.hiltech.shared.core.finance.SupplierClaimReview
 import com.hiltech.shared.core.finance.FIXED_ASSET_ACCOUNTING_REVIEW
 import com.hiltech.shared.core.finance.FixedAssetAccountingReview
 import com.hiltech.shared.core.finance.AssetCertificationReview
+import com.hiltech.shared.core.finance.CompanyPeriodCertificationApproval
+import com.hiltech.shared.core.finance.COMPANY_PERIOD_CERTIFICATION_SUBJECT
 import com.hiltech.shared.core.finance.RENEWAL_BILLING_SUBJECT
 import com.hiltech.shared.core.finance.RenewalBillingApproval
 import com.hiltech.shared.core.finance.CONTRACT_TERMINATION_SUBJECT
@@ -393,6 +395,12 @@ fun InboxWorkspace(
                         }
                     } else if (approval.subjectType == RENEWAL_BILLING_SUBJECT && item.actionable) {
                         RenewalBillingApproval(approvals,approval,installationId,newOperationId,onReauthenticate) { state ->
+                            detail = entry.copy(item = item.copy(actionable = false, state = "RESOLVED"), approval = approval.copy(state = state))
+                            items = if (filter == InboxFilter.Attention) items.filterNot { it.inboxItemId == item.inboxItemId }
+                                else items.map { if (it.inboxItemId == item.inboxItemId) it.copy(actionable = false, state = "RESOLVED") else it }
+                        }
+                    } else if (approval.subjectType == COMPANY_PERIOD_CERTIFICATION_SUBJECT && item.actionable) {
+                        CompanyPeriodCertificationApproval(approvals,approval,installationId,newOperationId,onReauthenticate) { state ->
                             detail = entry.copy(item = item.copy(actionable = false, state = "RESOLVED"), approval = approval.copy(state = state))
                             items = if (filter == InboxFilter.Attention) items.filterNot { it.inboxItemId == item.inboxItemId }
                                 else items.map { if (it.inboxItemId == item.inboxItemId) it.copy(actionable = false, state = "RESOLVED") else it }

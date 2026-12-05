@@ -337,6 +337,7 @@ jobs:
             --tests com.hiltech.server.finance.FinanceProjectSourceReportPostgresContractTest \
             --tests com.hiltech.server.finance.FinanceRenewalBillingPostgresContractTest \
             --tests com.hiltech.server.finance.FinanceProjectCostDistributionPostgresContractTest \
+            --tests com.hiltech.server.finance.FinanceCompanyPeriodCertificationPostgresContractTest \
             --tests com.hiltech.server.procurement.PurchaseOrderReviewPostgresContractTest \
             --tests com.hiltech.server.procurement.SupplierTechnicalPostgresContractTest \
             --tests com.hiltech.server.administration.CompanyReviewPolicyMaintenancePostgresTest \

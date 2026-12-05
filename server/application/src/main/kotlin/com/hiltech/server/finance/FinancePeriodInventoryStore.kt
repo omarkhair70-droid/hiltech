@@ -9,7 +9,12 @@ import java.util.UUID
 internal class FinancePeriodInventoryStore(private val jdbc: JdbcTemplate) {
     private data class Amount(val account: UUID, val currency: String, val value: BigDecimal)
 
-    fun check(balances: FinanceDeskBalances, observedAt: Instant): FinancePeriodReadinessCheck {
+    private data class BasisRow(val movements: Long,val exceptions: Long,val amount: Amount?,val snapshot: String)
+
+    fun check(balances: FinanceDeskBalances, observedAt: Instant): FinancePeriodReadinessCheck =
+        evidence(balances,observedAt,includeFingerprint=false).first
+
+    fun evidence(balances: FinanceDeskBalances, observedAt: Instant, includeFingerprint: Boolean = true): Pair<FinancePeriodReadinessCheck,String> {
         val ledger = balances.rows.filter { it.accountKind == "INVENTORY_ASSET" }.associate {
             (it.accountId to it.currency) to (it.closingDebit.toBigDecimal() - it.closingCredit.toBigDecimal())
         }
@@ -18,21 +23,21 @@ internal class FinancePeriodInventoryStore(private val jdbc: JdbcTemplate) {
             { row, _ ->
                 val account = row.getObject("inventory_account_id", UUID::class.java)
                 val amount = account?.let { Amount(it, row.getString("currency").trim(), row.getBigDecimal("amount")) }
-                Triple(row.getLong("movement_count"), row.getLong("exception_count"), amount)
+                BasisRow(row.getLong("movement_count"),row.getLong("exception_count"),amount,row.getString("snapshot_sha256"))
             },
-            balances.organizationId, balances.periodId, observedAt.atOffset(ZoneOffset.UTC),
+            balances.organizationId, balances.periodId, observedAt.atOffset(ZoneOffset.UTC), includeFingerprint,
         )
-        val (movements, exceptions) = entries.first()
-        if (exceptions > 0) return FinancePeriodReadinessCheck("PERIOD_END_INVENTORY", "REVIEW", exceptions)
-        val carrying = entries.mapNotNull { it.third }.associate { (it.account to it.currency) to it.value }
-        if (movements == 0L && ledger.isEmpty()) return FinancePeriodReadinessCheck("PERIOD_END_INVENTORY", "NOT_VERIFIED")
+        val (movements,exceptions,_,snapshot) = entries.first()
+        if (exceptions > 0) return FinancePeriodReadinessCheck("PERIOD_END_INVENTORY", "REVIEW", exceptions) to snapshot
+        val carrying = entries.mapNotNull { it.amount }.associate { (it.account to it.currency) to it.value }
+        if (movements == 0L && ledger.isEmpty()) return FinancePeriodReadinessCheck("PERIOD_END_INVENTORY", "NOT_VERIFIED") to snapshot
 
         val differences = (ledger.keys + carrying.keys).count { key ->
             (ledger[key] ?: BigDecimal.ZERO).compareTo(carrying[key] ?: BigDecimal.ZERO) != 0
         }.toLong()
         return FinancePeriodReadinessCheck(
             "PERIOD_END_INVENTORY", if (differences == 0L) "PASS" else "BLOCKED", differences,
-        )
+        ) to snapshot
     }
 }
 
@@ -41,10 +46,10 @@ internal class FinancePeriodInventoryStore(private val jdbc: JdbcTemplate) {
 // longer verify is an exception even if total debits happen to agree.
 private val periodInventorySql = """
     WITH requested AS (
-        SELECT CAST(? AS uuid) AS organization_id, CAST(? AS uuid) AS period_id, CAST(? AS timestamptz) AS observed_at
+        SELECT CAST(? AS uuid) AS organization_id, CAST(? AS uuid) AS period_id, CAST(? AS timestamptz) AS observed_at, CAST(? AS boolean) AS fingerprint
     ), scope AS (
         SELECT p.organization_id, p.id, p.date_start,
-            (p.date_end + 1)::timestamp AT TIME ZONE 'UTC' AS cutoff, r.observed_at
+            (p.date_end + 1)::timestamp AT TIME ZONE 'UTC' AS cutoff, r.observed_at, r.fingerprint
         FROM requested r JOIN finance_gl_period p ON p.organization_id = r.organization_id AND p.id = r.period_id
     ), movements AS MATERIALIZED (
         SELECT m.* FROM stock_movement m JOIN scope s USING (organization_id)
@@ -179,6 +184,20 @@ private val periodInventorySql = """
     SELECT (SELECT count(*) FROM movements) AS movement_count,
         (SELECT count(*) FROM coverage_exceptions) + (SELECT count(*) FROM pool_exceptions)
             + (SELECT count(*) FROM layer_exceptions) AS exception_count,
-        a.inventory_account_id, a.currency, a.amount
+        a.inventory_account_id, a.currency, a.amount, basis.snapshot_sha256
     FROM scope s LEFT JOIN carrying_amounts a ON true
+    CROSS JOIN LATERAL (
+        SELECT CASE WHEN s.fingerprint THEN (
+            SELECT encode(sha256(convert_to(coalesce(string_agg(f.fact,'|' ORDER BY f.fact),''),'UTF8')),'hex')
+            FROM (
+            SELECT 'movement:'||to_jsonb(m)::text AS fact FROM movements m
+            UNION ALL SELECT 'root:'||to_jsonb(r)::text FROM roots r
+            UNION ALL SELECT 'flow:'||to_jsonb(f)::text FROM flows f
+            UNION ALL SELECT 'credit:'||to_jsonb(c)::text FROM supplier_credits c
+            UNION ALL SELECT 'loss:'||to_jsonb(l)::text FROM supplier_losses l
+            UNION ALL SELECT 'layer:'||to_jsonb(l)::text FROM layers l
+            UNION ALL SELECT 'pool:'||to_jsonb(e)::text FROM events e
+            ) f
+        ) ELSE '' END AS snapshot_sha256
+    ) basis
 """.trimIndent()

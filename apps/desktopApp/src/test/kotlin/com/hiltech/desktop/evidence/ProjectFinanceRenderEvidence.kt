@@ -14,7 +14,9 @@ import com.hiltech.shared.core.design.HiltechLanguage
 import com.hiltech.shared.core.design.HiltechLanguageProvider
 import com.hiltech.shared.core.design.HiltechOperationalTheme
 import com.hiltech.shared.core.design.LocalHiltechOperationalColors
+import com.hiltech.shared.core.finance.FinanceAccountingDeskApiClient
 import com.hiltech.shared.core.finance.FinanceEvidenceReadApis
+import com.hiltech.shared.core.finance.financeAccountingDeskWorkspace
 import com.hiltech.shared.core.finance.FinanceInvoiceCandidateSection
 import com.hiltech.shared.core.finance.FinanceProjectSourceApiClient
 import com.hiltech.shared.core.finance.financeProjectSourcesWorkspace
@@ -38,6 +40,8 @@ private const val journal = "33333333-3333-4333-8333-333333333333"
 private const val movement = "44444444-4444-4444-8444-444444444444"
 private const val renewal = "66666666-6666-4666-8666-666666666666"
 private const val termination = "77777777-7777-4777-8777-777777777777"
+private const val period = "55555555-5555-4555-8555-555555555555"
+private const val certificate = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
 private const val distribution = "99999999-9999-4999-8999-999999999999"
 private const val operation = "88888888-8888-4888-8888-888888888888"
 
@@ -49,6 +53,49 @@ fun main() = runBlocking {
     val path = "/v1/finance/organizations/$organization"
     val canReadBilling = AtomicBoolean(true)
     val billingRequests = AtomicInteger(0)
+    val fiscalRecordCount=AtomicInteger(0)
+    val fiscalRecorded=AtomicBoolean(false)
+    val fiscalReadinessAllowed=AtomicBoolean(true)
+    val fiscalChecks=listOf("POSTED_JOURNAL_INTEGRITY","RECORDED_ACTIVITY","PRIOR_JOURNAL_INTEGRITY",
+        "PRIOR_PERIOD_CLOSURES","POSTED_TRIAL_BALANCE","RECORDED_OPENING_BASIS","RECORDED_POSITION_EQUATION",
+        "RECORDED_CASH_CLASSIFICATION").map { code -> """{"code":"$code","state":"PASS","count":${if(code=="RECORDED_ACTIVITY") 4 else 0}}""" }+
+        listOf("PERIOD_ENDED","PERIOD_CONTINUITY").map {code->"""{"code":"$code","state":"PASS"}"""}+
+        listOf("""{"code":"PERIOD_END_INVENTORY","state":"PASS","count":0}""",
+            """{"code":"SUBLEDGER_COMPLETENESS","state":"NOT_VERIFIED"}""",
+            """{"code":"COMPANY_CLOSE_CERTIFICATION","state":"NOT_VERIFIED"}""")
+    server.createContext("$path/accounting-desk/exposure/AP") { call ->
+        call.json("""{"organizationId":"$organization","kind":"AP","asOfDate":"2026-12-05","offset":0,
+            "hasMore":false,"totals":[],"records":[]}""")
+    }
+    server.createContext("$path/accounting-desk/periods") { call ->
+        call.json("""{"organizationId":"$organization","records":[{"id":"$period","dateStart":"2026-11-01",
+            "dateEnd":"2026-11-30","state":"OPEN"}],"hasMore":false}""")
+    }
+    server.createContext("$path/accounting-desk/period-readiness") { call ->
+        val checks=if(fiscalReadinessAllowed.get()) fiscalChecks.joinToString(",")
+            else """{"code":"FULL_POSTED_SCOPE","state":"NOT_VERIFIED"}"""
+        val ledgerDigest="b".repeat(64)
+        val withLedger=if(fiscalReadinessAllowed.get()) ",\"journalCount\":4,\"snapshotSha256\":\"$ledgerDigest\"" else ""
+        call.json("""{"organizationId":"$organization","periodId":"$period","dateStart":"2026-11-01",
+            "dateEnd":"2026-11-30","periodState":"OPEN","observedAt":"2026-12-05T12:00:00Z",
+            "fullPostedScope":${fiscalReadinessAllowed.get()},"canCertifyCompleteClose":false,"checks":[$checks]$withLedger}""")
+    }
+    server.createContext("$path/periods/$period/company-certification") { call ->
+        fun receipt(): String {
+            val recordedId=if(fiscalRecorded.get()) '"'.toString()+certificate+'"' else "null"
+            return """{"organizationId":"$organization","periodId":"$period","dateStart":"2026-11-01",
+            "dateEnd":"2026-11-30","checks":[],"snapshot":"${"b".repeat(64)}","proposalId":"$certificate",
+            "state":"${if(fiscalRecorded.get()) "CERTIFIED" else "APPROVED"}",
+            "canRecord":${!fiscalRecorded.get()},"recordedId":$recordedId,
+            "reviewReference":"CLOSE-PROOF-024"}"""
+        }
+        if(call.requestMethod=="POST" && call.requestURI.path.endsWith("/$certificate/record")) {
+            check(call.requestHeaders.getFirst("Idempotency-Key")==operation)
+            fiscalRecordCount.incrementAndGet()
+            fiscalRecorded.set(true)
+        }
+        call.json(receipt())
+    }
     val distributionAllowed = AtomicBoolean(false)
     val distributionPosted = AtomicBoolean(false)
     val distributionWrites = AtomicInteger(0)
@@ -255,6 +302,38 @@ fun main() = runBlocking {
             }
             check(distributionWrites.get()==2)
             println("HILTECH_PROJECT_COST_DISTRIBUTION_RENDER_PASS")
+            val accounting = FinanceAccountingDeskApiClient(HiltechApiClient(http,"http://127.0.0.1:${server.address.port}",{ "synthetic" },{ "render" }))
+            val desk = financeAccountingDeskWorkspace(accounting,"finance-render",organization,"finance-render",
+                ledgerEnabled=true,newOperationId={operation})
+            for(language in HiltechLanguage.entries) {
+                fiscalRecorded.set(false)
+                val certificationScene = ImageComposeScene(650,1260,coroutineContext=coroutineContext) {
+                    HiltechLanguageProvider(language) {
+                        HiltechOperationalTheme(dark=false) {desk.content {}}
+                    }
+                }
+                try {
+                    certificationScene.click(language.text("فحوصات إقفال الفترة","Period close checks"))
+                    certificationScene.awaitNode("CLOSE-PROOF-024")
+                    certificationScene.click(language.text("تسجيل شهادة المطابقة","Record reconciliation certificate"))
+                    certificationScene.awaitNode(language.text("شهادة المطابقة مسجلة","Reconciliation certificate recorded"))
+                    certificationScene.save(output.resolve("period-certification-${language.code}-650.png"))
+                } finally { certificationScene.close() }
+            }
+            check(fiscalRecordCount.get()==2)
+            fiscalReadinessAllowed.set(false)
+            val limited = ImageComposeScene(650,1260,coroutineContext=coroutineContext) {
+                HiltechLanguageProvider(HiltechLanguage.English) {
+                    HiltechOperationalTheme(dark=false) {desk.content {}}
+                }
+            }
+            try {
+                limited.click("Period close checks")
+                limited.awaitNode("Full checks require access to payroll journals.")
+                check(limited.findNode("Record reconciliation certificate",clickable=true)==null)
+                check(fiscalRecordCount.get()==2)
+            } finally { limited.close() }
+            println("HILTECH_COMPANY_PERIOD_CERTIFICATION_RENDER_PASS")
         }
     } finally {
         server.stop(0)

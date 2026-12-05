@@ -145,6 +145,7 @@ private fun FinanceAccountingDesk(client:FinanceAccountingDeskApiClient,org:Stri
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf(false) }
     var selectedJournal by remember { mutableStateOf<Pair<String,String>?>(null) }
+    var companyCertificationWriteLocked by remember { mutableStateOf(false) }
     var assetCertificationOpen by remember { mutableStateOf(false) }
     val selectedPeriod = periods?.records?.singleOrNull { it.id == periodId }
 
@@ -191,12 +192,12 @@ private fun FinanceAccountingDesk(client:FinanceAccountingDeskApiClient,org:Stri
             val tabs=listOf("AP","AR")+(if(periods!=null) listOf("BALANCES","LEDGER","PERIOD_READINESS","STOCK_COST","STOCK_VALUATION") else emptyList())+
                 (if(periods!=null && supplierClaims!=null && newOperationId!=null) listOf("FIXED_ASSETS") else emptyList())
             tabs.forEach { item ->
-                FilterChip(selected=tab==item,onClick={
+                FilterChip(selected=tab==item,enabled=!companyCertificationWriteLocked,onClick={
                     if(tab!=item) { tab=item; offset=0; exposure=null; ledger=null; balances=null; stockCost=null; stockValuation=null; loading=true }
                 },label={Text(deskKind(item))})
             }
         }
-        if(tab!="FIXED_ASSETS") TextButton(onClick={offset=0;exposure=null;ledger=null;balances=null;stockCost=null;stockValuation=null;loading=true;revision++},enabled=!loading) {
+        if(tab!="FIXED_ASSETS") TextButton(onClick={offset=0;exposure=null;ledger=null;balances=null;stockCost=null;stockValuation=null;loading=true;revision++},enabled=!loading && !companyCertificationWriteLocked) {
             Text(hiltechText("تحديث من المصدر","Refresh from source"))
         }
         if(tab=="FIXED_ASSETS" && supplierClaims!=null && newOperationId!=null) {
@@ -214,14 +215,18 @@ private fun FinanceAccountingDesk(client:FinanceAccountingDeskApiClient,org:Stri
                     list.records.map { HiltechRecordChoice(it.id,it.dateStart+" — "+it.dateEnd,
                         if(it.state=="CLOSED") hiltechText("مقفلة","Closed") else hiltechText("مفتوحة","Open")) },
                     onChange={ if(periodId!=it || offset!=0) {periodId=it;offset=0;ledger=null;balances=null;loading=true} },
-                    allowKnownReference=false,allowClear=false,enabled=!loading)
+                    allowKnownReference=false,allowClear=false,enabled=!loading && !companyCertificationWriteLocked)
                 if(list.hasMore) Text(hiltechText("تظهر أحدث 100 فترة فقط.","Showing the latest 100 periods only."))
             }
             if(periods==null) Text(hiltechText("لم يتأكد الوصول إلى الدفتر الحالي.","Current ledger access was not confirmed."))
             else if(periodId.isBlank()) Text(hiltechText("لا توجد فترة محاسبية مسجلة.","No recorded accounting period."))
             readiness?.takeIf {
                 tab == "PERIOD_READINESS" && selectedPeriod != null && it.periodId.equals(selectedPeriod.id, true) && !loading
-            }?.let { FinancePeriodReadinessPanel(it) }
+            }?.let { report ->
+                if(report.fullPostedScope && newOperationId!=null) CompanyPeriodCertificationPanel(client,org,report.periodId,installation,
+                    newOperationId,onReauthenticate) {companyCertificationWriteLocked=it}
+                FinancePeriodReadinessPanel(report)
+            }
             balances?.takeIf{tab=="BALANCES"&&it.periodId==periodId&&!loading}?.let{DeskBalances(it)}
             ledger?.takeIf { tab=="LEDGER"&&it.periodId==periodId && it.offset==offset && !loading }?.let { data ->
                 HiltechPanel(Modifier.fillMaxWidth()) {

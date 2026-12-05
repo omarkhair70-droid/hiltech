@@ -15,6 +15,7 @@ import com.hiltech.shared.core.finance.SupplierBankReturnDto
 import com.hiltech.shared.core.finance.SupplierCreditAdjustmentRowDto
 import com.hiltech.shared.core.finance.AssetAccountingRowDto
 import com.hiltech.shared.core.finance.AssetCertificationDto
+import com.hiltech.shared.core.finance.CompanyPeriodCertificationDto
 import com.hiltech.shared.core.finance.RenewalBillingMilestoneDto
 import com.hiltech.shared.core.finance.TerminationReviewDto
 import com.hiltech.shared.core.finance.RetentionReviewDto
@@ -44,6 +45,13 @@ class ApprovalApiClient(
         return api.request(HttpMethod.Get, "/v1/finance/project-cost-distribution-reviews/$id",
             options=HiltechRequestOptions(installationId=installation),
             decode={ json.decodeFromString(ProjectCostDistributionDto.serializer(),it) })
+    }
+
+    internal suspend fun companyPeriodCertificationReview(id: String,installation: String): CompanyPeriodCertificationDto {
+        require(APPROVAL_ID_PATTERN.matches(id))
+        return api.request(HttpMethod.Get,"/v1/finance/company-period-certification-reviews/$id",
+            HiltechRequestOptions(installationId=installation),
+            decode={json.decodeFromString(CompanyPeriodCertificationDto.serializer(),it)})
     }
 
     internal suspend fun projectRetentionReview(id: String, installation: String): RetentionReviewDto {

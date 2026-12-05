@@ -178,7 +178,7 @@ class CompanyAdministrationApiClientTest {
                 HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
         })
         val api = client(http)
-        assertEquals(45, companyReviewWorkflows.size)
+        assertEquals(46, companyReviewWorkflows.size)
         assertTrue("FINANCE_SUPPLIER_CREDIT_ADJUSTMENT" in companyReviewWorkflows)
         assertTrue("FINANCE_ASSET_ACCOUNTING" in companyReviewWorkflows)
         assertTrue("FINANCE_ASSET_CERTIFICATION" in companyReviewWorkflows)
