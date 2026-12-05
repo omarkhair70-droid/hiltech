@@ -205,3 +205,11 @@ tasks.register<JavaExec>("renderProjectFinanceEvidence") {
     classpath = testRuntimeClasspath
     mainClass.set("com.hiltech.desktop.evidence.ProjectFinanceRenderEvidenceKt")
 }
+
+tasks.register<JavaExec>("renderFixedAssetEvidence") {
+    group = "verification"
+    description = "Renders posted fixed asset cutover and sale treatments in both languages."
+    dependsOn(tasks.named("testClasses"))
+    classpath = testRuntimeClasspath
+    mainClass.set("com.hiltech.desktop.evidence.FixedAssetRenderEvidenceKt")
+}

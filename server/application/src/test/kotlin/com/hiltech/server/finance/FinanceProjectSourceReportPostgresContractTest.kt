@@ -86,6 +86,9 @@ class FinanceProjectSourceReportPostgresContractTest {
        CREATE TEMP TABLE finance_ap_posted_journal_line(LIKE finance_ar_posted_journal_line);
        CREATE TEMP TABLE finance_ap_journal_reversal_line(organization_id uuid,reversal_id uuid,line_number int,gl_account_id uuid,side text,amount numeric);
        CREATE TEMP TABLE finance_settlement_gl_journal_line(LIKE finance_ar_posted_journal_line);
+       CREATE TEMP TABLE finance_asset_accounting_history(organization_id uuid,id uuid,sale_journal_id uuid,
+         period_id uuid,currency varchar(3),action text);
+       CREATE TEMP TABLE finance_asset_accounting_line(LIKE finance_ar_posted_journal_line);
    """.trimIndent())
    val definition = jdbc.queryForObject("SELECT pg_get_viewdef('public.finance_project_posted_contribution_line'::regclass)",String::class.java)!!
    jdbc.execute("CREATE TEMP VIEW finance_project_posted_contribution_line AS " + definition.replace("public.","pg_temp."))
@@ -116,6 +119,16 @@ class FinanceProjectSourceReportPostgresContractTest {
        rows.single { it.periodId == feb })
    assertEquals("50",rows.single { it.currency == "USD" }.contribution)
    assertTrue(postedProjectContribution(jdbc,UUID.randomUUID(),project).isEmpty())
+
+   val disposal = UUID.randomUUID()
+   jdbc.update("INSERT INTO finance_asset_accounting_history VALUES (?,?,?,?,'EGP','SALE_RETIREMENT')",org,disposal,ar,feb)
+   jdbc.update("INSERT INTO finance_asset_accounting_line VALUES (?,?,2,?,'DEBIT',100),(?,?,4,?,'DEBIT',20)",
+       org,disposal,revenue,org,disposal,expense)
+   val withSale = postedProjectContribution(jdbc,org,project)
+   assertEquals(rows.single { it.periodId==jan && it.currency=="EGP" },
+       withSale.single { it.periodId==jan && it.currency=="EGP" })
+   assertEquals(FinanceProjectPostedContribution(feb,"2026-02-01","2026-02-28","EGP","-100","-10","-90",2,0),
+       withSale.single { it.periodId==feb })
   }
  }
 

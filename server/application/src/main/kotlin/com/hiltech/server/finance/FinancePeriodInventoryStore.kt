@@ -79,6 +79,10 @@ private val periodInventorySql = """
             AND j.journal_family='SUPPLIER_COMMERCIAL_CLAIM'
         JOIN movements m ON m.organization_id=x.organization_id AND m.id=x.dispatch_movement_id
         JOIN roots r ON r.organization_id=x.organization_id AND r.movement_id=x.source_movement_id
+        WHERE NOT EXISTS (SELECT 1 FROM finance_supplier_dispatch_loss_correction correction
+            JOIN period_journals posted ON posted.organization_id=correction.organization_id AND posted.journal_id=correction.id
+                AND posted.journal_family='SUPPLIER_COMMERCIAL_CLAIM'
+            WHERE correction.organization_id=x.organization_id AND correction.original_loss_id=x.id)
     ), coverage_exceptions AS (
         SELECT m.id FROM movements m
         JOIN scope s ON s.organization_id = m.organization_id

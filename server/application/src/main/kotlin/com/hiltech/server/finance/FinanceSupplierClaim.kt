@@ -52,7 +52,7 @@ data class SupplierClaimDraft(
 )
 
 data class PostSupplierClaim(val operationId: UUID)
-data class CorrectSupplierRefund(
+data class SupplierClaimCorrection(
     val operationId: UUID, val periodId: UUID, val documentReference: String, val documentOn: LocalDate, val reason: String,
 )
 data class SupplierDispatchLossDraft(
@@ -79,6 +79,7 @@ data class SupplierClaimRow(
     val bankReference: String?, val period: String, val documentReference: String, val documentOn: String, val reason: String,
     val state: String, val canPost: Boolean, val journalId: UUID?, val canCorrect: Boolean,
     val dispatchResponseId: UUID? = null, val quantity: String? = null, val unit: String? = null,
+    val originalLossId: UUID? = null, val canReverseLoss: Boolean = false,
 )
 data class SupplierClaimPage(
     val organizationId: UUID, val canPrepare: Boolean, val sources: List<SupplierClaimSource>,
@@ -239,7 +240,7 @@ class FinanceSupplierClaim(
     }
 
     @Transactional
-    fun correctRefund(actor: UUID, org: UUID, refund: UUID, input: CorrectSupplierRefund, correlation: String): SupplierClaimRow {
+    fun correctRefund(actor: UUID, org: UUID, refund: UUID, input: SupplierClaimCorrection, correlation: String): SupplierClaimRow {
         if (!roles.authorized(actor, org, "preparer")) claimHidden()
         val original = jdbc.query("""
             SELECT reversal_id,credit_account_id,bank_line_id,amount FROM finance_supplier_claim_journal
@@ -275,6 +276,28 @@ class FinanceSupplierClaim(
                 FROM selected c CROSS JOIN proposal p
             """.trimIndent(),org,input.responseId,id,input.operationId,input.periodId,input.accountId,reference,input.documentOn,reason,
                 review.policyVersion,review.binding,review.bindingVersion,actor,now)
+            if (prepared!=1) claimStale()
+            requestApproval(actor,org,id,review,correlation)
+        }
+        return detail(actor,org,id,false)
+    }
+
+    @Transactional
+    fun reverseDispatchLoss(actor: UUID, org: UUID, loss: UUID, input: SupplierClaimCorrection, correlation: String): SupplierClaimRow {
+        if (!roles.authorized(actor,org,"preparer")) claimHidden()
+        val id = claimUuid("supplier-dispatch-loss-reversal:${input.operationId}")
+        val reference = claimDocumentReference(input.documentReference)
+        val reason = claimReason(input.reason)
+        write(actor,id,input.operationId,"FINANCE_SUPPLIER_DISPATCH_LOSS_REVERSAL_REQUESTED","$org|$loss|$input",correlation) {
+            val review = source.policy(org,actor) ?: claimHidden()
+            val prepared = jdbc.update("""
+                INSERT INTO finance_supplier_claim_proposal(id,operation_id,organization_id,action,period_id,account_id,
+                    amount,document_reference,document_on,reason,policy_version,reviewer_binding_id,
+                    reviewer_binding_version,prepared_by,prepared_at,original_loss_id)
+                SELECT ?,?,l.organization_id,'VOID_LOSS',?,l.inventory_account_id,l.amount,?,?,?,?,?,?,?,?,l.id
+                FROM finance_supplier_dispatch_loss_reversible l WHERE l.organization_id=? AND l.id=?
+            """.trimIndent(),id,input.operationId,input.periodId,reference,input.documentOn,reason,review.policyVersion,
+                review.binding,review.bindingVersion,actor,clock.instant().atOffset(ZoneOffset.UTC),org,loss)
             if (prepared!=1) claimStale()
             requestApproval(actor,org,id,review,correlation)
         }
@@ -340,28 +363,34 @@ class FinanceSupplierClaim(
     private fun detail(actor: UUID, org: UUID, id: UUID, operator: Boolean, corrector: Boolean = false): SupplierClaimRow {
         val row = source.row(org, id) ?: claimHidden()
         val approval = engine.subjectStatus(row.ref, CLAIM_POLICY)
-        if (row.action=="DISPATCH_LOSS") {
+        if (row.action in setOf("DISPATCH_LOSS","VOID_LOSS")) {
             return jdbc.query("""
                 SELECT s.display_name,r.document_reference,l.currency,p.amount,
                     expense.account_code || ' ' || expense.account_name,inventory.account_code || ' ' || inventory.account_name,
-                    f.date_start || ' – ' || f.date_end,p.document_reference,p.document_on,p.reason,j.id,l.response_id,l.quantity,m.unit_code
+                    f.date_start || ' – ' || f.date_end,p.document_reference,p.document_on,p.reason,j.id,l.response_id,l.quantity,m.unit_code,
+                    p.original_loss_id,EXISTS(SELECT 1 FROM finance_supplier_dispatch_loss_reversible eligible
+                        WHERE eligible.organization_id=p.organization_id AND eligible.id=j.id)
                 FROM finance_supplier_claim_proposal p
-                JOIN finance_supplier_dispatch_loss_source l ON l.organization_id=p.organization_id AND l.proposal_id=p.id
+                LEFT JOIN finance_supplier_claim_posted original ON original.organization_id=p.organization_id AND original.id=p.original_loss_id
+                JOIN finance_supplier_dispatch_loss_source l ON l.organization_id=p.organization_id AND l.proposal_id=coalesce(original.proposal_id,p.id)
                 JOIN organization s ON s.id=l.supplier_organization_id
                 JOIN procurement_supplier_return_response r ON r.organization_id=l.organization_id AND r.id=l.response_id
                 JOIN stock_movement m ON m.organization_id=l.organization_id AND m.id=l.dispatch_movement_id
-                JOIN finance_gl_account expense ON expense.organization_id=p.organization_id AND expense.id=p.account_id
+                JOIN finance_supplier_claim_proposal original_treatment ON original_treatment.organization_id=l.organization_id AND original_treatment.id=l.proposal_id
+                JOIN finance_gl_account expense ON expense.organization_id=p.organization_id AND expense.id=original_treatment.account_id
                 JOIN finance_gl_account inventory ON inventory.organization_id=l.organization_id AND inventory.id=l.inventory_account_id
                 JOIN finance_gl_period f ON f.organization_id=p.organization_id AND f.id=p.period_id
                 LEFT JOIN finance_supplier_claim_posted j ON j.organization_id=p.organization_id AND j.proposal_id=p.id
                 WHERE p.organization_id=? AND p.id=?
             """.trimIndent(), { r, _ ->
                 val journal = r.getObject(11,UUID::class.java)
+                val original = r.getObject(15,UUID::class.java)
                 SupplierClaimRow(id,null,row.action,r.getString(1),r.getString(2),r.getString(3).trim(),
-                    r.getBigDecimal(4).toPlainString(),r.getString(5),r.getString(6),null,r.getString(7),r.getString(8),
+                    r.getBigDecimal(4).toPlainString(),r.getString(if(original==null)5 else 6),r.getString(if(original==null)6 else 5),
+                    null,r.getString(7),r.getString(8),
                     r.getString(9),r.getString(10),if(journal==null) approval?.state?.name ?: "UNAVAILABLE" else "POSTED",
                     journal==null && operator && postable(actor,row,approval?.approvalRequestId,approval?.state),
-                    journal,false,r.claimUuid(12),r.getBigDecimal(13).toPlainString(),r.getString(14))
+                    journal,false,r.claimUuid(12),r.getBigDecimal(13).toPlainString(),r.getString(14),original,corrector && r.getBoolean(16))
             },org,id).singleOrNull() ?: claimHidden()
         }
         return jdbc.query("""
@@ -432,8 +461,12 @@ class FinanceSupplierClaimController(private val service: FinanceSupplierClaim) 
         noStore(service.prepareDispatchLoss(actor(http),org,input,context(http,input.operationId)))
 
     @PostMapping("/v1/finance/organizations/{org}/supplier-commercial-claims/refunds/{id}/correct")
-    fun correctRefund(http: HttpServletRequest, @PathVariable org: UUID, @PathVariable id: UUID, @RequestBody input: CorrectSupplierRefund) =
+    fun correctRefund(http: HttpServletRequest, @PathVariable org: UUID, @PathVariable id: UUID, @RequestBody input: SupplierClaimCorrection) =
         noStore(service.correctRefund(actor(http),org,id,input,context(http,input.operationId)))
+
+    @PostMapping("/v1/finance/organizations/{org}/supplier-commercial-claims/dispatch-losses/{id}/reverse")
+    fun reverseDispatchLoss(http: HttpServletRequest, @PathVariable org: UUID, @PathVariable id: UUID, @RequestBody input: SupplierClaimCorrection) =
+        noStore(service.reverseDispatchLoss(actor(http),org,id,input,context(http,input.operationId)))
 
     @PostMapping("/v1/finance/organizations/{org}/supplier-commercial-claims/{id}/post")
     fun post(http: HttpServletRequest, @PathVariable org: UUID, @PathVariable id: UUID, @RequestBody input: PostSupplierClaim) =

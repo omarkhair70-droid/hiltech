@@ -37,6 +37,11 @@ class AssetAccountingPostgresContractTest {
             val contra = UUID.randomUUID()
             val expense = UUID.randomUUID()
             val disposalLoss = UUID.randomUUID()
+            val disposalGain = UUID.randomUUID()
+            val revenue = UUID.randomUUID()
+            val secondRevenue = UUID.randomUUID()
+            val receivable = UUID.randomUUID()
+            val tax = UUID.randomUUID()
             val preparer = UUID.randomUUID()
             val reviewer = UUID.randomUUID()
             val poster = UUID.randomUUID()
@@ -52,7 +57,9 @@ class AssetAccountingPostgresContractTest {
             db.change("INSERT INTO finance_asset_cost_source VALUES(?,'OPENING',?,1,?,100,'EGP',?,?)",
                 org,opening,cost,now.minusDays(5),opening)
             db.change("INSERT INTO finance_gl_period VALUES(?,?,?,?,'OPEN','Asset proof period',?)",period,org,date.minusDays(1),date.plusDays(7),now)
-            for ((id,kind) in listOf(cost to "FIXED_ASSET",contra to "ACCUMULATED_DEPRECIATION",expense to "EXPENSE",disposalLoss to "EXPENSE")) {
+            for ((id,kind) in listOf(cost to "FIXED_ASSET",contra to "ACCUMULATED_DEPRECIATION",expense to "EXPENSE",
+                disposalLoss to "EXPENSE",disposalGain to "OTHER_INCOME",revenue to "SALES_REVENUE",secondRevenue to "SALES_REVENUE",
+                receivable to "CUSTOMER_RECEIVABLE",tax to "TAX_PAYABLE")) {
                 db.change("INSERT INTO finance_gl_account VALUES(?,?,?,'APPROVED','EGP')",id,org,kind)
             }
             db.change("""
@@ -65,7 +72,8 @@ class AssetAccountingPostgresContractTest {
 
             fun proposal(action: String, amount: Int? = null, assetId: UUID = asset, residual: Int = 10,
                          original: UUID? = null, openingGross: Int? = null, openingContra: Int? = null,
-                         openingCreditLine: Int = 2, fromOpening: Boolean = openingGross!=null): Pair<UUID,UUID> {
+                         openingCreditLine: Int = 2, fromOpening: Boolean = openingGross!=null,
+                         saleJournal: UUID? = null, gainAccount: UUID = disposalGain): Pair<UUID,UUID> {
                 val id = UUID.randomUUID()
                 val approval = UUID.randomUUID()
                 val capitalization = action=="CAPITALIZE"
@@ -74,13 +82,14 @@ class AssetAccountingPostgresContractTest {
                         source_kind,source_journal_id,source_line_number,cost_account_id,contra_account_id,depreciation_account_id,
                         retirement_account_id,residual_amount,depreciation_amount,document_reference,reason,policy_version,
                         reviewer_binding_id,reviewer_binding_version,prepared_by,prepared_at,original_depreciation_id,
-                        opening_gross_amount,opening_contra_line_number,opening_accumulated_amount)
-                    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'Asset policy proof','Verified fixed asset treatment',1,?,1,?,?,?,?,?,?)
+                        opening_gross_amount,opening_contra_line_number,opening_accumulated_amount,sale_journal_id,sale_gain_account_id)
+                    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'Asset policy proof','Verified fixed asset treatment',1,?,1,?,?,?,?,?,?,?,?)
                 """,id,org,UUID.randomUUID(),assetId,period,action,date,
                     (if(fromOpening) "OPENING" else "AP").takeIf{capitalization},(if(fromOpening) opening else source).takeIf{capitalization},
                     1.takeIf{capitalization},cost.takeIf{capitalization},contra.takeIf{capitalization},expense.takeIf{capitalization},
                     disposalLoss.takeIf{capitalization},residual.takeIf{capitalization},amount,binding,preparer,now,original,
-                    openingGross,openingCreditLine.takeIf { openingContra!=null },openingContra)
+                    openingGross,openingCreditLine.takeIf { openingContra!=null },openingContra,saleJournal,
+                    gainAccount.takeIf { saleJournal!=null })
                 db.change("""
                     INSERT INTO approval_request VALUES(?,?,'FINANCE_ASSET_ACCOUNTING','FINANCE_ASSET_ACCOUNTING_REVIEW',
                         ?,1,1,?,'APPROVED',?)
@@ -161,6 +170,45 @@ class AssetAccountingPostgresContractTest {
             assertEquals(1,post(proposal("DEPRECIATE",15,assetId=secondAsset),afterOpening))
             assertEquals(listOf(Triple(expense,"DEBIT",15),Triple(contra,"CREDIT",15)),db.lines(afterOpening))
             assertEquals(listOf(60,40),db.assetBasis(secondAsset))
+
+            fun registerSale(assetId: UUID, net: Int, taxAmount: Int, secondNet: Int = 0): UUID {
+                val invoice = UUID.randomUUID()
+                val journal = UUID.randomUUID()
+                val saleRequest = UUID.randomUUID()
+                db.change("INSERT INTO finance_ar_issued_invoice VALUES(?,?,'ASSET-TEST')",invoice,org)
+                db.change("INSERT INTO finance_ar_posted_journal VALUES(?,?,?,?,?,?)",
+                    journal,org,invoice,"EGP",now.minusMinutes(5),net+taxAmount)
+                db.change("""
+                    INSERT INTO finance_ar_posted_journal_line VALUES(?,?,1,?,'DEBIT',?),(?,?,2,?,'CREDIT',?),(?,?,3,?,'CREDIT',?)
+                """,org,journal,receivable,net+taxAmount,org,journal,revenue,net-secondNet,org,journal,tax,taxAmount)
+                if (secondNet>0) db.change("INSERT INTO finance_ar_posted_journal_line VALUES(?,?,4,?,'CREDIT',?)",
+                    org,journal,secondRevenue,secondNet)
+                db.change("UPDATE asset SET lifecycle_state='RETIRED' WHERE id=?",assetId)
+                db.change("INSERT INTO asset_retirement_request VALUES(?,?,'SALE')",saleRequest,org)
+                db.change("INSERT INTO asset_retirement_outcome VALUES(?,?,?,?,'RETIRED',?,?)",
+                    UUID.randomUUID(),assetId,org,saleRequest,journal,now.plusMinutes(1))
+                return journal
+            }
+            val gainInvoice = registerSale(secondAsset,30,6,secondNet=18)
+            val lossInvoice = registerSale(thirdAsset,20,4)
+            reject { post(proposal("SALE_RETIREMENT",assetId=secondAsset,saleJournal=lossInvoice)) }
+            reject { post(proposal("SALE_RETIREMENT",assetId=secondAsset,saleJournal=gainInvoice,gainAccount=expense)) }
+            val gainProposal = proposal("SALE_RETIREMENT",assetId=secondAsset,saleJournal=gainInvoice)
+            reject { post(gainProposal,actor=reviewer) }
+            db.change("INSERT INTO finance_gl_period_close VALUES(?,?)",org,period)
+            reject { post(gainProposal) }
+            db.change("DELETE FROM finance_gl_period_close")
+            val saleGain = UUID.randomUUID()
+            assertEquals(1,post(gainProposal,saleGain))
+            assertEquals(listOf(Triple(contra,"DEBIT",40),Triple(revenue,"DEBIT",12),Triple(secondRevenue,"DEBIT",18),Triple(cost,"CREDIT",60),
+                Triple(disposalGain,"CREDIT",10)),db.lines(saleGain))
+            reject { post(proposal("SALE_RETIREMENT",assetId=secondAsset,saleJournal=gainInvoice)) }
+            val saleLoss = UUID.randomUUID()
+            assertEquals(1,post(proposal("SALE_RETIREMENT",assetId=thirdAsset,saleJournal=lossInvoice),saleLoss))
+            assertEquals(listOf(Triple(contra,"DEBIT",15),Triple(revenue,"DEBIT",20),Triple(cost,"CREDIT",40),
+                Triple(disposalLoss,"DEBIT",5)),db.lines(saleLoss))
+            assertEquals(listOf(30,36),db.saleAmounts(gainInvoice))
+            assertEquals(listOf(20,24),db.saleAmounts(lossInvoice))
         }
     }
 
@@ -172,6 +220,11 @@ class AssetAccountingPostgresContractTest {
                 CREATE TEMP TABLE finance_gl_opening_journal(id uuid,organization_id uuid,currency text);
                 CREATE TEMP TABLE finance_gl_opening_journal_line(organization_id uuid,journal_id uuid,
                     line_number int,gl_account_id uuid,side text,amount numeric);
+                CREATE TEMP TABLE finance_ar_issued_invoice(id uuid,organization_id uuid,invoice_number text);
+                CREATE TEMP TABLE finance_ar_posted_journal(id uuid,organization_id uuid,issued_invoice_id uuid,currency text,
+                    posted_at timestamptz,gross_amount numeric);
+                CREATE TEMP TABLE finance_ar_posted_journal_line(organization_id uuid,journal_id uuid,line_number int,gl_account_id uuid,
+                    side text,amount numeric);
                 CREATE TEMP TABLE finance_asset_cost_source (LIKE public.finance_asset_cost_source);
                 CREATE TEMP TABLE finance_gl_period (LIKE public.finance_gl_period);
                 CREATE TEMP TABLE finance_gl_period_close(organization_id uuid,period_id uuid);
@@ -191,7 +244,7 @@ class AssetAccountingPostgresContractTest {
                 CREATE TRIGGER asset_test_post BEFORE INSERT ON finance_asset_accounting_posted
                     FOR EACH ROW EXECUTE FUNCTION public.guard_finance_asset_accounting_posting();
             """)
-            for (view in listOf("finance_asset_opening_contra_source","finance_asset_accounting_history",
+            for (view in listOf("finance_asset_opening_contra_source","finance_asset_sale_proceeds","finance_asset_accounting_history",
                 "finance_asset_opening_allocation","finance_asset_accounting_basis","finance_asset_accounting_ready","finance_asset_accounting_line")) {
                 val definition = st.executeQuery("SELECT pg_get_viewdef('public.$view'::regclass)").use {
                     it.next()
@@ -212,6 +265,12 @@ class AssetAccountingPostgresContractTest {
         prepareStatement("SELECT side,amount FROM finance_asset_opening_allocation WHERE journal_id=? ORDER BY line_number").use { q ->
             q.setObject(1,journal)
             q.executeQuery().use { r -> buildList { while (r.next()) add("${r.getString(1)}:${r.getInt(2)}") } }
+        }
+
+    private fun Connection.saleAmounts(journal: UUID) =
+        prepareStatement("SELECT net_proceeds,gross_amount FROM finance_asset_sale_proceeds WHERE id=?").use { q ->
+            q.setObject(1,journal)
+            q.executeQuery().use { r -> check(r.next()); listOf(r.getInt(1),r.getInt(2)) }
         }
 
     private fun Connection.change(sql: String,vararg args: Any?): Int = prepareStatement(sql).use { statement ->

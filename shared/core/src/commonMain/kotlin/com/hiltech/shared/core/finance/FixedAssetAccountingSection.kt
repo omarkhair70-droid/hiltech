@@ -52,10 +52,16 @@ internal const val FIXED_ASSET_ACCOUNTING_REVIEW = "FINANCE_ASSET_ACCOUNTING"
     val id: String, val code: String, val name: String, val ownership: String, val nextAction: String? = null,
     val gross: String? = null, val accumulated: String? = null, val residual: String? = null,
     val currency: String? = null, val retiredOn: String? = null,
+    val sale: AssetSaleSourceDto? = null,
 )
 
 @Serializable internal data class AssetOpeningContraDto(
     val journalId: String, val line: Int, val accountId: String, val amount: String, val currency: String,
+)
+
+@Serializable internal data class AssetSaleSourceDto(
+    val journalId: String, val invoiceNumber: String, val currency: String, val netProceeds: String,
+    val receivable: String, val allocated: String, val outstanding: String,
 )
 
 @Serializable internal data class AssetAccountingRowDto(
@@ -67,6 +73,7 @@ internal const val FIXED_ASSET_ACCOUNTING_REVIEW = "FINANCE_ASSET_ACCOUNTING"
     val assetId: String? = null, val originalDepreciationId: String? = null,
     val canRequestDepreciationReversal: Boolean = false,
     val openingContraLine: Int? = null, val openingAccumulated: String? = null,
+    val sale: AssetSaleSourceDto? = null, val saleGainAccount: String? = null, val saleNetResult: String? = null,
 )
 
 @Serializable internal data class AssetAccountingPageDto(
@@ -85,8 +92,10 @@ internal const val FIXED_ASSET_ACCOUNTING_REVIEW = "FINANCE_ASSET_ACCOUNTING"
     val operationId: String, val assetId: String, val periodId: String, val action: String,
     val effectiveOn: String, val documentReference: String, val reason: String,
     val capitalization: AssetCapitalizationDto? = null, val depreciationAmount: String? = null,
-    val originalDepreciationId: String? = null,
+    val originalDepreciationId: String? = null, val sale: AssetSaleTreatmentDto? = null,
 )
+
+@Serializable internal data class AssetSaleTreatmentDto(val journalId: String, val gainAccountId: String)
 
 @Serializable internal data class PostFixedAssetDto(val operationId: String)
 
@@ -276,6 +285,7 @@ private fun AssetTreatmentFields(
     val action = requireNotNull(asset.nextAction)
     val capitalize = action=="CAPITALIZE"
     val depreciate = action=="DEPRECIATE"
+    val saleRetirement = action=="SALE_RETIREMENT"
     var journal by remember { mutableStateOf("") }
     var periodId by remember { mutableStateOf(page.periods.singleOrNull()?.id.orEmpty()) }
     var effectiveOn by remember { mutableStateOf(asset.retiredOn.orEmpty()) }
@@ -284,6 +294,7 @@ private fun AssetTreatmentFields(
     var contraId by remember { mutableStateOf("") }
     var depreciationId by remember { mutableStateOf("") }
     var retirementId by remember { mutableStateOf("") }
+    var gainId by remember { mutableStateOf("") }
     var reference by remember { mutableStateOf("") }
     var reason by remember { mutableStateOf("") }
     val cost = page.costSources.singleOrNull { it.key==journal }
@@ -332,12 +343,26 @@ private fun AssetTreatmentFields(
         HiltechKeyValue(hiltechText("مجمع الإهلاك","Accumulated depreciation"),"${asset.accumulated} ${asset.currency}")
         if (depreciate) AssetField(hiltechText("إهلاك الفترة حسب جدول الشركة","Depreciation from the company schedule"),
             depreciation,{depreciation=it},25,editable)
+        if (saleRetirement) {
+            HorizontalDivider()
+            val source = asset.sale
+            if (source==null) {
+                Text(hiltechText("لا توجد فاتورة بيع مؤهلة بنفس عملة الأصل في سجل الاستبعاد.",
+                    "The disposal record has no eligible posted sale invoice in the asset currency."),
+                    color=MaterialTheme.colorScheme.error)
+            } else {
+                AssetSaleFacts(source)
+                AssetAccountPicker(hiltechText("حساب ربح الاستبعاد","Disposal gain account"),gainId,
+                    page.accounts.filter { it.kind=="OTHER_INCOME" && (it.currency==null || it.currency==source.currency) },
+                    {gainId=it},editable)
+            }
+        }
     }
     HiltechRecordPicker(hiltechText("الفترة المفتوحة","Open fiscal period"),periodId,page.periods.map {
         HiltechRecordChoice(it.id,"${it.from} – ${it.through}")
     },{periodId=it},allowKnownReference=false,enabled=editable)
     HiltechDateField(hiltechText("تاريخ المعالجة","Accounting date"),effectiveOn,{effectiveOn=it},
-        optional=false,enabled=editable && asset.retiredOn==null)
+        optional=false,enabled=editable && (asset.retiredOn==null || saleRetirement))
     AssetField(hiltechText("مرجع المستند أو جدول الإهلاك","Supporting document or depreciation schedule"),
         reference,{reference=it},180,editable)
     AssetField(hiltechText("سبب المعالجة","Treatment reason"),reason,{reason=it},500,editable)
@@ -347,8 +372,11 @@ private fun AssetTreatmentFields(
         } && residual.trim().matches(Regex("[0-9]{1,18}(\\.[0-9]{1,6})?")) }
     val eligibleOpening = !opening || (settlementCanonicalAmount(openingGross.trim())!=null &&
         (openingLine=="none" || openingCredit!=null && settlementCanonicalAmount(openingAccumulated.trim())!=null))
+    val eligibleSale = !saleRetirement || (asset.sale!=null && effectiveOn>=asset.retiredOn.orEmpty() &&
+        page.accounts.any { it.id==gainId && it.kind=="OTHER_INCOME" && (it.currency==null || it.currency==asset.sale.currency) })
     val eligible = period!=null && effectiveOn in period.from..period.through &&
-        (!capitalize || eligibleCost!=null && eligibleOpening) && (!depreciate || settlementCanonicalAmount(depreciation.trim())!=null)
+        (!capitalize || eligibleCost!=null && eligibleOpening) && eligibleSale &&
+        (!depreciate || settlementCanonicalAmount(depreciation.trim())!=null)
     OutlinedButton(enabled=editable && eligible && reference.trim().length>=3 && reason.trim().length>=8,onClick={
         val treatment = eligibleCost?.let {
             AssetCapitalizationDto(it.kind,it.journalId,it.line,it.accountId,contraId,depreciationId,retirementId,residual.trim(),
@@ -356,7 +384,9 @@ private fun AssetTreatmentFields(
                 openingAccumulated.trim().takeIf { openingCredit!=null })
         }
         prepare(AssetAccountingDraftDto(newOperation(),asset.id,periodId,action,effectiveOn,reference.trim(),reason.trim(),
-            treatment,depreciation.trim().takeIf{depreciate}))
+            treatment,depreciation.trim().takeIf{depreciate},sale=asset.sale?.takeIf { saleRetirement }?.let {
+                AssetSaleTreatmentDto(it.journalId,gainId)
+            }))
     }) { Text(hiltechText("إرسال للاعتماد","Submit for approval")) }
 }
 
@@ -404,7 +434,13 @@ private fun AssetAccountingTerms(row: AssetAccountingRowDto) {
             else hiltechText("مجمع الإهلاك قبل المعالجة","Accumulated before treatment")
         add(accumulatedLabel to "${row.accumulated} ${row.currency}")
         row.residual?.let { add(hiltechText("القيمة المتبقية","Residual value") to "$it ${row.currency}") }
+        row.saleNetResult?.let { add(hiltechText("صافي ربح أو خسارة البيع","Net gain or loss on sale") to "$it ${row.currency}") }
     })
+    row.sale?.let {
+        HorizontalDivider()
+        AssetSaleFacts(it)
+        row.saleGainAccount?.let { gain -> HiltechKeyValue(hiltechText("حساب ربح الاستبعاد","Disposal gain account"),gain) }
+    }
     HorizontalDivider()
     AssetFacts(buildList {
         add(hiltechText("مرجع المستند","Supporting document") to row.documentReference)
@@ -418,6 +454,18 @@ private fun AssetAccountingTerms(row: AssetAccountingRowDto) {
         if (row.action!="DEPRECIATE") add(hiltechText("حساب خسارة الاستبعاد","Disposal loss") to row.retirementExpense)
     })
     HiltechKeyValue(hiltechText("سبب المعالجة","Treatment reason"),row.reason)
+}
+
+@Composable
+private fun AssetSaleFacts(source: AssetSaleSourceDto) {
+    Text(hiltechText("فاتورة بيع الأصل","Asset sale invoice"),style=MaterialTheme.typography.titleSmall)
+    AssetFacts(listOf(
+        hiltechText("رقم الفاتورة","Invoice number") to source.invoiceNumber,
+        hiltechText("المتحصلات دون الضريبة","Net sale proceeds") to "${source.netProceeds} ${source.currency}",
+        hiltechText("إجمالي ذمة العميل","Original receivable") to "${source.receivable} ${source.currency}",
+        hiltechText("التحصيل المسجل","Allocated receipts") to "${source.allocated} ${source.currency}",
+        hiltechText("الرصيد المستحق","Outstanding balance") to "${source.outstanding} ${source.currency}",
+    ))
 }
 
 @Composable
@@ -520,6 +568,7 @@ private fun assetAction(action: String) = when(action) {
     "CAPITALIZE" -> hiltechText("ربط تكلفة الأصل بقيد الإثبات","Link fixed asset cost")
     "DEPR_REVERSAL" -> hiltechText("عكس إهلاك مُرحّل","Posted depreciation reversal")
     "DEPRECIATE" -> hiltechText("ترحيل إهلاك الفترة","Post period depreciation")
+    "SALE_RETIREMENT" -> hiltechText("استبعاد أصل بعد البيع","Derecognize sold asset")
     else -> hiltechText("استبعاد أصل بلا متحصلات","Derecognize asset without proceeds")
 }
 

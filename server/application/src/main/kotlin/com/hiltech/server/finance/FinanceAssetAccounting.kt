@@ -43,7 +43,7 @@ private const val ASSET_ACCOUNTING = "FINANCE_ASSET_ACCOUNTING"
 private const val ASSET_POLICY = "FINANCE_ASSET_ACCOUNTING_REVIEW"
 private const val ASSET_REVIEWER = "FINANCE_ASSET_ACCOUNTING_REVIEWER"
 
-enum class AssetAccountingAction { CAPITALIZE, DEPRECIATE, DERECOGNIZE, DEPR_REVERSAL }
+enum class AssetAccountingAction { CAPITALIZE, DEPRECIATE, DERECOGNIZE, DEPR_REVERSAL, SALE_RETIREMENT }
 enum class AssetCostSourceKind { AP, OPENING }
 
 data class AssetAccountingCostSource(
@@ -53,9 +53,14 @@ data class AssetAccountingCostSource(
 data class AssetOpeningContraSource(
     val journalId: UUID, val line: Int, val accountId: UUID, val amount: String, val currency: String,
 )
+data class AssetSaleSource(
+    val journalId: UUID, val invoiceNumber: String, val currency: String, val netProceeds: String,
+    val receivable: String, val allocated: String, val outstanding: String,
+)
 data class AssetAccountingChoice(
     val id: UUID, val code: String, val name: String, val ownership: String, val nextAction: String?,
     val gross: String?, val accumulated: String?, val residual: String?, val currency: String?, val retiredOn: String?,
+    val sale: AssetSaleSource?,
 )
 data class AssetAccountingRow(
     val id: UUID, val assetCode: String, val assetName: String, val ownership: String, val action: String,
@@ -65,6 +70,7 @@ data class AssetAccountingRow(
     val retirementExpense: String, val state: String, val canPost: Boolean, val journalId: UUID?,
     val assetId: UUID, val originalDepreciationId: UUID?, val canRequestDepreciationReversal: Boolean,
     val openingContraLine: Int?, val openingAccumulated: String?,
+    val sale: AssetSaleSource?, val saleGainAccount: String?, val saleNetResult: String?,
 )
 data class AssetAccountingPage(
     val canPrepare: Boolean, val assets: List<AssetAccountingChoice>, val costSources: List<AssetAccountingCostSource>,
@@ -77,11 +83,12 @@ data class AssetCapitalizationTreatment(
     val residualAmount: String, val openingGrossAmount: String? = null,
     val openingContraLine: Int? = null, val openingAccumulatedAmount: String? = null,
 )
+data class AssetSaleTreatment(val journalId: UUID, val gainAccountId: UUID)
 data class AssetAccountingDraft(
     val operationId: UUID, val assetId: UUID, val periodId: UUID, val action: AssetAccountingAction,
     val effectiveOn: LocalDate, val documentReference: String, val reason: String,
     val capitalization: AssetCapitalizationTreatment? = null, val depreciationAmount: String? = null,
-    val originalDepreciationId: UUID? = null,
+    val originalDepreciationId: UUID? = null, val sale: AssetSaleTreatment? = null,
 )
 data class PostAssetAccounting(val operationId: UUID)
 internal data class AssetReviewBinding(val version: Int, val id: UUID, val bindingVersion: Long)
@@ -165,9 +172,11 @@ class FinanceAssetAccounting(
                 CASE WHEN b.id IS NULL AND a.lifecycle_state IN('ACTIVE','RETIREMENT_REQUESTED') THEN 'CAPITALIZE'
                      WHEN b.id IS NOT NULL AND NOT b.derecognized AND a.lifecycle_state IN('ACTIVE','RETIREMENT_REQUESTED')
                          AND b.gross_amount>b.residual_amount+b.accumulated THEN 'DEPRECIATE'
-                     WHEN b.id IS NOT NULL AND NOT b.derecognized AND a.lifecycle_state='RETIRED'
-                         AND ro.result='RETIRED' AND req.proposed_disposition IN('SCRAP','WRITE_OFF') THEN 'DERECOGNIZE' END,
-                b.gross_amount,b.accumulated,b.residual_amount,b.currency,(ro.recorded_at AT TIME ZONE 'UTC')::date
+                     WHEN b.id IS NOT NULL AND NOT b.derecognized AND a.lifecycle_state='RETIRED' AND ro.result='RETIRED'
+                         THEN CASE WHEN req.proposed_disposition IN('SCRAP','WRITE_OFF') THEN 'DERECOGNIZE'
+                                   WHEN req.proposed_disposition='SALE' THEN 'SALE_RETIREMENT' END END,
+                b.gross_amount,b.accumulated,b.residual_amount,b.currency,(ro.recorded_at AT TIME ZONE 'UTC')::date,
+                ro.finance_sale_journal_id
             FROM asset a
             LEFT JOIN finance_asset_accounting_basis b ON b.organization_id=a.organization_id AND b.asset_id=a.id
             LEFT JOIN asset_retirement_outcome ro ON ro.organization_id=a.organization_id AND ro.asset_id=a.id AND ro.result='RETIRED'
@@ -176,7 +185,11 @@ class FinanceAssetAccounting(
             ORDER BY a.asset_code,a.id LIMIT 50
         """.trimIndent(), { r,_ -> AssetAccountingChoice(r.getObject(1,UUID::class.java),r.getString(2),r.getString(3),r.getString(4),
             r.getString(5),r.getBigDecimal(6)?.toPlainString(),r.getBigDecimal(7)?.toPlainString(),r.getBigDecimal(8)?.toPlainString(),
-            r.getString(9)?.trim(),r.getString(10)) },org,filter)
+            r.getString(9)?.trim(),r.getString(10),null) to r.getObject(11,UUID::class.java) },org,filter)
+            .map { (asset,journal) ->
+                val sale = journal?.takeIf { asset.nextAction=="SALE_RETIREMENT" }?.let { saleSource(org,it) }
+                asset.copy(sale=sale?.takeIf { it.currency==asset.currency })
+            }
         val sources = jdbc.query("""
             SELECT x.source_kind,x.journal_id,x.line_number,x.gl_account_id,
                 coalesce(p.invoice_number,o.source_reference),x.amount-coalesce(allocated.amount,0),
@@ -210,7 +223,7 @@ class FinanceAssetAccounting(
         }
         val accounts = jdbc.query("""
             SELECT id,account_code,account_name,account_kind,currency FROM finance_gl_account
-            WHERE organization_id=? AND state='APPROVED' AND account_kind IN('EXPENSE','ACCUMULATED_DEPRECIATION')
+            WHERE organization_id=? AND state='APPROVED' AND account_kind IN('EXPENSE','ACCUMULATED_DEPRECIATION','OTHER_INCOME')
             ORDER BY account_code,id
         """.trimIndent(),{ r,_ -> SupplierClaimAccount(r.getObject(1,UUID::class.java),r.getString(2),r.getString(3),r.getString(4),r.getString(5)?.trim()) },org)
         val proposals = jdbc.query("""
@@ -250,13 +263,14 @@ class FinanceAssetAccounting(
         val treatment = input.capitalization
         if ((input.action==AssetAccountingAction.CAPITALIZE)!=(treatment!=null) ||
             (input.action==AssetAccountingAction.DEPRECIATE)!=(input.depreciationAmount!=null) ||
-            (input.action==AssetAccountingAction.DEPR_REVERSAL)!=(input.originalDepreciationId!=null)) staleAssetAccounting()
+            (input.action==AssetAccountingAction.DEPR_REVERSAL)!=(input.originalDepreciationId!=null) ||
+            (input.action==AssetAccountingAction.SALE_RETIREMENT)!=(input.sale!=null)) staleAssetAccounting()
         val residual = treatment?.let { assetAmount(it.residualAmount) }
         val depreciation = input.depreciationAmount?.let { assetAmount(it) }
         val openingGross = treatment?.openingGrossAmount?.let { assetAmount(it) }
         val openingAccumulated = treatment?.openingAccumulatedAmount?.let { assetAmount(it) }
         if ((treatment?.openingContraLine!=null)!=(openingAccumulated!=null) ||
-            openingGross!=null && treatment?.sourceKind!=AssetCostSourceKind.OPENING ||
+            openingGross!=null && treatment.sourceKind!=AssetCostSourceKind.OPENING ||
             openingAccumulated!=null && openingGross==null) staleAssetAccounting()
         write(actor,id,input.operationId,"FINANCE_ASSET_ACCOUNTING_REQUESTED","$org|$input",correlation) {
             val configured = source.binding(org,actor) ?: unavailableAssetAccounting()
@@ -265,12 +279,13 @@ class FinanceAssetAccounting(
                     id,organization_id,operation_id,asset_id,period_id,action,effective_on,source_kind,source_journal_id,source_line_number,
                     cost_account_id,contra_account_id,depreciation_account_id,retirement_account_id,residual_amount,depreciation_amount,
                     document_reference,reason,policy_version,reviewer_binding_id,reviewer_binding_version,prepared_by,prepared_at,original_depreciation_id,
-                    opening_gross_amount,opening_contra_line_number,opening_accumulated_amount)
-                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                    opening_gross_amount,opening_contra_line_number,opening_accumulated_amount,sale_journal_id,sale_gain_account_id)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
             """.trimIndent(),id,org,input.operationId,input.assetId,input.periodId,input.action.name,input.effectiveOn,treatment?.sourceKind?.name,
                 treatment?.journalId,treatment?.sourceLine,treatment?.costAccountId,treatment?.contraAccountId,treatment?.depreciationAccountId,
                 treatment?.retirementAccountId,residual,depreciation,reference,reason,configured.version,configured.id,configured.bindingVersion,actor,
-                clock.instant().atOffset(ZoneOffset.UTC),input.originalDepreciationId,openingGross,treatment?.openingContraLine,openingAccumulated)
+                clock.instant().atOffset(ZoneOffset.UTC),input.originalDepreciationId,openingGross,treatment?.openingContraLine,openingAccumulated,
+                input.sale?.journalId,input.sale?.gainAccountId)
             val ref = ApprovalSubjectRef(org,ASSET_ACCOUNTING,id,1)
             if (!source.isCurrent(ref)) staleAssetAccounting()
             val result = engine.requestException(actor,assetAccountingId("finance-asset-accounting-review:$id"),ref,ASSET_POLICY,
@@ -326,7 +341,7 @@ class FinanceAssetAccounting(
                   a.lifecycle_state IN ('ACTIVE','RETIREMENT_REQUESTED') AND NOT EXISTS(
                   SELECT 1 FROM finance_asset_accounting_history correction
                   WHERE correction.organization_id=p.organization_id AND correction.original_depreciation_id=j.id),
-              p.opening_contra_line_number,p.opening_accumulated_amount
+              p.opening_contra_line_number,p.opening_accumulated_amount,p.sale_journal_id,gain.account_code || ' ' || gain.account_name
             FROM finance_asset_accounting_proposal p
             JOIN asset a ON a.organization_id=p.organization_id AND a.id=p.asset_id
             LEFT JOIN finance_asset_accounting_posted j ON j.organization_id=p.organization_id AND j.proposal_id=p.id
@@ -344,6 +359,7 @@ class FinanceAssetAccounting(
             JOIN finance_gl_account contra ON contra.organization_id=p.organization_id AND contra.id=coalesce(p.contra_account_id,b.contra_account_id)
             JOIN finance_gl_account dep ON dep.organization_id=p.organization_id AND dep.id=coalesce(p.depreciation_account_id,b.depreciation_account_id)
             JOIN finance_gl_account ret ON ret.organization_id=p.organization_id AND ret.id=coalesce(p.retirement_account_id,b.retirement_account_id)
+            LEFT JOIN finance_gl_account gain ON gain.organization_id=p.organization_id AND gain.id=p.sale_gain_account_id
             WHERE p.organization_id=? AND p.id=?
         """.trimIndent(),{ r,_ ->
             val journal = r.getObject(18,UUID::class.java)
@@ -353,9 +369,25 @@ class FinanceAssetAccounting(
                 r.getString(16),r.getString(17),if(journal!=null) "POSTED" else approval?.state?.name ?: "UNAVAILABLE",
                 journal==null && operator && postable(actor,review,approval?.approvalRequestId,approval?.state),journal,
                 r.getObject(19,UUID::class.java),r.getObject(20,UUID::class.java),r.getBoolean(21),
-                r.getObject(22,Int::class.javaObjectType),r.getBigDecimal(23)?.toPlainString())
-        },org,id).singleOrNull() ?: unavailableAssetAccounting()
+                r.getObject(22,Int::class.javaObjectType),r.getBigDecimal(23)?.toPlainString(),
+                null,r.getString(25),null) to r.getObject(24,UUID::class.java)
+        },org,id).singleOrNull()?.let { (row,saleJournal) ->
+            val sale = saleJournal?.let { saleSource(org,it) }
+            val result = sale?.let { BigDecimal(it.netProceeds)-BigDecimal(row.gross)+BigDecimal(row.accumulated) }
+            row.copy(sale=sale,saleNetResult=result?.toPlainString())
+        } ?: unavailableAssetAccounting()
     }
+
+    private fun saleSource(org: UUID, journal: UUID): AssetSaleSource? =
+        jdbc.query("""
+            SELECT s.invoice_number,s.currency,s.net_proceeds,s.gross_amount,b.allocated_amount,b.outstanding_amount
+            FROM finance_asset_sale_proceeds s
+            JOIN finance_ap_ar_source_balance b ON b.organization_id=s.organization_id AND b.journal_id=s.id AND b.source_kind='AR'
+            WHERE s.organization_id=? AND s.id=?
+        """.trimIndent(), { r,_ ->
+            AssetSaleSource(journal,r.getString(1),r.getString(2).trim(),r.getBigDecimal(3).toPlainString(),
+                r.getBigDecimal(4).toPlainString(),r.getBigDecimal(5).toPlainString(),r.getBigDecimal(6).toPlainString())
+        },org,journal).singleOrNull()
 
     private fun write(actor: UUID, id: UUID, operation: UUID, action: String, fingerprint: String, correlation: String, change: () -> Unit) {
         try {

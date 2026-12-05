@@ -1,6 +1,8 @@
 package com.hiltech.shared.core.finance
 
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -53,7 +55,8 @@ fun financeAccountingDeskWorkspace(client:FinanceAccountingDeskApiClient,identit
         }})
 
 private val supplierClaimDeskKinds = setOf(
-    "SUPPLIER_CLAIM_RECOGNITION","SUPPLIER_COMMERCIAL_REFUND","SUPPLIER_CLAIM_WRITE_OFF","SUPPLIER_COMMERCIAL_REFUND_VOID","SUPPLIER_DISPATCH_LOSS",
+    "SUPPLIER_CLAIM_RECOGNITION","SUPPLIER_COMMERCIAL_REFUND","SUPPLIER_CLAIM_WRITE_OFF","SUPPLIER_COMMERCIAL_REFUND_VOID",
+    "SUPPLIER_DISPATCH_LOSS","SUPPLIER_DISPATCH_LOSS_REVERSAL",
 )
 
 @Composable
@@ -104,6 +107,7 @@ private fun deskKind(kind:String):String=when(kind) {
     "SUPPLIER_COMMERCIAL_REFUND_VOID" -> hiltechText("تصحيح مطابقة رد المورد", "Supplier refund match correction")
     "SUPPLIER_COMMERCIAL_REFUND" -> hiltechText("رد مبلغ من مورد", "Commercial supplier refund")
     "SUPPLIER_DISPATCH_LOSS" -> hiltechText("خسارة مرتجع مورد", "Supplier dispatch loss")
+    "SUPPLIER_DISPATCH_LOSS_REVERSAL" -> hiltechText("عكس خسارة مرتجع مورد", "Supplier dispatch loss reversal")
     "SUPPLIER_CLAIM_WRITE_OFF" -> hiltechText("شطب مبلغ مستحق من مورد", "Supplier receivable write-off")
     "SUPPLIER_CREDIT_REVERSAL" -> hiltechText("عكس إشعار دائن لمورد", "Supplier credit reversal")
     "SUPPLIER_DISPATCH_CLEAR_EXPENSE" -> hiltechText("تسوية تكلفة المرتجع إلى المصروف", "Clear supplier dispatch to expense")
@@ -121,6 +125,7 @@ private fun deskKind(kind:String):String=when(kind) {
 }
 
 @Composable
+@OptIn(ExperimentalLayoutApi::class)
 private fun FinanceAccountingDesk(client:FinanceAccountingDeskApiClient,org:String,installation:String,ledgerEnabled:Boolean,
     stockFlowOperator:Boolean,newOperationId:(()->String)?,onReauthenticate:()->Unit,
     valuationEvidence:com.hiltech.shared.core.evidence.EvidenceApiClient?,
@@ -181,7 +186,7 @@ private fun FinanceAccountingDesk(client:FinanceAccountingDeskApiClient,org:Stri
         HiltechSectionHeading("FINANCE",hiltechText("الحسابات والدفتر","Accounts & ledger"),
             hiltechText("من القيود المسجلة إلى المستحقات الفعلية، دون خلط العملات أو افتراض حركة نقدية.",
                 "From posted journals to recorded obligations, without mixing currencies or inferring cash movement."))
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+        FlowRow(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
             val tabs=listOf("AP","AR")+(if(periods!=null) listOf("BALANCES","LEDGER","PERIOD_READINESS","STOCK_COST","STOCK_VALUATION") else emptyList())+
                 (if(periods!=null && supplierClaims!=null && newOperationId!=null) listOf("FIXED_ASSETS") else emptyList())
             tabs.forEach { item ->

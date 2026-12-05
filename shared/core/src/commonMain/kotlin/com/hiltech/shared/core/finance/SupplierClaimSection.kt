@@ -47,7 +47,7 @@ internal const val SUPPLIER_COMMERCIAL_CLAIM_REVIEW = "FINANCE_SUPPLIER_COMMERCI
     val dispatchedOn: String, val earliestDocumentOn: String,
 )
 @Serializable internal data class PostSupplierClaimDto(val operationId: String)
-@Serializable internal data class CorrectSupplierRefundDto(
+@Serializable internal data class SupplierClaimCorrectionDto(
     val operationId: String, val periodId: String, val documentReference: String, val documentOn: String, val reason: String,
 )
 @Serializable internal data class SupplierClaimSourceDto(
@@ -66,6 +66,7 @@ internal const val SUPPLIER_COMMERCIAL_CLAIM_REVIEW = "FINANCE_SUPPLIER_COMMERCI
     val bankReference: String? = null, val period: String, val documentReference: String, val documentOn: String, val reason: String,
     val state: String, val canPost: Boolean, val journalId: String? = null, val canCorrect: Boolean = false,
     val dispatchResponseId: String? = null, val quantity: String? = null, val unit: String? = null,
+    val originalLossId: String? = null, val canReverseLoss: Boolean = false,
 )
 @Serializable internal data class SupplierClaimPageDto(
     val organizationId: String, val canPrepare: Boolean, val sources: List<SupplierClaimSourceDto>,
@@ -145,8 +146,13 @@ private fun SupplierClaimRegister(
                 ClaimTerms(row)
                 val refund = row.journalId
                 if (row.canCorrect && refund!=null) key(refund) {
-                    RefundCorrectionForm(current.periods,editable,newOperation) { input ->
+                    ClaimCorrectionForm(current.periods,editable,newOperation) { input ->
                         submit { api.correctSupplierRefund(org,refund,input,device) }
+                    }
+                }
+                if (row.canReverseLoss && refund!=null) key(refund) {
+                    ClaimCorrectionForm(current.periods,editable,newOperation,dispatchLoss=true) { input ->
+                        submit { api.reverseSupplierDispatchLoss(org,refund,input,device) }
                     }
                 }
                 if (row.canPost) OutlinedButton(enabled = editable, onClick = {
@@ -280,11 +286,15 @@ private fun DispatchLossForm(
 }
 
 @Composable
-private fun RefundCorrectionForm(
-    periods: List<SupplierCreditPeriodDto>, editable: Boolean, newOperation: () -> String, submit: (CorrectSupplierRefundDto) -> Unit,
+private fun ClaimCorrectionForm(
+    periods: List<SupplierCreditPeriodDto>, editable: Boolean, newOperation: () -> String,
+    dispatchLoss: Boolean = false, submit: (SupplierClaimCorrectionDto) -> Unit,
 ) {
     var open by remember { mutableStateOf(false) }
-    OutlinedButton(enabled=editable,onClick={open=!open}) { Text(hiltechText("تصحيح مطابقة رد المورد","Correct supplier refund match")) }
+    OutlinedButton(enabled=editable,onClick={open=!open}) {
+        Text(if(dispatchLoss) hiltechText("طلب عكس خسارة المرتجع","Request dispatch loss reversal")
+            else hiltechText("تصحيح مطابقة رد المورد","Correct supplier refund match"))
+    }
     if (!open) return
     var periodId by remember { mutableStateOf("") }
     var date by remember { mutableStateOf("") }
@@ -296,10 +306,11 @@ private fun RefundCorrectionForm(
         {periodId=it},allowKnownReference=false,enabled=editable)
     HiltechDateField(hiltechText("تاريخ مستند التصحيح","Correction document date"),date,{date=it},optional=false,enabled=editable)
     ClaimField(hiltechText("مرجع التصحيح","Correction reference"),reference,{reference=it},180,editable)
-    ClaimField(hiltechText("سبب خطأ المطابقة","Reason for correcting the match"),reason,{reason=it},500,editable)
+    ClaimField(if(dispatchLoss) hiltechText("سبب عكس الخسارة بالكامل","Reason for reversing the entire loss")
+        else hiltechText("سبب خطأ المطابقة","Reason for correcting the match"),reason,{reason=it},500,editable)
     OutlinedButton(enabled=editable && period!=null && date>=period.from && date<=period.through &&
         reference.trim().length>=3 && reason.trim().length>=8, onClick={
-            submit(CorrectSupplierRefundDto(newOperation(),periodId,reference.trim(),date,reason.trim()))
+            submit(SupplierClaimCorrectionDto(newOperation(),periodId,reference.trim(),date,reason.trim()))
         }) { Text(hiltechText("إرسال التصحيح للاعتماد","Send correction for approval")) }
 }
 
@@ -307,11 +318,12 @@ private fun RefundCorrectionForm(
 internal fun ClaimTerms(row: SupplierClaimRowDto) {
     HiltechKeyValue(hiltechText("الإجراء", "Action"), claimActionLabel(row.action))
     HiltechKeyValue(
-        if (row.action=="DISPATCH_LOSS") hiltechText("رد المورد على المرتجع","Supplier dispatch reply")
+        if (row.action in setOf("DISPATCH_LOSS","VOID_LOSS")) hiltechText("رد المورد على المرتجع","Supplier dispatch reply")
         else hiltechText("الإشعار الأصلي","Original credit"),
         "${row.supplier} · ${row.creditReference}",
     )
     row.quantity?.let { HiltechKeyValue(hiltechText("الكمية المعتمدة","Approved quantity"),"$it ${row.unit.orEmpty()}") }
+    row.originalLossId?.let { HiltechKeyValue(hiltechText("قيد الخسارة الأصلي","Original loss journal"),it) }
     HiltechKeyValue(hiltechText("المستند المؤيد", "Supporting document"), "${row.documentReference} · ${row.documentOn}")
     HiltechKeyValue(hiltechText("الفترة المحاسبية", "Fiscal period"), row.period)
     HiltechKeyValue(hiltechText("حساب المدين والمبلغ", "Debit account and amount"), "${row.debitAccount} · ${row.amount} ${row.currency}")
@@ -334,6 +346,7 @@ private fun claimActionLabel(action: String) = when (action) {
     "REFUND" -> hiltechText("مطابقة رد من المورد", "Match supplier refund")
     "WRITE_OFF" -> hiltechText("شطب مبلغ مستحق", "Write off receivable")
     "DISPATCH_LOSS" -> hiltechText("خسارة مرتجع مورد", "Supplier dispatch loss")
+    "VOID_LOSS" -> hiltechText("عكس خسارة مرتجع مورد", "Supplier dispatch loss reversal")
     "VOID_REFUND" -> hiltechText("عكس مطابقة رد المورد", "Reverse supplier refund match")
     else -> hiltechText("إجراء غير متاح", "Unavailable action")
 }

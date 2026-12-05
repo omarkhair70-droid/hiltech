@@ -71,7 +71,8 @@ import kotlinx.serialization.json.Json
 private val deskSources=setOf("AP","AR","AP_REVERSAL")
 private val additiveDeskSources=setOf("SUPPLIER_CREDIT","SUPPLIER_PAYMENT_RETURN","SUPPLIER_PAYMENT_RETURN_CORRECTION",
     "SUPPLIER_CREDIT_REVERSAL","SUPPLIER_DISPATCH_CLEAR_EXPENSE","SUPPLIER_CLAIM_RECOGNITION","SUPPLIER_COMMERCIAL_REFUND",
-    "SUPPLIER_CLAIM_WRITE_OFF", "SUPPLIER_COMMERCIAL_REFUND_VOID","SUPPLIER_DISPATCH_LOSS","OPENING_BALANCE","FIXED_ASSET_DEPRECIATION","FIXED_ASSET_DERECOGNITION","FIXED_ASSET_DEPRECIATION_REVERSAL")
+    "SUPPLIER_CLAIM_WRITE_OFF", "SUPPLIER_COMMERCIAL_REFUND_VOID","SUPPLIER_DISPATCH_LOSS","SUPPLIER_DISPATCH_LOSS_REVERSAL",
+    "OPENING_BALANCE","FIXED_ASSET_DEPRECIATION","FIXED_ASSET_DERECOGNITION","FIXED_ASSET_DEPRECIATION_REVERSAL")
 private val expandedDeskSources=deskSources+financeSettlementTypes
 private val employeeDeskSources=expandedDeskSources+financeEmployeeSettlementTypes
 internal val payrollDeskSources=setOf("PAYROLL_ACCRUAL","PAYROLL_PAYMENT","PAYROLL_RETURN","PAYROLL_VOID")
@@ -94,7 +95,11 @@ internal fun financeDeskLedgerMatches(report:FinanceDeskLedgerDto,org:String,per
         report.journals.size<=50 && report.journals.map { it.kind to it.id.lowercase() }.distinct().size==report.journals.size &&
         report.journals.all { j -> financeLookupIdIsUuid(j.id) && j.kind in report.includedSources && currency(j.currency) &&
             listOfNotNull(j.sourceId,j.relatedAccountingRecordId,j.approvalId).all(::financeLookupIdIsUuid) &&
-            j.lines.isNotEmpty() && j.lines.size<=(if(j.kind=="PAYROLL_ACCRUAL")66 else 32) && j.lines.map { it.number }.distinct().size==j.lines.size &&
+            j.lines.isNotEmpty() && j.lines.size<=when(j.kind) {
+                "PAYROLL_ACCRUAL" -> 66
+                "FIXED_ASSET_DERECOGNITION" -> 34
+                else -> 32
+            } && j.lines.map { it.number }.distinct().size==j.lines.size &&
             j.lines.all { it.number in 1..(if(j.kind=="PAYROLL_ACCRUAL")66 else 32) && it.side in setOf("DEBIT","CREDIT") && amount(it.amount) } }
 
 internal fun financeDeskBalancesMatches(data:FinanceDeskBalancesDto,org:String,period:String):Boolean =

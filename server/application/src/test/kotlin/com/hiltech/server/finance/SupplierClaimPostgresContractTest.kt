@@ -67,15 +67,17 @@ class SupplierClaimPostgresContractTest {
                     true,'SINGLE','FINANCE_SUPPLIER_COMMERCIAL_CLAIM_REVIEWER',?,NULL)
             """,org,at.minusDays(1))
 
-            fun proposal(action: String, account: UUID, amount: Int, bankLine: UUID? = null, originalRefund: UUID? = null): Pair<UUID,UUID> {
+            fun proposal(action: String, account: UUID, amount: Int, bankLine: UUID? = null, originalRefund: UUID? = null,
+                         originalLoss: UUID? = null): Pair<UUID,UUID> {
                 val proposed = UUID.randomUUID()
                 val approval = UUID.randomUUID()
                 db.update("""
                     INSERT INTO finance_supplier_claim_proposal(id,organization_id,operation_id,reversal_id,action,period_id,
                         account_id,bank_line_id,amount,document_reference,document_on,reason,policy_version,reviewer_binding_id,
-                        reviewer_binding_version,prepared_by,prepared_at,original_refund_id)
-                    VALUES(?,?,?,?,?,?,?,?,?,'Contract proof',?,'Supported commercial claim',1,?,1,?,?,?)
-                """,proposed,org,UUID.randomUUID(),reversal.takeUnless { action=="DISPATCH_LOSS" },action,period,account,bankLine,amount,day,binding,preparer,at,originalRefund)
+                        reviewer_binding_version,prepared_by,prepared_at,original_refund_id,original_loss_id)
+                    VALUES(?,?,?,?,?,?,?,?,?,'Contract proof',?,'Supported commercial claim',1,?,1,?,?,?,?)
+                """,proposed,org,UUID.randomUUID(),reversal.takeUnless { action in setOf("DISPATCH_LOSS","VOID_LOSS") },
+                    action,period,account,bankLine,amount,day,binding,preparer,at,originalRefund,originalLoss)
                 db.update("""
                     INSERT INTO approval_request VALUES(?,?,'FINANCE_SUPPLIER_COMMERCIAL_CLAIM','FINANCE_SUPPLIER_COMMERCIAL_CLAIM_REVIEW',
                         ?,1,1,?,'APPROVED',?)
@@ -233,6 +235,29 @@ class SupplierClaimPostgresContractTest {
                     assertEquals(false,rows.next())
                 }
             }
+            val lossCorrection = UUID.randomUUID()
+            val approvedCorrection = proposal("VOID_LOSS",inventory,38,originalLoss=lossJournal)
+            reject { post(lossCorrection,proposal("VOID_LOSS",inventory,37,originalLoss=lossJournal)) }
+            reject { post(lossCorrection,proposal("VOID_LOSS",expense,38,originalLoss=lossJournal)) }
+            reject { post(lossCorrection,proposal("VOID_LOSS",inventory,38,originalLoss=recognition)) }
+            reject { post(lossCorrection,approvedCorrection,reviewer) }
+            val laterFlow = UUID.randomUUID()
+            db.update("INSERT INTO finance_stock_cost_flow VALUES(?,?,?,?)",org,laterFlow,original,at.plusMinutes(3))
+            reject { post(lossCorrection,approvedCorrection) }
+            db.update("DELETE FROM finance_stock_cost_flow WHERE movement_id=?",laterFlow)
+            db.update("INSERT INTO finance_gl_period_close VALUES(?,?)",org,period)
+            reject { post(lossCorrection,approvedCorrection) }
+            db.update("DELETE FROM finance_gl_period_close")
+            assertEquals(1,post(lossCorrection,approvedCorrection))
+            assertEquals(listOf(Triple(inventory,"DEBIT",38),Triple(expense,"CREDIT",38)),db.lines(lossCorrection))
+            assertEquals(listOf(Triple(expense,"DEBIT",38),Triple(inventory,"CREDIT",38)),db.lines(lossJournal))
+            reject { post(UUID.randomUUID(),proposal("VOID_LOSS",inventory,38,originalLoss=lossJournal)) }
+            assertEquals(0,db.count("finance_supplier_dispatch_loss_current"))
+            assertEquals(0,db.count("finance_supplier_dispatch_credit_coverage"))
+            assertEquals(1,db.count("finance_supplier_dispatch_loss_candidate"))
+            assertEquals(1,post(UUID.randomUUID(),loss(38)))
+            assertEquals(1,db.count("finance_supplier_dispatch_credit_coverage"))
+            reject { post(UUID.randomUUID(),loss(38)) }
 
         }
     }
@@ -254,7 +279,7 @@ class SupplierClaimPostgresContractTest {
                 CREATE TEMP TABLE finance_stock_cost_input_layer(organization_id uuid,movement_id uuid,root_movement_id uuid,
                     root_journal_id uuid,stock_item_id uuid,quantity numeric,amount numeric,used_quantity numeric,
                     remaining_quantity numeric,remaining_amount numeric);
-                CREATE TEMP TABLE finance_stock_cost_flow(organization_id uuid,movement_id uuid,source_movement_id uuid);
+                CREATE TEMP TABLE finance_stock_cost_flow(organization_id uuid,movement_id uuid,source_movement_id uuid,recorded_at timestamptz);
                 CREATE TEMP TABLE finance_supplier_replacement_source(organization_id uuid,movement_id uuid,
                     dispatch_recorded_at timestamptz,dispatch_movement_id uuid);
                 CREATE TEMP TABLE finance_stock_cost_pool_event(organization_id uuid,movement_id uuid,stock_item_id uuid,unit_code text,
@@ -269,7 +294,8 @@ class SupplierClaimPostgresContractTest {
                 CREATE TEMP TABLE finance_gl_account(id uuid,organization_id uuid,account_code text,account_kind text,state text,currency text,
                     treasury_bank_account_id uuid);
                 CREATE TEMP TABLE finance_supplier_credit_posted(id uuid,organization_id uuid,note_id uuid,dispatch_movement_id uuid,
-                    quantity numeric,carrying_amount numeric,currency char(3),inventory_account_id uuid,source_movement_id uuid,payable_journal_id uuid);
+                    quantity numeric,carrying_amount numeric,currency char(3),inventory_account_id uuid,source_movement_id uuid,payable_journal_id uuid,
+                    posted_at timestamptz);
                 CREATE TEMP TABLE finance_supplier_credit_adjustment_posted(organization_id uuid,credit_id uuid,action text);
                 CREATE TEMP TABLE finance_supplier_credit_adjustment_journal(id uuid,organization_id uuid,credit_id uuid,payable_journal_id uuid,
                     account_id uuid,action text,carrying_amount numeric,currency text,posted_at timestamptz);
@@ -288,7 +314,8 @@ class SupplierClaimPostgresContractTest {
                 CREATE TRIGGER claim_test_post BEFORE INSERT ON finance_supplier_claim_posted
                     FOR EACH ROW EXECUTE FUNCTION public.guard_supplier_claim_posting();
             """)
-            for (suffix in listOf("dispatch_loss_posted","dispatch_loss_candidate","dispatch_loss_ready","dispatch_credit_coverage","journal","line","source","correction","basis")) {
+            for (suffix in listOf("dispatch_loss_posted","dispatch_loss_correction","dispatch_loss_current","dispatch_loss_reversible",
+                "dispatch_loss_void_ready","dispatch_loss_candidate","dispatch_loss_ready","dispatch_credit_coverage","journal","line","source","correction","basis")) {
                 if (suffix=="basis") st.execute("""
                     CREATE TEMP VIEW finance_supplier_payment_return_bank_source AS
                     SELECT b.*,b.amount-coalesce((SELECT sum(CASE WHEN j.action='VOID_REFUND' THEN -j.amount ELSE j.amount END) FROM finance_supplier_claim_journal j
@@ -312,6 +339,10 @@ class SupplierClaimPostgresContractTest {
     private fun Connection.update(sql: String,vararg args: Any?): Int = prepareStatement(sql).use { command ->
         args.forEachIndexed { index,value -> command.setObject(index+1,value) }
         command.executeUpdate()
+    }
+
+    private fun Connection.count(view: String) = createStatement().use { command ->
+        command.executeQuery("SELECT count(*) FROM $view").use { rows -> check(rows.next()); rows.getInt(1) }
     }
 
     private fun Connection.lines(journal: UUID) = prepareStatement("""

@@ -161,10 +161,15 @@ class FinancePaymentPreflightApiClient(
             json.encodeToString(PostSupplierClaimDto.serializer(), PostSupplierClaimDto(operation)), device)
             .also { check(it.id == id && it.state == "POSTED" && it.journalId != null) }
 
-    internal suspend fun correctSupplierRefund(org: String, journal: String, input: CorrectSupplierRefundDto, device: String): SupplierClaimRowDto =
+    internal suspend fun correctSupplierRefund(org: String, journal: String, input: SupplierClaimCorrectionDto, device: String): SupplierClaimRowDto =
         claimCommand(org, "/refunds/${uuid(journal)}/correct", input.operationId,
-            json.encodeToString(CorrectSupplierRefundDto.serializer(), input), device)
+            json.encodeToString(SupplierClaimCorrectionDto.serializer(), input), device)
             .also { check(it.action == "VOID_REFUND") }
+
+    internal suspend fun reverseSupplierDispatchLoss(org: String, journal: String, input: SupplierClaimCorrectionDto, device: String): SupplierClaimRowDto =
+        claimCommand(org,"/dispatch-losses/${uuid(journal)}/reverse",input.operationId,
+            json.encodeToString(SupplierClaimCorrectionDto.serializer(),input),device)
+            .also { check(it.action=="VOID_LOSS" && it.originalLossId==journal) }
 
     internal suspend fun prepareSupplierDispatchLoss(org: String, input: SupplierDispatchLossDraftDto, device: String): SupplierClaimRowDto =
         claimCommand(org,"/dispatch-losses",input.operationId,json.encodeToString(SupplierDispatchLossDraftDto.serializer(),input),device)
