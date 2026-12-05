@@ -37,6 +37,15 @@ internal const val SUPPLIER_COMMERCIAL_CLAIM_REVIEW = "FINANCE_SUPPLIER_COMMERCI
     val operationId: String, val reversalId: String, val action: String, val periodId: String, val accountId: String,
     val bankLineId: String? = null, val amount: String, val documentReference: String, val documentOn: String, val reason: String,
 )
+@Serializable internal data class SupplierDispatchLossDraftDto(
+    val operationId: String, val responseId: String, val periodId: String, val accountId: String,
+    val documentReference: String, val documentOn: String, val reason: String,
+)
+@Serializable internal data class SupplierDispatchLossChoiceDto(
+    val responseId: String, val supplier: String, val supplierReference: String, val itemName: String,
+    val quantity: String, val unit: String, val currency: String, val carryingAmount: String,
+    val dispatchedOn: String, val earliestDocumentOn: String,
+)
 @Serializable internal data class PostSupplierClaimDto(val operationId: String)
 @Serializable internal data class CorrectSupplierRefundDto(
     val operationId: String, val periodId: String, val documentReference: String, val documentOn: String, val reason: String,
@@ -52,15 +61,17 @@ internal const val SUPPLIER_COMMERCIAL_CLAIM_REVIEW = "FINANCE_SUPPLIER_COMMERCI
     val id: String, val accountId: String, val reference: String, val date: String, val currency: String, val available: String,
 )
 @Serializable internal data class SupplierClaimRowDto(
-    val id: String, val reversalId: String, val action: String, val supplier: String, val creditReference: String,
+    val id: String, val reversalId: String? = null, val action: String, val supplier: String, val creditReference: String,
     val currency: String, val amount: String, val debitAccount: String, val creditAccount: String,
     val bankReference: String? = null, val period: String, val documentReference: String, val documentOn: String, val reason: String,
     val state: String, val canPost: Boolean, val journalId: String? = null, val canCorrect: Boolean = false,
+    val dispatchResponseId: String? = null, val quantity: String? = null, val unit: String? = null,
 )
 @Serializable internal data class SupplierClaimPageDto(
     val organizationId: String, val canPrepare: Boolean, val sources: List<SupplierClaimSourceDto>,
     val accounts: List<SupplierClaimAccountDto>, val bankCredits: List<SupplierClaimBankCreditDto>,
     val periods: List<SupplierCreditPeriodDto>, val rows: List<SupplierClaimRowDto>,
+    val dispatchLosses: List<SupplierDispatchLossChoiceDto> = emptyList(),
 )
 
 @Composable
@@ -143,6 +154,11 @@ private fun SupplierClaimRegister(
                     submit { api.postSupplierClaim(org, row.id, operation, device) }
                 }) { Text(hiltechText("ترحيل القيد المعتمد", "Post approved journal")) }
             }
+            if (current.canPrepare && current.dispatchLosses.isNotEmpty()) {
+                DispatchLossForm(current,editable,newOperation) { input ->
+                    submit { api.prepareSupplierDispatchLoss(org,input,device) }
+                }
+            }
             if (current.canPrepare && current.sources.isNotEmpty()) {
                 OutlinedButton(enabled = editable, onClick = { editing = !editing }) {
                     Text(hiltechText("إعداد مطالبة أو تسوية", "Prepare claim or settlement"))
@@ -151,7 +167,7 @@ private fun SupplierClaimRegister(
                     submit { api.prepareSupplierClaim(org, input, device) }
                 }
             } else if (current.canPrepare) {
-                Text(hiltechText("لا توجد مرتجعات مؤهلة في فترة مفتوحة.", "No returns are eligible in an open period."))
+                Text(hiltechText("لا توجد أرصدة مقاصة مؤهلة لإثبات مستحق على المورد.", "No clearing balances are available for supplier receivable recognition."))
             }
         }
     }
@@ -223,6 +239,47 @@ private fun ClaimTermsDraft(
 }
 
 @Composable
+private fun DispatchLossForm(
+    page: SupplierClaimPageDto, editable: Boolean, newOperation: () -> String, submit: (SupplierDispatchLossDraftDto) -> Unit,
+) {
+    var open by remember { mutableStateOf(false) }
+    var responseId by remember { mutableStateOf("") }
+    OutlinedButton(enabled=editable,onClick={open=!open}) {
+        Text(hiltechText("إثبات خسارة مرتجع","Record supplier dispatch loss"))
+    }
+    if (!open) return
+    val choice=page.dispatchLosses.singleOrNull { it.responseId==responseId }
+    HiltechRecordPicker(hiltechText("كمية رفضها المورد","Refused dispatch quantity"),responseId,
+        page.dispatchLosses.map { HiltechRecordChoice(it.responseId,"${it.supplier} · ${it.itemName}","${it.quantity} ${it.unit}") },
+        {responseId=it},allowKnownReference=false,enabled=editable)
+    if (choice==null) return
+    key(choice.responseId) {
+        var accountId by remember { mutableStateOf("") }
+        var periodId by remember { mutableStateOf("") }
+        var date by remember { mutableStateOf("") }
+        var reference by remember { mutableStateOf("") }
+        var reason by remember { mutableStateOf("") }
+        val accounts=page.accounts.filter { it.kind=="EXPENSE" && (it.currency==null || it.currency==choice.currency) }
+        val periods=page.periods.filter { choice.dispatchedOn>=it.from && choice.dispatchedOn<=it.through }
+        val period=periods.singleOrNull { it.id==periodId }
+        HiltechKeyValue(hiltechText("مرجع رد المورد","Supplier reply reference"),choice.supplierReference)
+        HiltechKeyValue(hiltechText("القيمة الدفترية للكمية","Carrying cost of the quantity"),"${choice.carryingAmount} ${choice.currency}")
+        HiltechRecordPicker(hiltechText("حساب المصروف المعتمد","Approved expense account"),accountId,
+            accounts.map { HiltechRecordChoice(it.id,"${it.code} ${it.name}") },{accountId=it},allowKnownReference=false,enabled=editable)
+        HiltechRecordPicker(hiltechText("الفترة المفتوحة","Open fiscal period"),periodId,
+            periods.map { HiltechRecordChoice(it.id,"${it.from} – ${it.through}") },{periodId=it},allowKnownReference=false,enabled=editable)
+        HiltechDateField(hiltechText("تاريخ اعتماد إثبات الخسارة","Loss documentation date"),date,{date=it},optional=false,enabled=editable)
+        ClaimField(hiltechText("مرجع مستند تأكيد تعذر الاسترداد","Reference confirming the quantity is irrecoverable"),
+            reference,{reference=it},180,editable)
+        ClaimField(hiltechText("تفاصيل سبب الخسارة","Reason the quantity is irrecoverable"),reason,{reason=it},500,editable)
+        OutlinedButton(enabled=editable && period!=null && date>=choice.earliestDocumentOn && date>=period.from && date<=period.through
+            && accounts.any{it.id==accountId} && reference.trim().length>=3 && reason.trim().length>=8, onClick={
+                submit(SupplierDispatchLossDraftDto(newOperation(),choice.responseId,periodId,accountId,reference.trim(),date,reason.trim()))
+            }) { Text(hiltechText("إرسال خسارة المرتجع للاعتماد","Send dispatch loss for approval")) }
+    }
+}
+
+@Composable
 private fun RefundCorrectionForm(
     periods: List<SupplierCreditPeriodDto>, editable: Boolean, newOperation: () -> String, submit: (CorrectSupplierRefundDto) -> Unit,
 ) {
@@ -249,7 +306,12 @@ private fun RefundCorrectionForm(
 @Composable
 internal fun ClaimTerms(row: SupplierClaimRowDto) {
     HiltechKeyValue(hiltechText("الإجراء", "Action"), claimActionLabel(row.action))
-    HiltechKeyValue(hiltechText("الإشعار الأصلي", "Original credit"), "${row.supplier} · ${row.creditReference}")
+    HiltechKeyValue(
+        if (row.action=="DISPATCH_LOSS") hiltechText("رد المورد على المرتجع","Supplier dispatch reply")
+        else hiltechText("الإشعار الأصلي","Original credit"),
+        "${row.supplier} · ${row.creditReference}",
+    )
+    row.quantity?.let { HiltechKeyValue(hiltechText("الكمية المعتمدة","Approved quantity"),"$it ${row.unit.orEmpty()}") }
     HiltechKeyValue(hiltechText("المستند المؤيد", "Supporting document"), "${row.documentReference} · ${row.documentOn}")
     HiltechKeyValue(hiltechText("الفترة المحاسبية", "Fiscal period"), row.period)
     HiltechKeyValue(hiltechText("حساب المدين والمبلغ", "Debit account and amount"), "${row.debitAccount} · ${row.amount} ${row.currency}")
@@ -271,6 +333,7 @@ private fun claimActionLabel(action: String) = when (action) {
     "RECOGNIZE" -> hiltechText("إثبات مستحق من المورد", "Recognize supplier receivable")
     "REFUND" -> hiltechText("مطابقة رد من المورد", "Match supplier refund")
     "WRITE_OFF" -> hiltechText("شطب مبلغ مستحق", "Write off receivable")
+    "DISPATCH_LOSS" -> hiltechText("خسارة مرتجع مورد", "Supplier dispatch loss")
     "VOID_REFUND" -> hiltechText("عكس مطابقة رد المورد", "Reverse supplier refund match")
     else -> hiltechText("إجراء غير متاح", "Unavailable action")
 }

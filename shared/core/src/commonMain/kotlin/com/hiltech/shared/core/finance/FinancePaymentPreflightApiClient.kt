@@ -165,6 +165,10 @@ class FinancePaymentPreflightApiClient(
             json.encodeToString(CorrectSupplierRefundDto.serializer(), input), device)
             .also { check(it.action == "VOID_REFUND") }
 
+    internal suspend fun prepareSupplierDispatchLoss(org: String, input: SupplierDispatchLossDraftDto, device: String): SupplierClaimRowDto =
+        claimCommand(org,"/dispatch-losses",input.operationId,json.encodeToString(SupplierDispatchLossDraftDto.serializer(),input),device)
+            .also { check(it.action=="DISPATCH_LOSS" && it.dispatchResponseId==input.responseId) }
+
     private suspend fun claimCommand(org: String, suffix: String, operation: String, body: String, device: String): SupplierClaimRowDto =
         api.request(HttpMethod.Post, "/v1/finance/organizations/${uuid(org)}/supplier-commercial-claims$suffix",
             options = HiltechRequestOptions(installationId = device, idempotencyKey = uuid(operation)), requestBody = body,

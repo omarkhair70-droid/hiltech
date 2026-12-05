@@ -53,7 +53,7 @@ fun financeAccountingDeskWorkspace(client:FinanceAccountingDeskApiClient,identit
         }})
 
 private val supplierClaimDeskKinds = setOf(
-    "SUPPLIER_CLAIM_RECOGNITION","SUPPLIER_COMMERCIAL_REFUND","SUPPLIER_CLAIM_WRITE_OFF","SUPPLIER_COMMERCIAL_REFUND_VOID",
+    "SUPPLIER_CLAIM_RECOGNITION","SUPPLIER_COMMERCIAL_REFUND","SUPPLIER_CLAIM_WRITE_OFF","SUPPLIER_COMMERCIAL_REFUND_VOID","SUPPLIER_DISPATCH_LOSS",
 )
 
 @Composable
@@ -99,6 +99,7 @@ private fun deskKind(kind:String):String=when(kind) {
     "SUPPLIER_CLAIM_RECOGNITION" -> hiltechText("إثبات مستحق من مورد", "Supplier receivable recognition")
     "SUPPLIER_COMMERCIAL_REFUND_VOID" -> hiltechText("تصحيح مطابقة رد المورد", "Supplier refund match correction")
     "SUPPLIER_COMMERCIAL_REFUND" -> hiltechText("رد مبلغ من مورد", "Commercial supplier refund")
+    "SUPPLIER_DISPATCH_LOSS" -> hiltechText("خسارة مرتجع مورد", "Supplier dispatch loss")
     "SUPPLIER_CLAIM_WRITE_OFF" -> hiltechText("شطب مبلغ مستحق من مورد", "Supplier receivable write-off")
     "SUPPLIER_CREDIT_REVERSAL" -> hiltechText("عكس إشعار دائن لمورد", "Supplier credit reversal")
     "SUPPLIER_DISPATCH_CLEAR_EXPENSE" -> hiltechText("تسوية تكلفة المرتجع إلى المصروف", "Clear supplier dispatch to expense")
@@ -470,6 +471,7 @@ private fun stockCostStateLabel(state:String):String=when(state){
     "SHORTAGE_COST_REQUIRED"->hiltechText("نقص جرد — يلزم تحديد التكلفة","Stocktake shortage — cost required")
     "SHORTAGE_COST_ALLOCATED"->hiltechText("تكلفة النقص مثبتة — غير مرحلة","Shortage cost allocated — not posted")
     "SUPPLIER_RETURN_CREDIT_POSTED"->hiltechText("تكلفة المرتجع مرحلة بقيد الإشعار","Return cost posted with credit note")
+    "SUPPLIER_DISPATCH_LOSS_POSTED"->hiltechText("تم ترحيل خسارة المرتجع","Dispatch loss posted")
     "SUPPLIER_RETURN_COST_SETTLED"->hiltechText("تكلفة المرتجع مغطاة بالتسوية","Return carrying cost settled")
     "SUPPLIER_REPLACEMENT_COST_REQUIRED"->hiltechText("يلزم نقل تكلفة الأصناف البديلة","Replacement carrying cost required")
     "SUPPLIER_REPLACEMENT_COST_TRANSFERRED"->hiltechText("تم نقل تكلفة الأصناف البديلة","Replacement carrying cost transferred")

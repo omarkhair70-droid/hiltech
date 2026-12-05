@@ -75,7 +75,7 @@ class SupplierClaimPostgresContractTest {
                         account_id,bank_line_id,amount,document_reference,document_on,reason,policy_version,reviewer_binding_id,
                         reviewer_binding_version,prepared_by,prepared_at,original_refund_id)
                     VALUES(?,?,?,?,?,?,?,?,?,'Contract proof',?,'Supported commercial claim',1,?,1,?,?,?)
-                """,proposed,org,UUID.randomUUID(),reversal,action,period,account,bankLine,amount,day,binding,preparer,at,originalRefund)
+                """,proposed,org,UUID.randomUUID(),reversal.takeUnless { action=="DISPATCH_LOSS" },action,period,account,bankLine,amount,day,binding,preparer,at,originalRefund)
                 db.update("""
                     INSERT INTO approval_request VALUES(?,?,'FINANCE_SUPPLIER_COMMERCIAL_CLAIM','FINANCE_SUPPLIER_COMMERCIAL_CLAIM_REVIEW',
                         ?,1,1,?,'APPROVED',?)
@@ -139,6 +139,53 @@ class SupplierClaimPostgresContractTest {
                     assertEquals(false,rows.next())
                 }
             }
+
+            val response = UUID.randomUUID()
+            val dispatch = UUID.randomUUID()
+            val original = UUID.randomUUID()
+            val item = UUID.randomUUID()
+            val inventory = UUID.randomUUID()
+            db.update("INSERT INTO stock_item VALUES(?,?)",item,org)
+            db.update("INSERT INTO finance_gl_account VALUES(?,?,?,'INVENTORY_ASSET','APPROVED','EGP',NULL)",
+                inventory,org,"ORIGINAL_INVENTORY")
+            db.update("""
+                INSERT INTO pending_dispatch_loss(organization_id,response_id,supplier_organization_id,refused_at,
+                    dispatch_movement_id,dispatched_at,stock_item_id,source_movement_id,payable_journal_id,inventory_account_id,
+                    currency,acquisition_posted_at,quantity,amount)
+                VALUES(?,?,?,?,?,?,?,?,?,?,'EGP',?,2,38)
+            """,org,response,supplier,at.minusHours(1),dispatch,at.minusDays(2),item,original,payable,inventory,at.minusDays(3))
+            fun loss(amount: Int, quantity: Int = 2, account: UUID = expense): Pair<UUID,UUID> {
+                val prepared = proposal("DISPATCH_LOSS",account,amount)
+                db.update("""
+                    INSERT INTO finance_supplier_dispatch_loss_source(organization_id,proposal_id,response_id,dispatch_movement_id,
+                        source_movement_id,payable_journal_id,inventory_account_id,stock_item_id,supplier_organization_id,quantity,currency)
+                    VALUES(?,?,?,?,?,?,?,?,?,?,'EGP')
+                """,org,prepared.first,response,dispatch,original,payable,inventory,item,supplier,quantity)
+                return prepared
+            }
+            val lossJournal = UUID.randomUUID()
+            reject { post(lossJournal,loss(37)) }
+            reject { post(lossJournal,loss(38,quantity=1)) }
+            reject { post(lossJournal,loss(38,account=clearing)) }
+            val lossApproval = loss(38)
+            reject { post(lossJournal,lossApproval,preparer) }
+            reject { post(lossJournal,lossApproval,reviewer) }
+            db.update("INSERT INTO finance_gl_period_close VALUES(?,?)",org,period)
+            reject { post(lossJournal,lossApproval) }
+            db.update("DELETE FROM finance_gl_period_close")
+            assertEquals(1,post(lossJournal,lossApproval))
+            assertEquals(listOf(Triple(expense,"DEBIT",38),Triple(inventory,"CREDIT",38)),db.lines(lossJournal))
+            reject { post(UUID.randomUUID(),loss(38)) }
+            db.createStatement().use { st ->
+                st.executeQuery("SELECT response_id,dispatch_movement_id,quantity FROM finance_supplier_dispatch_loss_posted").use { rows ->
+                    assertEquals(true,rows.next())
+                    assertEquals(response,rows.getObject(1,UUID::class.java))
+                    assertEquals(dispatch,rows.getObject(2,UUID::class.java))
+                    assertEquals(2,rows.getBigDecimal(3).intValueExact())
+                    assertEquals(false,rows.next())
+                }
+            }
+
         }
     }
 
@@ -146,6 +193,7 @@ class SupplierClaimPostgresContractTest {
         db.createStatement().use { st ->
             st.execute("""
                 CREATE TEMP TABLE organization(id uuid,display_name text);
+                CREATE TEMP TABLE stock_item(id uuid,organization_id uuid);
                 CREATE TEMP TABLE finance_supplier_credit_note_intake(id uuid,organization_id uuid,supplier_organization_id uuid,credit_note_reference text);
                 CREATE TEMP TABLE finance_ap_posted_journal(id uuid,organization_id uuid);
                 CREATE TEMP TABLE finance_gl_period(id uuid,organization_id uuid,date_start date,date_end date,state text);
@@ -167,17 +215,29 @@ class SupplierClaimPostgresContractTest {
                 CREATE TEMP TABLE approval_decision(approval_request_id uuid,decision text,subject_version bigint,actor_user_id uuid,decided_at timestamptz);
                 CREATE TEMP TABLE finance_supplier_claim_proposal (LIKE public.finance_supplier_claim_proposal INCLUDING ALL);
                 CREATE TEMP TABLE finance_supplier_claim_posted (LIKE public.finance_supplier_claim_posted INCLUDING ALL);
+                CREATE TEMP TABLE finance_supplier_dispatch_loss_source (LIKE public.finance_supplier_dispatch_loss_source INCLUDING ALL);
+                CREATE TEMP TABLE pending_dispatch_loss (LIKE public.finance_supplier_dispatch_loss_candidate);
                 CREATE TRIGGER claim_test_post BEFORE INSERT ON finance_supplier_claim_posted
                     FOR EACH ROW EXECUTE FUNCTION public.guard_supplier_claim_posting();
             """)
-            for (suffix in listOf("journal","line","source","correction","basis")) {
+            for (suffix in listOf("dispatch_loss_posted","dispatch_loss_ready","journal","line","source","correction","basis")) {
                 if (suffix=="basis") st.execute("""
                     CREATE TEMP VIEW finance_supplier_payment_return_bank_source AS
                     SELECT b.*,b.amount-coalesce((SELECT sum(CASE WHEN j.action='VOID_REFUND' THEN -j.amount ELSE j.amount END) FROM finance_supplier_claim_journal j
                         WHERE j.organization_id=b.organization_id AND j.bank_line_id=b.id AND j.action IN ('REFUND','VOID_REFUND')),0) AS remaining_credit
                     FROM finance_bank_statement_intake_line b
                 """)
-                val name = if(suffix=="correction") "finance_supplier_refund_correction_source" else "finance_supplier_claim_$suffix"
+                if (suffix=="dispatch_loss_ready") st.execute("""
+                    CREATE TEMP VIEW finance_supplier_dispatch_loss_candidate AS
+                    SELECT pending.* FROM pending_dispatch_loss pending
+                    WHERE NOT EXISTS (SELECT 1 FROM finance_supplier_dispatch_loss_posted posted
+                        WHERE posted.organization_id=pending.organization_id AND posted.response_id=pending.response_id)
+                """)
+                val name = when {
+                    suffix=="correction" -> "finance_supplier_refund_correction_source"
+                    suffix.startsWith("dispatch_loss_") -> "finance_supplier_$suffix"
+                    else -> "finance_supplier_claim_$suffix"
+                }
                 val definition = st.executeQuery("SELECT pg_get_viewdef('public.$name'::regclass)").use { row ->
                     row.next()
                     row.getString(1).replace("public.","pg_temp.")

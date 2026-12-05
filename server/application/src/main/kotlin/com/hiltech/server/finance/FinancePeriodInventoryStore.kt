@@ -73,6 +73,12 @@ private val periodInventorySql = """
             AND j.journal_family='SUPPLIER_CREDIT'
         JOIN movements m ON m.organization_id=x.organization_id AND m.id=x.dispatch_movement_id
         JOIN roots r ON r.organization_id=x.organization_id AND r.movement_id=x.source_movement_id
+    ), supplier_losses AS MATERIALIZED (
+        SELECT x.* FROM finance_supplier_dispatch_loss_posted x
+        JOIN period_journals j ON j.organization_id=x.organization_id AND j.journal_id=x.id
+            AND j.journal_family='SUPPLIER_COMMERCIAL_CLAIM'
+        JOIN movements m ON m.organization_id=x.organization_id AND m.id=x.dispatch_movement_id
+        JOIN roots r ON r.organization_id=x.organization_id AND r.movement_id=x.source_movement_id
     ), coverage_exceptions AS (
         SELECT m.id FROM movements m
         JOIN scope s ON s.organization_id = m.organization_id
@@ -89,10 +95,17 @@ private val periodInventorySql = """
                 SELECT sum(x.quantity) FROM supplier_credits x WHERE x.organization_id=m.organization_id
                   AND x.dispatch_movement_id=m.id
             )
+            WHEN 'SUPPLIER_DISPATCH_LOSS_POSTED' THEN m.quantity=(
+                SELECT sum(x.quantity) FROM supplier_losses x WHERE x.organization_id=m.organization_id
+                  AND x.dispatch_movement_id=m.id
+            )
             WHEN 'SUPPLIER_RETURN_COST_SETTLED' THEN m.quantity=(
                 SELECT sum(x.quantity) FROM (
                     SELECT c.quantity FROM supplier_credits c WHERE c.organization_id=m.organization_id
                       AND c.dispatch_movement_id=m.id
+                    UNION ALL
+                    SELECT l.quantity FROM supplier_losses l WHERE l.organization_id=m.organization_id
+                      AND l.dispatch_movement_id=m.id
                     UNION ALL
                     SELECT f.quantity FROM flows f JOIN finance_supplier_replacement_source s
                       ON s.organization_id=f.organization_id AND s.movement_id=f.movement_id
@@ -126,6 +139,8 @@ private val periodInventorySql = """
             SELECT organization_id,source_movement_id,quantity,amount FROM flows
             UNION ALL
             SELECT organization_id,source_movement_id,quantity,carrying_amount FROM supplier_credits
+            UNION ALL
+            SELECT organization_id,source_movement_id,quantity,amount FROM supplier_losses
         ) used GROUP BY organization_id,source_movement_id
     ), layers AS (
         SELECT i.*, i.quantity - coalesce(u.quantity, 0) AS remaining_quantity,

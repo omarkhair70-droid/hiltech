@@ -55,6 +55,15 @@ data class PostSupplierClaim(val operationId: UUID)
 data class CorrectSupplierRefund(
     val operationId: UUID, val periodId: UUID, val documentReference: String, val documentOn: LocalDate, val reason: String,
 )
+data class SupplierDispatchLossDraft(
+    val operationId: UUID, val responseId: UUID, val periodId: UUID, val accountId: UUID,
+    val documentReference: String, val documentOn: LocalDate, val reason: String,
+)
+data class SupplierDispatchLossChoice(
+    val responseId: UUID, val supplier: String, val supplierReference: String, val itemName: String,
+    val quantity: String, val unit: String, val currency: String, val carryingAmount: String, val dispatchedOn: String,
+    val earliestDocumentOn: String,
+)
 private data class PostedSupplierRefund(val reversalId: UUID, val receivableAccount: UUID, val bankLine: UUID, val amount: String)
 data class SupplierClaimSource(
     val reversalId: UUID, val supplier: String, val creditReference: String, val currency: String,
@@ -65,19 +74,20 @@ data class SupplierClaimBankCredit(
     val id: UUID, val accountId: UUID, val reference: String, val date: String, val currency: String, val available: String,
 )
 data class SupplierClaimRow(
-    val id: UUID, val reversalId: UUID, val action: String, val supplier: String, val creditReference: String,
+    val id: UUID, val reversalId: UUID?, val action: String, val supplier: String, val creditReference: String,
     val currency: String, val amount: String, val debitAccount: String, val creditAccount: String,
     val bankReference: String?, val period: String, val documentReference: String, val documentOn: String, val reason: String,
     val state: String, val canPost: Boolean, val journalId: UUID?, val canCorrect: Boolean,
+    val dispatchResponseId: UUID? = null, val quantity: String? = null, val unit: String? = null,
 )
 data class SupplierClaimPage(
     val organizationId: UUID, val canPrepare: Boolean, val sources: List<SupplierClaimSource>,
     val accounts: List<SupplierClaimAccount>, val bankCredits: List<SupplierClaimBankCredit>,
-    val periods: List<SupplierCreditPeriod>, val rows: List<SupplierClaimRow>,
+    val periods: List<SupplierCreditPeriod>, val rows: List<SupplierClaimRow>, val dispatchLosses: List<SupplierDispatchLossChoice>,
 )
 
 internal data class SupplierClaimApproval(val policyVersion: Int, val binding: UUID, val bindingVersion: Long)
-internal data class SupplierClaimSubject(val ref: ApprovalSubjectRef, val author: UUID, val review: SupplierClaimApproval)
+internal data class SupplierClaimSubject(val ref: ApprovalSubjectRef, val author: UUID, val review: SupplierClaimApproval, val action: String)
 
 @Component
 class SupplierClaimReviewSource(
@@ -100,12 +110,12 @@ class SupplierClaimReviewSource(
     }
 
     internal fun row(org: UUID, id: UUID) = jdbc.query("""
-        SELECT 1::bigint,prepared_by,policy_version,reviewer_binding_id,reviewer_binding_version
+        SELECT 1::bigint,prepared_by,policy_version,reviewer_binding_id,reviewer_binding_version,action
         FROM finance_supplier_claim_proposal WHERE organization_id=? AND id=?
     """.trimIndent(), { r, _ ->
         SupplierClaimSubject(
             ApprovalSubjectRef(org, SUPPLIER_COMMERCIAL_CLAIM, id, r.getLong(1)),
-            r.claimUuid(2), SupplierClaimApproval(r.getInt(3), r.claimUuid(4), r.getLong(5)),
+            r.claimUuid(2), SupplierClaimApproval(r.getInt(3), r.claimUuid(4), r.getLong(5)),r.getString(6),
         )
     }, org, id).singleOrNull()
 
@@ -120,7 +130,7 @@ class SupplierClaimReviewSource(
         val today = LocalDate.ofInstant(clock.instant(), ZoneOffset.UTC)
         return jdbc.queryForObject("""
             SELECT EXISTS(
-                SELECT 1 FROM finance_supplier_claim_basis b
+                SELECT 1 FROM finance_supplier_claim_reviewable b
                 JOIN finance_gl_period f ON f.organization_id=b.organization_id AND f.id=b.period_id
                 WHERE b.organization_id=? AND b.proposal_id=? AND ? BETWEEN f.date_start AND f.date_end AND b.document_on<=?
             )
@@ -163,7 +173,22 @@ class FinanceSupplierClaim(
             SupplierClaimSource(r.claimUuid(1),r.getString(2),r.getString(3),r.getString(4).trim(),
                 r.getBigDecimal(5).toPlainString(),r.getString(6),r.getBoolean(7),r.getString(8))
         }, org)
-        val accounts = if (sources.isEmpty()) emptyList() else jdbc.query("""
+        val dispatchLosses = if (periods.isEmpty()) emptyList() else jdbc.query("""
+            SELECT c.response_id,s.display_name,c.supplier_reference,c.item_name,c.quantity,c.unit_code,c.currency,c.amount,
+                (c.dispatched_at AT TIME ZONE 'UTC')::date,
+                (greatest(c.refused_at,c.acquisition_posted_at) AT TIME ZONE 'UTC')::date
+            FROM finance_supplier_dispatch_loss_candidate c JOIN organization s ON s.id=c.supplier_organization_id
+            WHERE c.organization_id=? AND EXISTS (
+                SELECT 1 FROM finance_gl_period f WHERE f.organization_id=c.organization_id AND f.state='OPEN'
+                  AND (c.dispatched_at AT TIME ZONE 'UTC')::date BETWEEN f.date_start AND f.date_end
+                  AND ? BETWEEN f.date_start AND f.date_end
+                  AND NOT EXISTS (SELECT 1 FROM finance_gl_period_close z WHERE z.organization_id=f.organization_id AND z.period_id=f.id))
+            ORDER BY c.refused_at DESC,c.response_id LIMIT 100
+        """.trimIndent(), { r, _ ->
+            SupplierDispatchLossChoice(r.claimUuid(1),r.getString(2),r.getString(3),r.getString(4),r.getBigDecimal(5).toPlainString(),
+                r.getString(6),r.getString(7).trim(),r.getBigDecimal(8).toPlainString(),r.getString(9),r.getString(10))
+        }, org,LocalDate.ofInstant(clock.instant(),ZoneOffset.UTC))
+        val accounts = if (sources.isEmpty() && dispatchLosses.isEmpty()) emptyList() else jdbc.query("""
             SELECT id,account_code,account_name,account_kind,currency FROM finance_gl_account
             WHERE organization_id=? AND state='APPROVED' AND account_kind IN ('SUPPLIER_RECEIVABLE','EXPENSE')
             ORDER BY account_code,id
@@ -186,7 +211,7 @@ class FinanceSupplierClaim(
         val ids = jdbc.query("""
             SELECT id FROM finance_supplier_claim_proposal WHERE organization_id=? ORDER BY prepared_at DESC,id LIMIT 100
         """.trimIndent(), { r, _ -> r.claimUuid(1) }, org)
-        return SupplierClaimPage(org,canPrepare,sources,accounts,bank,periods,ids.map { detail(actor,org,it,operator,periods.isNotEmpty()) })
+        return SupplierClaimPage(org,canPrepare,sources,accounts,bank,periods,ids.map { detail(actor,org,it,operator,periods.isNotEmpty()) },dispatchLosses)
     }
     @Transactional(readOnly = true)
     fun postedSource(actor: UUID, org: UUID, proposal: UUID): SupplierClaimRow {
@@ -226,17 +251,45 @@ class FinanceSupplierClaim(
             correlation,refund)
     }
 
+    @Transactional
+    fun prepareDispatchLoss(actor: UUID, org: UUID, input: SupplierDispatchLossDraft, correlation: String): SupplierClaimRow {
+        if (!roles.authorized(actor,org,"preparer")) claimHidden()
+        val reference = claimDocumentReference(input.documentReference)
+        val reason = claimReason(input.reason)
+        val id = claimUuid("supplier-dispatch-loss:${input.operationId}")
+        write(actor,id,input.operationId,"FINANCE_SUPPLIER_DISPATCH_LOSS_REQUESTED","$org|$input",correlation) {
+            val review = source.policy(org,actor) ?: claimHidden()
+            val now = clock.instant().atOffset(ZoneOffset.UTC)
+            val prepared = jdbc.update("""
+                WITH selected AS MATERIALIZED (
+                    SELECT * FROM finance_supplier_dispatch_loss_candidate WHERE organization_id=? AND response_id=?
+                ), proposal AS (
+                    INSERT INTO finance_supplier_claim_proposal (id,operation_id,organization_id,action,period_id,account_id,
+                        amount,document_reference,document_on,reason,policy_version,reviewer_binding_id,reviewer_binding_version,prepared_by,prepared_at)
+                    SELECT ?,?,c.organization_id,'DISPATCH_LOSS',?,?,c.amount,?,?,?,?,?,?,?,? FROM selected c RETURNING id
+                )
+                INSERT INTO finance_supplier_dispatch_loss_source (organization_id,proposal_id,response_id,dispatch_movement_id,
+                    source_movement_id,payable_journal_id,inventory_account_id,stock_item_id,supplier_organization_id,quantity,currency)
+                SELECT c.organization_id,p.id,c.response_id,c.dispatch_movement_id,c.source_movement_id,c.payable_journal_id,
+                    c.inventory_account_id,c.stock_item_id,c.supplier_organization_id,c.quantity,c.currency
+                FROM selected c CROSS JOIN proposal p
+            """.trimIndent(),org,input.responseId,id,input.operationId,input.periodId,input.accountId,reference,input.documentOn,reason,
+                review.policyVersion,review.binding,review.bindingVersion,actor,now)
+            if (prepared!=1) claimStale()
+            requestApproval(actor,org,id,review,correlation)
+        }
+        return detail(actor,org,id,false)
+    }
+
     private fun prepareForReview(actor: UUID, org: UUID, input: SupplierClaimDraft, correlation: String, refund: UUID?): SupplierClaimRow {
         if (!roles.authorized(actor, org, "preparer")) claimHidden()
-        val reference = input.documentReference.trim().takeIf { it.length in 3..180 && it.none(Char::isISOControl) } ?: claimStale()
-        val reason = input.reason.trim().takeIf { it.length in 8..500 && it.none(Char::isISOControl) } ?: claimStale()
+        val reference = claimDocumentReference(input.documentReference)
+        val reason = claimReason(input.reason)
         val amount = supplierInstructionAmount(input.amount) ?: claimStale()
         val id = claimUuid("supplier-commercial-claim:${input.operationId}")
         val fingerprint = "$org|$input" + refund?.let { "|$it" }.orEmpty()
         write(actor, id, input.operationId, "FINANCE_SUPPLIER_COMMERCIAL_CLAIM_REQUESTED", fingerprint, correlation) {
             val review = source.policy(org, actor) ?: claimHidden()
-            val subject = ApprovalSubjectRef(org, SUPPLIER_COMMERCIAL_CLAIM, id, 1)
-            val today = LocalDate.ofInstant(clock.instant(), ZoneOffset.UTC)
             jdbc.update("""
                 INSERT INTO finance_supplier_claim_proposal(id,operation_id,organization_id,reversal_id,action,period_id,
                     account_id,bank_line_id,amount,document_reference,document_on,reason,policy_version,reviewer_binding_id,
@@ -245,14 +298,18 @@ class FinanceSupplierClaim(
             """.trimIndent(), id, input.operationId, org, input.reversalId, input.action.name, input.periodId, input.accountId,
                 input.bankLineId, amount, reference, input.documentOn, reason, review.policyVersion, review.binding, review.bindingVersion,
                 actor, clock.instant().atOffset(ZoneOffset.UTC),refund)
-            if (input.documentOn>today || !source.isCurrent(subject)) claimStale()
-            val approval = engine.requestException(actor, claimUuid("supplier-commercial-claim-review:$id"), subject,
-                CLAIM_POLICY, CLAIM_POLICY, null, correlation, allowAuthorityBypass = false)
-            if (approval.state != ApprovalRequestState.PENDING || approval.approvalRequestId == null ||
-                approval.policyVersion != review.policyVersion
-            ) claimStale()
+            requestApproval(actor,org,id,review,correlation)
         }
         return detail(actor, org, id, false)
+    }
+
+    private fun requestApproval(actor: UUID, org: UUID, id: UUID, review: SupplierClaimApproval, correlation: String) {
+        val subject = ApprovalSubjectRef(org,SUPPLIER_COMMERCIAL_CLAIM,id,1)
+        if (!source.isCurrent(subject)) claimStale()
+        val approval = engine.requestException(actor,claimUuid("supplier-commercial-claim-review:$id"),subject,
+            CLAIM_POLICY,CLAIM_POLICY,null,correlation,allowAuthorityBypass=false)
+        if (approval.state!=ApprovalRequestState.PENDING || approval.approvalRequestId==null ||
+            approval.policyVersion!=review.policyVersion) claimStale()
     }
 
     @Transactional
@@ -283,6 +340,30 @@ class FinanceSupplierClaim(
     private fun detail(actor: UUID, org: UUID, id: UUID, operator: Boolean, corrector: Boolean = false): SupplierClaimRow {
         val row = source.row(org, id) ?: claimHidden()
         val approval = engine.subjectStatus(row.ref, CLAIM_POLICY)
+        if (row.action=="DISPATCH_LOSS") {
+            return jdbc.query("""
+                SELECT s.display_name,r.document_reference,l.currency,p.amount,
+                    expense.account_code || ' ' || expense.account_name,inventory.account_code || ' ' || inventory.account_name,
+                    f.date_start || ' – ' || f.date_end,p.document_reference,p.document_on,p.reason,j.id,l.response_id,l.quantity,m.unit_code
+                FROM finance_supplier_claim_proposal p
+                JOIN finance_supplier_dispatch_loss_source l ON l.organization_id=p.organization_id AND l.proposal_id=p.id
+                JOIN organization s ON s.id=l.supplier_organization_id
+                JOIN procurement_supplier_return_response r ON r.organization_id=l.organization_id AND r.id=l.response_id
+                JOIN stock_movement m ON m.organization_id=l.organization_id AND m.id=l.dispatch_movement_id
+                JOIN finance_gl_account expense ON expense.organization_id=p.organization_id AND expense.id=p.account_id
+                JOIN finance_gl_account inventory ON inventory.organization_id=l.organization_id AND inventory.id=l.inventory_account_id
+                JOIN finance_gl_period f ON f.organization_id=p.organization_id AND f.id=p.period_id
+                LEFT JOIN finance_supplier_claim_posted j ON j.organization_id=p.organization_id AND j.proposal_id=p.id
+                WHERE p.organization_id=? AND p.id=?
+            """.trimIndent(), { r, _ ->
+                val journal = r.getObject(11,UUID::class.java)
+                SupplierClaimRow(id,null,row.action,r.getString(1),r.getString(2),r.getString(3).trim(),
+                    r.getBigDecimal(4).toPlainString(),r.getString(5),r.getString(6),null,r.getString(7),r.getString(8),
+                    r.getString(9),r.getString(10),if(journal==null) approval?.state?.name ?: "UNAVAILABLE" else "POSTED",
+                    journal==null && operator && postable(actor,row,approval?.approvalRequestId,approval?.state),
+                    journal,false,r.claimUuid(12),r.getBigDecimal(13).toPlainString(),r.getString(14))
+            },org,id).singleOrNull() ?: claimHidden()
+        }
         return jdbc.query("""
             SELECT p.reversal_id,p.action,s.display_name,n.credit_note_reference,r.currency,p.amount,
                 debit.account_code || ' ' || debit.account_name,credit.account_code || ' ' || credit.account_name,
@@ -346,6 +427,10 @@ class FinanceSupplierClaimController(private val service: FinanceSupplierClaim) 
     fun prepare(http: HttpServletRequest, @PathVariable org: UUID, @RequestBody input: SupplierClaimDraft) =
         noStore(service.prepare(actor(http), org, input, context(http, input.operationId)))
 
+    @PostMapping("/v1/finance/organizations/{org}/supplier-commercial-claims/dispatch-losses")
+    fun prepareDispatchLoss(http: HttpServletRequest, @PathVariable org: UUID, @RequestBody input: SupplierDispatchLossDraft) =
+        noStore(service.prepareDispatchLoss(actor(http),org,input,context(http,input.operationId)))
+
     @PostMapping("/v1/finance/organizations/{org}/supplier-commercial-claims/refunds/{id}/correct")
     fun correctRefund(http: HttpServletRequest, @PathVariable org: UUID, @PathVariable id: UUID, @RequestBody input: CorrectSupplierRefund) =
         noStore(service.correctRefund(actor(http),org,id,input,context(http,input.operationId)))
@@ -370,3 +455,9 @@ private fun claimHidden(): Nothing =
     throw ProductApiException("SUPPLIER_COMMERCIAL_CLAIM_UNAVAILABLE", "Authorized Finance role required.", HttpStatus.NOT_FOUND)
 private fun claimStale(): Nothing =
     throw ProductApiException("SUPPLIER_COMMERCIAL_CLAIM_STALE", "Check the approved amount, supporting document, bank credit and open period.", HttpStatus.CONFLICT)
+
+
+private fun claimDocumentReference(text: String): String =
+    text.trim().takeIf { it.length in 3..180 && it.none(Char::isISOControl) } ?: claimStale()
+private fun claimReason(text: String): String =
+    text.trim().takeIf { it.length in 8..500 && it.none(Char::isISOControl) } ?: claimStale()
