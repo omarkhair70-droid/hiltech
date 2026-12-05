@@ -302,6 +302,9 @@ class MainActivity : ComponentActivity() {
             val projectFinance = remember(workspaceApi) {
                 com.hiltech.shared.core.finance.FinanceProjectSourceApiClient(workspaceApi)
             }
+            val projectCostDistributionSession = remember(projectFinance) {
+                com.hiltech.shared.core.finance.ProjectCostDistributionSession()
+            }
             val periodCloseReviews = remember(workspaceApi) {
                 com.hiltech.shared.core.finance.FinanceGlPeriodCloseApiClient(workspaceApi)
             }
@@ -675,6 +678,7 @@ class MainActivity : ComponentActivity() {
                                 installation = hiltechApplication.installationId,
                                 onReauthenticate = ::startReauthentication,
                                 newAllocationOperation = { java.util.UUID.randomUUID().toString() },
+                                costDistributionSession = projectCostDistributionSession,
                             ))
                         }
                         if (financeOperationsAvailable()) {

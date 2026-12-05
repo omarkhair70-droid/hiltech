@@ -29,6 +29,7 @@ import com.hiltech.shared.core.network.HiltechApiException
 import com.hiltech.shared.core.network.HiltechRequestOptions
 import io.ktor.http.HttpMethod
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -55,32 +56,37 @@ private data class ProjectCostDistributionPageDto(
     val records: List<ProjectCostDistributionDto>,val hasMore: Boolean,
 )
 @Serializable
-private data class ProjectCostSplitInputDto(val projectId: String,val amount: String)
+internal data class ProjectCostSplitInputDto(val projectId: String,val amount: String)
 @Serializable
-private data class ProjectCostRequestDto(
+internal data class ProjectCostRequestDto(
     val operationId: String,val line: ProjectCostLineKeyDto,val replaces: String?,
     val policyReference: String,val reason: String,val splits: List<ProjectCostSplitInputDto>,
 )
 @Serializable
 private data class ProjectCostOperationDto(val operationId: String)
-private data class ProjectCostRetry(val operation: String,val request: ProjectCostRequestDto?=null,val proposalId: String?=null)
+internal data class ProjectCostRetry(val operation: String,val request: ProjectCostRequestDto?=null,val proposalId: String?=null)
 private data class CostShareDraft(val project: FinanceProjectChoiceDto,val amount: String="")
+
+class ProjectCostDistributionSession {
+    internal var pending by mutableStateOf<ProjectCostRetry?>(null)
+    internal var busy by mutableStateOf(false)
+}
 
 @Composable
 internal fun ProjectCostDistributionPanel(
     source: FinanceProjectSourceApiClient,org: String,device: String,newOperation: ()->String,reauthenticate: ()->Unit,
-    onPosted: ()->Unit,
+    session: ProjectCostDistributionSession,onPosted: ()->Unit,
 ) {
     val scope=rememberCoroutineScope()
     val json=remember {Json { ignoreUnknownKeys=true }}
     val path="/v1/finance/organizations/$org/project-cost-distributions"
     var data by remember { mutableStateOf<ProjectCostDistributionPageDto?>(null) }
-    var expanded by remember { mutableStateOf(false) }
-    var busy by remember { mutableStateOf(false) }
+    var expanded by remember { mutableStateOf(session.pending!=null) }
+    val busy=session.busy
     var offset by remember { mutableIntStateOf(0) }
     var revision by remember { mutableIntStateOf(0) }
     var line by remember { mutableStateOf<ProjectCostLineDto?>(null) }
-    var pending by remember { mutableStateOf<ProjectCostRetry?>(null) }
+    val pending=session.pending
     var error by remember { mutableStateOf(false) }
 
     suspend fun refresh() {
@@ -101,10 +107,11 @@ internal fun ProjectCostDistributionPanel(
     }
 
     fun send(command: ProjectCostRetry) {
-        pending=command
-        busy=true
+        if(session.busy || session.pending?.let {it!=command}==true) return
+        session.pending=command
+        session.busy=true
         error=false
-        scope.launch {
+        scope.launch(start=CoroutineStart.UNDISPATCHED) {
             try {
                 val id=command.proposalId
                 val request=command.request
@@ -119,16 +126,16 @@ internal fun ProjectCostDistributionPanel(
                     check(row.id==id && row.state in setOf("ACTIVE","VOIDED","REPLACED"))
                     onPosted()
                 } else check(request!=null && row.line.key==request.line && row.replaces==request.replaces)
-                pending=null
+                session.pending=null
                 line=null
                 revision++
             } catch(e: CancellationException) {throw e}
             catch(e: HiltechApiException) {
                 if(e.httpStatus==401 || e.code=="REAUTH_REQUIRED") reauthenticate()
-                if(e.httpStatus in setOf(400,403,404,409,422)) pending=null
+                if(e.httpStatus in setOf(400,403,404,409,422)) session.pending=null
                 error=true
             } catch(_: Exception) {error=true}
-            finally {busy=false}
+            finally {session.busy=false}
         }
     }
 

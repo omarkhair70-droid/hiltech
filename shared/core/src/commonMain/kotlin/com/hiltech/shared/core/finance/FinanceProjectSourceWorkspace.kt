@@ -48,6 +48,7 @@ fun financeProjectSourcesWorkspace(
     org: String,
     installation: String,
     newAllocationOperation: (() -> String)? = null,
+    costDistributionSession: ProjectCostDistributionSession = ProjectCostDistributionSession(),
     onReauthenticate: () -> Unit,
 ): NativeOperationalWorkspace = NativeOperationalWorkspace(
     id = "finance-project-sources",
@@ -61,7 +62,7 @@ fun financeProjectSourcesWorkspace(
         }
     },
     content = { key(client, org, installation) { ProjectFinanceSources(client, org, installation, onReauthenticate,
-        newAllocationOperation = newAllocationOperation) } },
+        newAllocationOperation = newAllocationOperation,costDistributionSession=costDistributionSession) } },
 )
 
 @Composable
@@ -73,6 +74,7 @@ internal fun ProjectFinanceSources(
     initialProject: FinanceProjectChoiceDto? = null,
     onBackToProject: (() -> Unit)? = null,
     newAllocationOperation: (() -> String)? = null,
+    costDistributionSession: ProjectCostDistributionSession? = null,
 ) {
     var input by remember { mutableStateOf("") }
     var search by remember { mutableStateOf("") }
@@ -117,8 +119,9 @@ internal fun ProjectFinanceSources(
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     if (project == null) {
-                        if(newAllocationOperation!=null) item {
-                            ProjectCostDistributionPanel(client,org,installation,newAllocationOperation,onReauthenticate) { revision++ }
+                        if(newAllocationOperation!=null && costDistributionSession!=null) item(key="project-cost-distribution") {
+                            ProjectCostDistributionPanel(client,org,installation,newAllocationOperation,onReauthenticate,
+                                costDistributionSession) { revision++ }
                         }
                         item {
                             OutlinedTextField(

@@ -20,6 +20,7 @@ import com.hiltech.shared.core.finance.financeAccountingDeskWorkspace
 import com.hiltech.shared.core.finance.FinanceInvoiceCandidateSection
 import com.hiltech.shared.core.finance.FinanceProjectSourceApiClient
 import com.hiltech.shared.core.finance.financeProjectSourcesWorkspace
+import com.hiltech.shared.core.finance.ProjectCostDistributionSession
 import com.hiltech.shared.core.network.HiltechApiClient
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
@@ -99,6 +100,7 @@ fun main() = runBlocking {
     val distributionAllowed = AtomicBoolean(false)
     val distributionPosted = AtomicBoolean(false)
     val distributionWrites = AtomicInteger(0)
+    val distributionResponseUnknown=AtomicBoolean(false)
     server.createContext("$path/project-cost-distributions") { call ->
         fun packet(state: String) = """{"id":"$distribution","organizationId":"$organization","line":{
             "key":{"periodId":"55555555-5555-4555-8555-555555555555","family":"FIXED_ASSET","journalId":"$journal","lineNumber":1},
@@ -112,7 +114,9 @@ fun main() = runBlocking {
                 check(call.requestHeaders.getFirst("Idempotency-Key")==operation)
                 distributionWrites.incrementAndGet()
                 distributionPosted.set(true)
-                call.json(packet("ACTIVE"))
+                if(distributionResponseUnknown.compareAndSet(true,false)) {
+                    call.json("""{"code":"UNAVAILABLE","message":"Synthetic response lost after commit"}""",503)
+                } else call.json(packet("ACTIVE"))
             }
             else -> call.json("""{"organizationId":"$organization","canPrepare":false,"lines":[],"records":[
                 ${packet(if(distributionPosted.get()) "ACTIVE" else "APPROVED")}],"hasMore":false}""")
@@ -302,6 +306,33 @@ fun main() = runBlocking {
             }
             check(distributionWrites.get()==2)
             println("HILTECH_PROJECT_COST_DISTRIBUTION_RENDER_PASS")
+            distributionPosted.set(false)
+            distributionResponseUnknown.set(true)
+            val session=ProjectCostDistributionSession()
+            val generatedOperations=AtomicInteger(0)
+            fun costRoute()=financeProjectSourcesWorkspace(api,organization,"project-finance-render",
+                newAllocationOperation={generatedOperations.incrementAndGet();operation},costDistributionSession=session) {}
+            suspend fun openCostRoute(): ImageComposeScene {
+                val cost=costRoute()
+                return ImageComposeScene(650,1300,coroutineContext=currentCoroutineContext()) {
+                    HiltechLanguageProvider(HiltechLanguage.English) {
+                        HiltechOperationalTheme(dark=false) {cost.content {}}
+                    }
+                }
+            }
+            val beforeRetry=openCostRoute()
+            try {
+                beforeRetry.click("Distribute project costs")
+                beforeRetry.click("Record approved distribution")
+                beforeRetry.awaitNode("Retry the same action")
+            } finally {beforeRetry.close()}
+            val afterReturn=openCostRoute()
+            try {
+                afterReturn.click("Retry the same action")
+                afterReturn.awaitNode("Distribution recorded")
+            } finally {afterReturn.close()}
+            check(distributionWrites.get()==4 && generatedOperations.get()==1)
+            println("HILTECH_PROJECT_COST_REENTRY_RETRY_PASS")
             val accounting = FinanceAccountingDeskApiClient(HiltechApiClient(http,"http://127.0.0.1:${server.address.port}",{ "synthetic" },{ "render" }))
             val desk = financeAccountingDeskWorkspace(accounting,"finance-render",organization,"finance-render",
                 ledgerEnabled=true,newOperationId={operation})
