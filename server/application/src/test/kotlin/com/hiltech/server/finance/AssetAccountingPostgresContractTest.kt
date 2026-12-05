@@ -55,7 +55,8 @@ class AssetAccountingPostgresContractTest {
                     true,'SINGLE','FINANCE_ASSET_ACCOUNTING_REVIEWER',?,NULL)
             """,org,now.minusDays(1))
 
-            fun proposal(action: String, amount: Int? = null, assetId: UUID = asset, residual: Int = 10): Pair<UUID,UUID> {
+            fun proposal(action: String, amount: Int? = null, assetId: UUID = asset, residual: Int = 10,
+                         original: UUID? = null): Pair<UUID,UUID> {
                 val id = UUID.randomUUID()
                 val approval = UUID.randomUUID()
                 val capitalization = action=="CAPITALIZE"
@@ -63,11 +64,11 @@ class AssetAccountingPostgresContractTest {
                     INSERT INTO finance_asset_accounting_proposal(id,organization_id,operation_id,asset_id,period_id,action,effective_on,
                         source_kind,source_journal_id,source_line_number,cost_account_id,contra_account_id,depreciation_account_id,
                         retirement_account_id,residual_amount,depreciation_amount,document_reference,reason,policy_version,
-                        reviewer_binding_id,reviewer_binding_version,prepared_by,prepared_at)
-                    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'Asset policy proof','Verified fixed asset treatment',1,?,1,?,?)
+                        reviewer_binding_id,reviewer_binding_version,prepared_by,prepared_at,original_depreciation_id)
+                    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'Asset policy proof','Verified fixed asset treatment',1,?,1,?,?,?)
                 """,id,org,UUID.randomUUID(),assetId,period,action,date,"AP".takeIf{capitalization},source.takeIf{capitalization},
                     1.takeIf{capitalization},cost.takeIf{capitalization},contra.takeIf{capitalization},expense.takeIf{capitalization},
-                    disposalLoss.takeIf{capitalization},residual.takeIf{capitalization},amount,binding,preparer,now)
+                    disposalLoss.takeIf{capitalization},residual.takeIf{capitalization},amount,binding,preparer,now,original)
                 db.change("""
                     INSERT INTO approval_request VALUES(?,?,'FINANCE_ASSET_ACCOUNTING','FINANCE_ASSET_ACCOUNTING_REVIEW',
                         ?,1,1,?,'APPROVED',?)
@@ -100,6 +101,20 @@ class AssetAccountingPostgresContractTest {
             assertEquals(listOf(Triple(expense,"DEBIT",35),Triple(contra,"CREDIT",35)),db.lines(depreciation))
             reject { post(proposal("DEPRECIATE",5)) }
 
+            val reversal = UUID.randomUUID()
+            val correction = proposal("DEPR_REVERSAL",original=depreciation)
+            reject { post(proposal("DEPR_REVERSAL",original=recognition)) }
+            reject { post(proposal("DEPR_REVERSAL",assetId=secondAsset,original=depreciation)) }
+            reject { post(correction,actor=reviewer) }
+            db.change("INSERT INTO finance_gl_period_close VALUES(?,?)",org,period)
+            reject { post(correction) }
+            db.change("DELETE FROM finance_gl_period_close")
+            assertEquals(1,post(correction,reversal))
+            assertEquals(listOf(Triple(contra,"DEBIT",35),Triple(expense,"CREDIT",35)),db.lines(reversal))
+            reject { post(proposal("DEPR_REVERSAL",original=depreciation)) }
+            val replacement = UUID.randomUUID()
+            assertEquals(1,post(proposal("DEPRECIATE",25),replacement))
+
             val retirement = UUID.randomUUID()
             val outcome = UUID.randomUUID()
             val request = UUID.randomUUID()
@@ -111,8 +126,9 @@ class AssetAccountingPostgresContractTest {
             reject { post(retire) }
             db.change("UPDATE asset_retirement_request SET proposed_disposition='SCRAP' WHERE id=?",request)
             assertEquals(1,post(retire,retirement))
-            assertEquals(listOf(Triple(contra,"DEBIT",35),Triple(disposalLoss,"DEBIT",65),Triple(cost,"CREDIT",100)),db.lines(retirement))
+            assertEquals(listOf(Triple(contra,"DEBIT",25),Triple(disposalLoss,"DEBIT",75),Triple(cost,"CREDIT",100)),db.lines(retirement))
             reject { post(proposal("DERECOGNIZE")) }
+            reject { post(proposal("DEPR_REVERSAL",original=replacement)) }
         }
     }
 

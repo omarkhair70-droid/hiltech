@@ -564,7 +564,7 @@ class FinanceMixedBankCashPostgresContractTest {
        assertEquals(listOf("AP","AR","AP_REVERSAL","SUPPLIER_CREDIT","SUPPLIER_PAYMENT_RETURN","SUPPLIER_PAYMENT_RETURN_CORRECTION",
            "SUPPLIER_CREDIT_REVERSAL","SUPPLIER_DISPATCH_CLEAR_EXPENSE",
            "SUPPLIER_CLAIM_RECOGNITION","SUPPLIER_COMMERCIAL_REFUND","SUPPLIER_CLAIM_WRITE_OFF", "SUPPLIER_COMMERCIAL_REFUND_VOID","SUPPLIER_DISPATCH_LOSS",
-           "FIXED_ASSET_DEPRECIATION","FIXED_ASSET_DERECOGNITION"),report.includedSources)
+           "FIXED_ASSET_DEPRECIATION","FIXED_ASSET_DERECOGNITION","FIXED_ASSET_DEPRECIATION_REVERSAL"),report.includedSources)
        assertEquals(false,report.isCompanyWideTrialBalance)
        assertEquals(journal,report.journals.single().id)
        assertEquals(issuedInvoice,report.journals.single().sourceId)

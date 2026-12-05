@@ -43,7 +43,7 @@ private const val ASSET_ACCOUNTING = "FINANCE_ASSET_ACCOUNTING"
 private const val ASSET_POLICY = "FINANCE_ASSET_ACCOUNTING_REVIEW"
 private const val ASSET_REVIEWER = "FINANCE_ASSET_ACCOUNTING_REVIEWER"
 
-enum class AssetAccountingAction { CAPITALIZE, DEPRECIATE, DERECOGNIZE }
+enum class AssetAccountingAction { CAPITALIZE, DEPRECIATE, DERECOGNIZE, DEPR_REVERSAL }
 enum class AssetCostSourceKind { AP, OPENING }
 
 data class AssetAccountingCostSource(
@@ -60,6 +60,7 @@ data class AssetAccountingRow(
     val currency: String, val gross: String, val accumulated: String, val amount: String?,
     val residual: String?, val source: String?, val cost: String, val contra: String, val expense: String,
     val retirementExpense: String, val state: String, val canPost: Boolean, val journalId: UUID?,
+    val assetId: UUID, val originalDepreciationId: UUID?, val canRequestDepreciationReversal: Boolean,
 )
 data class AssetAccountingPage(
     val canPrepare: Boolean, val assets: List<AssetAccountingChoice>, val costSources: List<AssetAccountingCostSource>,
@@ -74,6 +75,7 @@ data class AssetAccountingDraft(
     val operationId: UUID, val assetId: UUID, val periodId: UUID, val action: AssetAccountingAction,
     val effectiveOn: LocalDate, val documentReference: String, val reason: String,
     val capitalization: AssetCapitalizationTreatment? = null, val depreciationAmount: String? = null,
+    val originalDepreciationId: UUID? = null,
 )
 data class PostAssetAccounting(val operationId: UUID)
 internal data class AssetReviewBinding(val version: Int, val id: UUID, val bindingVersion: Long)
@@ -222,7 +224,8 @@ class FinanceAssetAccounting(
         val reason = assetDocument(input.reason,8,500)
         val treatment = input.capitalization
         if ((input.action==AssetAccountingAction.CAPITALIZE)!=(treatment!=null) ||
-            (input.action==AssetAccountingAction.DEPRECIATE)!=(input.depreciationAmount!=null)) staleAssetAccounting()
+            (input.action==AssetAccountingAction.DEPRECIATE)!=(input.depreciationAmount!=null) ||
+            (input.action==AssetAccountingAction.DEPR_REVERSAL)!=(input.originalDepreciationId!=null)) staleAssetAccounting()
         val residual = treatment?.let { assetAmount(it.residualAmount) }
         val depreciation = input.depreciationAmount?.let { assetAmount(it) }
         write(actor,id,input.operationId,"FINANCE_ASSET_ACCOUNTING_REQUESTED","$org|$input",correlation) {
@@ -231,12 +234,12 @@ class FinanceAssetAccounting(
                 INSERT INTO finance_asset_accounting_proposal(
                     id,organization_id,operation_id,asset_id,period_id,action,effective_on,source_kind,source_journal_id,source_line_number,
                     cost_account_id,contra_account_id,depreciation_account_id,retirement_account_id,residual_amount,depreciation_amount,
-                    document_reference,reason,policy_version,reviewer_binding_id,reviewer_binding_version,prepared_by,prepared_at)
-                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                    document_reference,reason,policy_version,reviewer_binding_id,reviewer_binding_version,prepared_by,prepared_at,original_depreciation_id)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
             """.trimIndent(),id,org,input.operationId,input.assetId,input.periodId,input.action.name,input.effectiveOn,treatment?.sourceKind?.name,
                 treatment?.journalId,treatment?.sourceLine,treatment?.costAccountId,treatment?.contraAccountId,treatment?.depreciationAccountId,
                 treatment?.retirementAccountId,residual,depreciation,reference,reason,configured.version,configured.id,configured.bindingVersion,actor,
-                clock.instant().atOffset(ZoneOffset.UTC))
+                clock.instant().atOffset(ZoneOffset.UTC),input.originalDepreciationId)
             val ref = ApprovalSubjectRef(org,ASSET_ACCOUNTING,id,1)
             if (!source.isCurrent(ref)) staleAssetAccounting()
             val result = engine.requestException(actor,assetAccountingId("finance-asset-accounting-review:$id"),ref,ASSET_POLICY,
@@ -279,18 +282,25 @@ class FinanceAssetAccounting(
             SELECT a.asset_code,coalesce(a.display_name,a.asset_code),a.ownership_type_code,p.action,p.effective_on,p.document_reference,p.reason,
               coalesce(j.currency,b.currency,source.currency),coalesce(j.gross_amount,b.gross_amount,source.amount),
               coalesce(j.accumulated_amount,b.accumulated,0),
-              CASE p.action WHEN 'DEPRECIATE' THEN p.depreciation_amount WHEN 'DERECOGNIZE'
+              CASE p.action WHEN 'DEPRECIATE' THEN p.depreciation_amount WHEN 'DEPR_REVERSAL' THEN original.depreciation_amount WHEN 'DERECOGNIZE'
                 THEN coalesce(j.gross_amount,b.gross_amount)-coalesce(j.accumulated_amount,b.accumulated) END,
               coalesce(p.residual_amount,b.residual_amount),
               coalesce(p.source_kind,b.source_kind) || ' ' ||
                   coalesce(invoice.invoice_number,opening.source_reference,coalesce(p.source_journal_id,b.source_journal_id)::text) ||
                   ' / ' || coalesce(p.source_line_number,b.source_line_number),
               cost.account_code || ' ' || cost.account_name,contra.account_code || ' ' || contra.account_name,
-              dep.account_code || ' ' || dep.account_name,ret.account_code || ' ' || ret.account_name,j.id
+              dep.account_code || ' ' || dep.account_name,ret.account_code || ' ' || ret.account_name,j.id,
+              p.asset_id,p.original_depreciation_id,
+              p.action='DEPRECIATE' AND j.id IS NOT NULL AND NOT b.derecognized AND
+                  a.lifecycle_state IN ('ACTIVE','RETIREMENT_REQUESTED') AND NOT EXISTS(
+                  SELECT 1 FROM finance_asset_accounting_history correction
+                  WHERE correction.organization_id=p.organization_id AND correction.original_depreciation_id=j.id)
             FROM finance_asset_accounting_proposal p
             JOIN asset a ON a.organization_id=p.organization_id AND a.id=p.asset_id
             LEFT JOIN finance_asset_accounting_posted j ON j.organization_id=p.organization_id AND j.proposal_id=p.id
             LEFT JOIN finance_asset_accounting_basis b ON b.organization_id=p.organization_id AND b.asset_id=p.asset_id
+            LEFT JOIN finance_asset_accounting_history original ON original.organization_id=p.organization_id
+                AND original.asset_id=p.asset_id AND original.id=p.original_depreciation_id AND original.action='DEPRECIATE'
             LEFT JOIN finance_asset_cost_source source ON source.organization_id=p.organization_id AND
               (source.source_kind,source.journal_id,source.line_number)=(p.source_kind,p.source_journal_id,p.source_line_number)
             LEFT JOIN finance_ap_posted_journal payable ON coalesce(p.source_kind,b.source_kind)='AP'
@@ -309,7 +319,8 @@ class FinanceAssetAccounting(
                 r.getString(8)?.trim().orEmpty(),r.getBigDecimal(9)?.toPlainString().orEmpty(),r.getBigDecimal(10).toPlainString(),
                 r.getBigDecimal(11)?.toPlainString(),r.getBigDecimal(12)?.toPlainString(),r.getString(13),r.getString(14),r.getString(15),
                 r.getString(16),r.getString(17),if(journal!=null) "POSTED" else approval?.state?.name ?: "UNAVAILABLE",
-                journal==null && operator && postable(actor,review,approval?.approvalRequestId,approval?.state),journal)
+                journal==null && operator && postable(actor,review,approval?.approvalRequestId,approval?.state),journal,
+                r.getObject(19,UUID::class.java),r.getObject(20,UUID::class.java),r.getBoolean(21))
         },org,id).singleOrNull() ?: unavailableAssetAccounting()
     }
 

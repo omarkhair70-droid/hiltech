@@ -95,6 +95,7 @@ private fun SupplierClaimJournalSource(
 private fun deskKind(kind:String):String=when(kind) {
     "FIXED_ASSETS" -> hiltechText("الأصول الثابتة","Fixed assets")
     "FIXED_ASSET_DEPRECIATION" -> hiltechText("إهلاك أصل ثابت","Fixed asset depreciation")
+    "FIXED_ASSET_DEPRECIATION_REVERSAL" -> hiltechText("عكس إهلاك أصل ثابت","Fixed asset depreciation reversal")
     "FIXED_ASSET_DERECOGNITION" -> hiltechText("استبعاد أصل ثابت","Fixed asset derecognition")
     "AP" -> hiltechText("الموردون","Suppliers")
     "AR" -> hiltechText("العملاء","Customers")
@@ -265,7 +266,7 @@ private fun FinanceAccountingDesk(client:FinanceAccountingDeskApiClient,org:Stri
                                 key(journal.id) { SupplierClaimJournalSource(supplierClaims,org,installation,journal.sourceId,journal.id) }
                             }
                             if (supplierClaims!=null && journal.sourceId!=null &&
-                                journal.kind in setOf("FIXED_ASSET_DEPRECIATION","FIXED_ASSET_DERECOGNITION")) {
+                                journal.kind in setOf("FIXED_ASSET_DEPRECIATION","FIXED_ASSET_DERECOGNITION","FIXED_ASSET_DEPRECIATION_REVERSAL")) {
                                 key(journal.id) { FixedAssetJournalSource(supplierClaims,org,installation,journal.sourceId,journal.id) }
                             }
                         }

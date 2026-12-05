@@ -60,6 +60,8 @@ internal const val FIXED_ASSET_ACCOUNTING_REVIEW = "FINANCE_ASSET_ACCOUNTING"
     val accumulated: String, val amount: String? = null, val residual: String? = null, val source: String? = null,
     val cost: String, val contra: String, val expense: String, val retirementExpense: String, val state: String,
     val canPost: Boolean, val journalId: String? = null,
+    val assetId: String? = null, val originalDepreciationId: String? = null,
+    val canRequestDepreciationReversal: Boolean = false,
 )
 
 @Serializable internal data class AssetAccountingPageDto(
@@ -76,6 +78,7 @@ internal const val FIXED_ASSET_ACCOUNTING_REVIEW = "FINANCE_ASSET_ACCOUNTING"
     val operationId: String, val assetId: String, val periodId: String, val action: String,
     val effectiveOn: String, val documentReference: String, val reason: String,
     val capitalization: AssetCapitalizationDto? = null, val depreciationAmount: String? = null,
+    val originalDepreciationId: String? = null,
 )
 
 @Serializable internal data class PostFixedAssetDto(val operationId: String)
@@ -187,9 +190,51 @@ internal fun FixedAssetAccountingSection(
                     if (row.canPost) Button(enabled=!busy && command==null,onClick={
                         send(AssetRegisterCommand(proposal=row.id,postingOperation=newOperation()))
                     }) { Text(hiltechText("ترحيل المعالجة المعتمدة","Post approved treatment")) }
+                    val original = row.journalId
+                    val asset = row.assetId
+                    if (current.canPrepare && row.canRequestDepreciationReversal && original != null && asset != null) {
+                        AssetDepreciationReversalForm(row,current.periods,original,asset,!busy && command==null,newOperation) {
+                            send(AssetRegisterCommand(draft=it))
+                        }
+                    }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun AssetDepreciationReversalForm(
+    row: AssetAccountingRowDto,
+    periods: List<SupplierCreditPeriodDto>,
+    original: String,
+    asset: String,
+    editable: Boolean,
+    newOperation: () -> String,
+    prepare: (AssetAccountingDraftDto) -> Unit,
+) {
+    var opened by remember { mutableStateOf(false) }
+    var periodId by remember { mutableStateOf(periods.singleOrNull()?.id.orEmpty()) }
+    var day by remember { mutableStateOf("") }
+    var reference by remember { mutableStateOf("") }
+    var reason by remember { mutableStateOf("") }
+    OutlinedButton(enabled=editable,onClick={opened=!opened}) {
+        Text(if (opened) hiltechText("إغلاق نموذج التصحيح","Close correction form")
+            else hiltechText("طلب عكس الإهلاك","Request depreciation reversal"))
+    }
+    if (opened) {
+        val period = periods.singleOrNull { it.id==periodId }
+        HiltechRecordPicker(hiltechText("الفترة المفتوحة","Open fiscal period"),periodId,periods.map {
+            HiltechRecordChoice(it.id,"${it.from} – ${it.through}")
+        },{periodId=it},allowKnownReference=false,enabled=editable)
+        HiltechDateField(hiltechText("تاريخ التصحيح","Correction date"),day,{day=it},optional=false,enabled=editable)
+        AssetField(hiltechText("مرجع مستند التصحيح","Correction document"),reference,{reference=it},180,editable)
+        AssetField(hiltechText("سبب عكس الإهلاك","Reason for reversal"),reason,{reason=it},500,editable)
+        OutlinedButton(enabled=editable && period!=null && day in period.from..period.through &&
+            day>=row.effectiveOn && reference.trim().length>=3 && reason.trim().length>=8,onClick={
+            prepare(AssetAccountingDraftDto(newOperation(),asset,periodId,"DEPR_REVERSAL",day,reference.trim(),reason.trim(),
+                originalDepreciationId=original))
+        }) { Text(hiltechText("إرسال عكس القيد للاعتماد","Submit full reversal for approval")) }
     }
 }
 
@@ -306,7 +351,11 @@ private fun AssetAccountingTerms(row: AssetAccountingRowDto) {
         },
     )
     AssetFacts(buildList {
-        row.amount?.let { add(hiltechText("مصروف المعالجة","Treatment expense") to "$it ${row.currency}") }
+        row.amount?.let {
+            val label = if (row.action=="DEPR_REVERSAL") hiltechText("قيمة الإهلاك المعكوسة","Depreciation reversed")
+                else hiltechText("مصروف المعالجة","Treatment expense")
+            add(label to "$it ${row.currency}")
+        }
         add(hiltechText("التكلفة الإجمالية","Gross cost") to "${row.gross} ${row.currency}")
         add(hiltechText("مجمع الإهلاك قبل المعالجة","Accumulated before treatment") to "${row.accumulated} ${row.currency}")
         row.residual?.let { add(hiltechText("القيمة المتبقية","Residual value") to "$it ${row.currency}") }
@@ -315,6 +364,7 @@ private fun AssetAccountingTerms(row: AssetAccountingRowDto) {
     AssetFacts(buildList {
         add(hiltechText("مرجع المستند","Supporting document") to row.documentReference)
         add(hiltechText("الملكية","Ownership") to row.ownership)
+        row.originalDepreciationId?.let { add(hiltechText("قيد الإهلاك الأصلي","Original depreciation journal") to it) }
         row.source?.let { add(hiltechText("قيد إثبات التكلفة","Original cost journal") to it) }
         if (row.action!="DEPRECIATE") add(hiltechText("حساب الأصل","Asset cost account") to row.cost)
         add(hiltechText("حساب مجمع الإهلاك","Accumulated depreciation") to row.contra)
@@ -422,6 +472,7 @@ private fun AssetAccountPicker(label: String,value: String,accounts: List<Suppli
 @Composable
 private fun assetAction(action: String) = when(action) {
     "CAPITALIZE" -> hiltechText("ربط تكلفة الأصل بقيد الإثبات","Link fixed asset cost")
+    "DEPR_REVERSAL" -> hiltechText("عكس إهلاك مُرحّل","Posted depreciation reversal")
     "DEPRECIATE" -> hiltechText("ترحيل إهلاك الفترة","Post period depreciation")
     else -> hiltechText("استبعاد أصل بلا متحصلات","Derecognize asset without proceeds")
 }
