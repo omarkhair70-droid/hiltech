@@ -125,7 +125,7 @@ class CompanyResponsibilitiesApiClientTest {
 
     @Test
     fun expandedOperatingRolesHaveNamedAreasAndNeverIncludeApprovalAuthorities() {
-        assertEquals(39, employeeCompanyResponsibilityKeys.size)
+        assertEquals(41, employeeCompanyResponsibilityKeys.size)
         assertTrue(employeeCompanyResponsibilityKeys.all { companyResponsibilityCategory(it) != "OTHER" })
         assertEquals("FINANCE_BANK", companyResponsibilityCategory("FINANCE_BANK_STATEMENT_IMPORT"))
         assertEquals("PROCUREMENT", companyResponsibilityCategory("PROCUREMENT_ORDER_ISSUE"))

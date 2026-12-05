@@ -3242,6 +3242,7 @@ fun main() {
                                 org = org.organizationId,
                                 installation = runtime.physicalWarehouseInstallationId,
                                 onReauthenticate = { signIn(true) },
+                                newAllocationOperation = { java.util.UUID.randomUUID().toString() },
                             ))
                         }
                         if (financeOperationsAvailable()) {

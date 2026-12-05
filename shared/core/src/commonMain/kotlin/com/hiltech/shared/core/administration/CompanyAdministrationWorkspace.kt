@@ -496,6 +496,7 @@ private fun workflowLabel(workflow: String): String = when (workflow) {
     "FINANCE_SUPPLIER_BANK_RETURN" -> hiltechText("اعتماد رد البنك لدفعة مورد", "Supplier bank return approval")
     "FINANCE_ASSET_ACCOUNTING" -> hiltechText("اعتماد محاسبة الأصول الثابتة", "Fixed asset accounting review")
     "FINANCE_CONTRACT_TERMINATION" -> hiltechText("اعتماد إنهاء العقد وتسويته", "Contract termination settlement approval")
+    "FINANCE_PROJECT_COST_DISTRIBUTION" -> hiltechText("اعتماد توزيع تكلفة المشروع", "Project cost distribution approval")
     "FINANCE_PROJECT_RETENTION" -> hiltechText("اعتماد الإفراج عن محتجزات المشروع", "Project retention release approval")
     "FINANCE_RENEWAL_BILLING" -> hiltechText("اعتماد استحقاق فوترة التجديد", "Renewal billing milestone approval")
     "FINANCE_ASSET_CERTIFICATION" -> hiltechText("اعتماد مطابقة سجل الأصول", "Fixed asset reconciliation approval")

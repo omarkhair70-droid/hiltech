@@ -73,6 +73,8 @@ import com.hiltech.shared.core.finance.CONTRACT_TERMINATION_SUBJECT
 import com.hiltech.shared.core.finance.ContractTerminationApproval
 import com.hiltech.shared.core.finance.PROJECT_RETENTION_SUBJECT
 import com.hiltech.shared.core.finance.ProjectRetentionApproval
+import com.hiltech.shared.core.finance.PROJECT_COST_DISTRIBUTION_SUBJECT
+import com.hiltech.shared.core.finance.ProjectCostDistributionApproval
 import com.hiltech.shared.core.finance.ASSET_CERTIFICATION_REVIEW
 import com.hiltech.shared.core.finance.SUPPLIER_CREDIT_REVIEW
 import com.hiltech.shared.core.finance.SUPPLIER_BANK_RETURN_REVIEW
@@ -367,6 +369,12 @@ fun InboxWorkspace(
                         }
                     } else if (approval.subjectType == FIXED_ASSET_ACCOUNTING_REVIEW && item.actionable) {
                         FixedAssetAccountingReview(approvals, approval, installationId, newOperationId, onReauthenticate) { state ->
+                            detail = entry.copy(item = item.copy(actionable = false, state = "RESOLVED"), approval = approval.copy(state = state))
+                            items = if (filter == InboxFilter.Attention) items.filterNot { it.inboxItemId == item.inboxItemId }
+                                else items.map { if (it.inboxItemId == item.inboxItemId) it.copy(actionable = false, state = "RESOLVED") else it }
+                        }
+                    } else if (approval.subjectType == PROJECT_COST_DISTRIBUTION_SUBJECT && item.actionable) {
+                        ProjectCostDistributionApproval(approvals,approval,installationId,newOperationId,onReauthenticate) { state ->
                             detail = entry.copy(item = item.copy(actionable = false, state = "RESOLVED"), approval = approval.copy(state = state))
                             items = if (filter == InboxFilter.Attention) items.filterNot { it.inboxItemId == item.inboxItemId }
                                 else items.map { if (it.inboxItemId == item.inboxItemId) it.copy(actionable = false, state = "RESOLVED") else it }

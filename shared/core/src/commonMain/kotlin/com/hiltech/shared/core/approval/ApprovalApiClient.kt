@@ -18,6 +18,7 @@ import com.hiltech.shared.core.finance.AssetCertificationDto
 import com.hiltech.shared.core.finance.RenewalBillingMilestoneDto
 import com.hiltech.shared.core.finance.TerminationReviewDto
 import com.hiltech.shared.core.finance.RetentionReviewDto
+import com.hiltech.shared.core.finance.ProjectCostDistributionDto
 import com.hiltech.shared.core.finance.SupplierClaimRowDto
 import com.hiltech.shared.core.finance.SupplierCreditProofPageDto
 import io.ktor.http.HttpMethod
@@ -36,6 +37,13 @@ class ApprovalApiClient(
         return api.request(HttpMethod.Get, "/v1/payroll/final-pay-scope-reviews/$id",
             options = HiltechRequestOptions(installationId = installation),
             decode = { json.decodeFromString(com.hiltech.shared.core.payroll.PayrollFinalPayScopeReviewDto.serializer(), it) })
+    }
+
+    internal suspend fun projectCostDistributionReview(id: String, installation: String): ProjectCostDistributionDto {
+        require(APPROVAL_ID_PATTERN.matches(id))
+        return api.request(HttpMethod.Get, "/v1/finance/project-cost-distribution-reviews/$id",
+            options=HiltechRequestOptions(installationId=installation),
+            decode={ json.decodeFromString(ProjectCostDistributionDto.serializer(),it) })
     }
 
     internal suspend fun projectRetentionReview(id: String, installation: String): RetentionReviewDto {

@@ -9,6 +9,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -109,6 +110,7 @@ fun FinanceInvoiceCandidateSection(identityId:String,org:String,install:String,a
         var busy by remember {mutableStateOf(false)}
         var awardsLoading by remember {mutableStateOf(false)}
         var awards by remember {mutableStateOf<FinanceClientAwardSourcePageDto?>(null)}
+        var manualAwardEntry by remember {mutableStateOf(false)}
         var awardSearch by remember {mutableStateOf("")}
         var awardsError by remember {mutableStateOf<String?>(null)}
         var selectedAward by remember {mutableStateOf<FinanceClientAwardSourceRowDto?>(null)}
@@ -138,7 +140,7 @@ fun FinanceInvoiceCandidateSection(identityId:String,org:String,install:String,a
             if(next.opportunityId!=draft.opportunityId || next.evidenceId!=draft.evidenceId) {
                 evidencePreview=null;evidenceError=null
             }
-            draft=if(next.opportunityId==draft.opportunityId) next else next.copy(progressCertificateId=null,retentionReleaseId=null,variationId=null)
+            draft=if(next.opportunityId==draft.opportunityId) next else FinanceInvoiceCandidateDraft(opportunityId=next.opportunityId)
             operation=null;error=null;result=null
         }
         Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
@@ -166,26 +168,31 @@ fun FinanceInvoiceCandidateSection(identityId:String,org:String,install:String,a
                 } else {
                     if(page.hasMoreSources) Text(hiltechText("القائمة جزئية. يمكن إدخال معرّف عقد معروف.","The list is partial. Enter a known contract reference if needed."))
                     OutlinedTextField(value=awardSearch,onValueChange={awardSearch=it},
-                        label={Text(hiltechText("بحث برقم المشروع أو العميل","Search by project or customer reference"))},enabled=editable,
+                        label={Text(hiltechText("بحث بالعقد أو المشروع أو العميل","Search contract, project or customer"))},enabled=editable,
                         modifier=Modifier.fillMaxWidth())
                     val matching=page.rows.filter {
                         awardSearch.isBlank() ||
                             it.projectId.contains(awardSearch.trim(),true) ||
                             it.opportunityId.contains(awardSearch.trim(),true) ||
-                            it.clientOrganizationId.contains(awardSearch.trim(),true)
+                            it.clientOrganizationId.contains(awardSearch.trim(),true) ||
+                            listOfNotNull(it.contractCode,it.projectCode,it.projectName,it.customerName)
+                                .any {name->name.contains(awardSearch.trim(),true)}
                     }
                     if(matching.isEmpty())Text(hiltechText("لا توجد نتائج مطابقة في هذه الصفحة.","No matches on this page."))
                     matching.take(8).forEach {award ->
                         Card(modifier=Modifier.fillMaxWidth()) {
                             Column(verticalArrangement=Arrangement.spacedBy(6.dp),
                                 modifier=Modifier.padding(12.dp).fillMaxWidth()) {
-                                Text(hiltechText("مشروع","Project")+" "+award.projectId.take(8)+" · "+hiltechText("عميل","Customer")+" "+award.clientOrganizationId.take(8),
+                                Text(award.contractCode ?: award.projectCode ?: award.projectId.take(8),
                                     style=MaterialTheme.typography.titleSmall)
+                                award.projectName?.let {Text(it)}
+                                Text(award.customerName ?: hiltechText("مرجع العميل","Customer reference")+" "+award.clientOrganizationId.take(8))
                                 Text(hiltechText("قيمة التعاقد","Contract value")+" · "+award.sellAmount+" "+award.currency)
                                 OutlinedButton(enabled=editable && draft.opportunityId!=award.opportunityId,
                                     onClick={
                                         change(draft.copy(opportunityId=award.opportunityId))
                                         selectedAward=award
+                                        manualAwardEntry=false
                                     }) {Text(hiltechText("اختيار العقد","Select contract"))}
                             }
                         }
@@ -194,11 +201,19 @@ fun FinanceInvoiceCandidateSection(identityId:String,org:String,install:String,a
                 }
             }
             selectedAward?.let {award ->
-                Text(hiltechText("العقد المختار","Selected contract")+" · "+award.projectId.take(8)+" · "+award.sellAmount+" "+award.currency)
+                Text(hiltechText("العقد المختار","Selected contract")+" · "+
+                    (award.contractCode ?: award.projectCode ?: award.projectId.take(8))+" · "+award.sellAmount+" "+award.currency)
+            }
+            TextButton(onClick={manualAwardEntry=!manualAwardEntry},enabled=editable) {
+                Text(if(manualAwardEntry) hiltechText("إخفاء المرجع اليدوي","Hide manual reference")
+                    else hiltechText("إدخال مرجع معروف","Enter a known reference"))
+            }
+            if(manualAwardEntry) {
+                Text(hiltechText("معرّف الفرصة التجارية المعتمدة","Approved opportunity reference"),style=MaterialTheme.typography.labelLarge)
+                OutlinedTextField(value=draft.opportunityId,onValueChange={change(draft.copy(opportunityId=it.trim().take(36)))},
+                    singleLine=true,enabled=editable,modifier=Modifier.fillMaxWidth())
             }
             Text(hiltechText("مستند الاستحقاق وقيمة الفاتورة","Billing evidence and invoice value"),style=MaterialTheme.typography.titleSmall)
-            OutlinedTextField(value=draft.opportunityId,onValueChange={change(draft.copy(opportunityId=it.trim()))},
-                label={Text(hiltechText("معرّف الفرصة التجارية المعتمدة","Approved opportunity reference"))},enabled=editable,modifier=Modifier.fillMaxWidth())
             ContractTerminationPanel(apis.contractTermination,org,draft.opportunityId,install,evidenceApi,pickDocument,newOperationId,
                 locked=busy || operation!=null || result!=null || renewalWriteLocked || retentionWriteLocked,
                 onRecorded={renewal=RenewalBillingPageDto(org,draft.opportunityId,"TERMINATED",false,emptyList())},
@@ -218,8 +233,9 @@ fun FinanceInvoiceCandidateSection(identityId:String,org:String,install:String,a
                     change(draft.copy(evidenceId = readyId))
                 }
             }
-            OutlinedTextField(value=draft.evidenceId,onValueChange={change(draft.copy(evidenceId=it.trim()))},
-                label={Text(hiltechText("معرّف مستند استحقاق الفوترة","Billing evidence reference"))},enabled=editable && draft.retentionReleaseId==null,modifier=Modifier.fillMaxWidth())
+            Text(hiltechText("معرّف مستند استحقاق الفوترة","Billing evidence reference"),style=MaterialTheme.typography.labelLarge)
+            OutlinedTextField(value=draft.evidenceId,onValueChange={change(draft.copy(evidenceId=it.trim().take(36)))},
+                enabled=editable && draft.retentionReleaseId==null,singleLine=true,modifier=Modifier.fillMaxWidth())
             OutlinedButton(enabled=editable && !evidenceLoading &&
                 financeLookupIdIsUuid(draft.opportunityId) &&
                 financeLookupIdIsUuid(draft.evidenceId),onClick={

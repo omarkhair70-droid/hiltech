@@ -179,6 +179,16 @@ class FinanceMixedBankCashPostgresContractTest {
            lifecycle_state,source_type,created_at,created_by,updated_at)
            VALUES (?,?,'SYNTH-BILLING-PROJECT','Synthetic billing project',?,'ACTIVE','INTERNAL',?,?,?)""",
            billingProject, org, customer, t, creator, t)
+       val billingOpportunity=UUID.randomUUID()
+       val billingContract=UUID.randomUUID()
+       // This settlement contract starts at an authorized award. Provide the
+       // exact commercial source consumed by the real issuance capacity guard.
+       jdbc.execute("""
+           CREATE TEMP TABLE commercial_finance_award_source (LIKE public.commercial_finance_award_source) ON COMMIT DROP
+       """.trimIndent())
+       insert("""INSERT INTO commercial_finance_award_source(organization_id,opportunity_id,project_id,contract_id,
+           currency,total_price,quote_version_id,client_organization_id)
+           VALUES(?,?,?,?,'EGP',?,?,?)""",org,billingOpportunity,billingProject,billingContract,money,UUID.randomUUID(),customer)
        val candidate=UUID.randomUUID()
        val milestoneEvidence=evidence(
          "FINANCE_AR_BILLABLE_MILESTONE",candidate,"b".repeat(64))
@@ -191,8 +201,8 @@ class FinanceMixedBankCashPostgresContractTest {
          state,created_by_user_id,created_at,correlation_id)
          VALUES(?,?,?,?,?,?,?,?,?,?,?,?,
            ?,?,'EGP',?,'DRAFT',?,?,'mixed-AR-source')""",
-         candidate,UUID.randomUUID(),org,UUID.randomUUID(),billingProject,
-         customer,UUID.randomUUID(),UUID.randomUUID(),commercialSha,
+         candidate,UUID.randomUUID(),org,billingOpportunity,billingProject,
+         customer,billingContract,UUID.randomUUID(),commercialSha,
          milestoneEvidence,"SIGNED-MILESTONE-2026","COMPANY-NO-TAX-SCOPE",
          day,day.plusDays(30),money,creator,t)
        val issuanceProposal=UUID.randomUUID()

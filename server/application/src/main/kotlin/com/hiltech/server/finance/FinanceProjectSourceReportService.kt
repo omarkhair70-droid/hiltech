@@ -58,6 +58,8 @@ data class FinanceProjectPostedContribution(
     val contribution: String,
     val journalCount: Long,
     val journalsNeedingReview: Long,
+    val allocatedCost: String? = null,
+    val afterAllocatedCosts: String? = null,
 )
 
 data class FinanceProjectSourceReport(
@@ -214,21 +216,25 @@ class FinanceProjectSourceReportService @org.springframework.beans.factory.annot
 }
 internal fun postedProjectContribution(jdbc: JdbcTemplate, org: UUID, project: UUID): List<FinanceProjectPostedContribution> =
     jdbc.query("""
-        WITH latest_periods AS (
+        WITH amounts AS (
+            SELECT l.organization_id,l.period_id,l.currency,l.journal_id,
+                   l.revenue,l.direct_cost,null::numeric AS allocated_cost,l.needs_review
+            FROM finance_project_posted_contribution_line l WHERE l.organization_id=? AND l.project_id=?
+            UNION ALL
+            SELECT d.organization_id,d.period_id,d.currency,d.journal_id,0,0,d.allocated_cost,false
+            FROM finance_project_distributed_cost_line d WHERE d.organization_id=? AND d.project_id=?
+        ), latest_periods AS (
             SELECT p.organization_id,p.id,p.date_start,p.date_end
             FROM finance_gl_period p
-            WHERE p.organization_id=? AND EXISTS (
-                SELECT 1 FROM finance_project_posted_contribution_line l
-                WHERE l.organization_id=p.organization_id AND l.period_id=p.id AND l.project_id=?
-            )
+            WHERE p.organization_id=? AND EXISTS (SELECT FROM amounts l WHERE l.period_id=p.id)
             ORDER BY p.date_end DESC,p.id LIMIT 12
         )
         SELECT p.id,p.date_start,p.date_end,l.currency,sum(l.revenue) revenue,sum(l.direct_cost) direct_cost,
                sum(l.revenue-l.direct_cost) contribution,count(DISTINCT l.journal_id) journal_count,
-               count(DISTINCT l.journal_id) FILTER(WHERE l.needs_review) journals_needing_review
-        FROM latest_periods p
-        JOIN finance_project_posted_contribution_line l ON l.organization_id=p.organization_id AND l.period_id=p.id
-        WHERE l.project_id=?
+               count(DISTINCT l.journal_id) FILTER(WHERE l.needs_review) journals_needing_review,
+               sum(l.allocated_cost) allocated_cost,
+               CASE WHEN count(l.allocated_cost)>0 THEN sum(l.revenue-l.direct_cost)-sum(l.allocated_cost) END AS after_allocated_costs
+        FROM latest_periods p JOIN amounts l ON l.organization_id=p.organization_id AND l.period_id=p.id
         GROUP BY p.id,p.date_start,p.date_end,l.currency
         ORDER BY p.date_end DESC,p.id,l.currency
     """.trimIndent(), { row,_ ->
@@ -236,8 +242,9 @@ internal fun postedProjectContribution(jdbc: JdbcTemplate, org: UUID, project: U
             row.getObject("id",UUID::class.java),row.getDate("date_start").toString(),row.getDate("date_end").toString(),
             row.getString("currency").trim(),row.getBigDecimal("revenue").toPlainString(),row.getBigDecimal("direct_cost").toPlainString(),
             row.getBigDecimal("contribution").toPlainString(),row.getLong("journal_count"),row.getLong("journals_needing_review"),
+            row.getBigDecimal("allocated_cost")?.toPlainString(),row.getBigDecimal("after_allocated_costs")?.toPlainString(),
         )
-    },org,project,project)
+    },org,project,org,project,org)
 
 @RestController
 class FinanceProjectSourceReportController(

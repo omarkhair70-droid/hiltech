@@ -57,6 +57,8 @@ data class FinanceProjectPostedContributionDto(
     val contribution: String,
     val journalCount: Long,
     val journalsNeedingReview: Long,
+    val allocatedCost: String? = null,
+    val afterAllocatedCosts: String? = null,
 )
 
 @Serializable
@@ -74,7 +76,7 @@ data class FinanceProjectEventsDto(
     val canReadBilling: Boolean = false,
 )
 
-class FinanceProjectSourceApiClient(private val api: HiltechApiClient) {
+class FinanceProjectSourceApiClient(internal val api: HiltechApiClient) {
     private val json = Json { ignoreUnknownKeys = true }
 
     suspend fun choices(org: String, text: String, offset: Int, installation: String): FinanceProjectChoicesDto {
@@ -113,7 +115,8 @@ class FinanceProjectSourceApiClient(private val api: HiltechApiClient) {
                         check(projectUuid.matches(row.periodId) && currencyPattern.matches(row.currency))
                         check(parseHiltechDate(row.periodStart) != null && parseHiltechDate(row.periodEnd) != null)
                         check(row.periodStart <= row.periodEnd && row.journalCount > 0 && row.journalsNeedingReview in 0..row.journalCount)
-                        check(listOf(row.revenue,row.directCost,row.contribution).all(signedAmountPattern::matches))
+                        check(listOfNotNull(row.revenue,row.directCost,row.contribution,row.allocatedCost,row.afterAllocatedCosts).all(signedAmountPattern::matches))
+                        check((row.allocatedCost==null)==(row.afterAllocatedCosts==null))
                     }
                 }
                 page.records.forEach { event ->

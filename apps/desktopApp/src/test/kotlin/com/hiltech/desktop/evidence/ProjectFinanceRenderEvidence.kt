@@ -1,6 +1,6 @@
 package com.hiltech.desktop.evidence
 
-import androidx.compose.foundation.layout.Column
+import androidx.compose.material3.Surface
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
@@ -13,6 +13,7 @@ import androidx.compose.ui.semantics.getOrNull
 import com.hiltech.shared.core.design.HiltechLanguage
 import com.hiltech.shared.core.design.HiltechLanguageProvider
 import com.hiltech.shared.core.design.HiltechOperationalTheme
+import com.hiltech.shared.core.design.LocalHiltechOperationalColors
 import com.hiltech.shared.core.finance.FinanceEvidenceReadApis
 import com.hiltech.shared.core.finance.FinanceInvoiceCandidateSection
 import com.hiltech.shared.core.finance.FinanceProjectSourceApiClient
@@ -37,6 +38,7 @@ private const val journal = "33333333-3333-4333-8333-333333333333"
 private const val movement = "44444444-4444-4444-8444-444444444444"
 private const val renewal = "66666666-6666-4666-8666-666666666666"
 private const val termination = "77777777-7777-4777-8777-777777777777"
+private const val distribution = "99999999-9999-4999-8999-999999999999"
 private const val operation = "88888888-8888-4888-8888-888888888888"
 
 @OptIn(ExperimentalComposeUiApi::class)
@@ -47,6 +49,28 @@ fun main() = runBlocking {
     val path = "/v1/finance/organizations/$organization"
     val canReadBilling = AtomicBoolean(true)
     val billingRequests = AtomicInteger(0)
+    val distributionAllowed = AtomicBoolean(false)
+    val distributionPosted = AtomicBoolean(false)
+    val distributionWrites = AtomicInteger(0)
+    server.createContext("$path/project-cost-distributions") { call ->
+        fun packet(state: String) = """{"id":"$distribution","organizationId":"$organization","line":{
+            "key":{"periodId":"55555555-5555-4555-8555-555555555555","family":"FIXED_ASSET","journalId":"$journal","lineNumber":1},
+            "accountCode":"DEPR-024","currency":"EGP","amount":"350.00","direction":1,"periodLabel":"2026-12-01 – 2026-12-31"},
+            "reason":"Synthetic equipment usage","policyReference":"F-024","splits":[
+            {"projectId":"$project","projectName":"HT-QA-04","amount":"250.00"}],
+            "state":"$state","canPost":${state=="APPROVED"}}"""
+        when {
+            !distributionAllowed.get() -> call.json("""{"code":"OBJECT_NOT_VISIBLE","message":"Unavailable"}""",404)
+            call.requestMethod=="POST" && call.requestURI.path.endsWith("/$distribution/post") -> {
+                check(call.requestHeaders.getFirst("Idempotency-Key")==operation)
+                distributionWrites.incrementAndGet()
+                distributionPosted.set(true)
+                call.json(packet("ACTIVE"))
+            }
+            else -> call.json("""{"organizationId":"$organization","canPrepare":false,"lines":[],"records":[
+                ${packet(if(distributionPosted.get()) "ACTIVE" else "APPROVED")}],"hasMore":false}""")
+        }
+    }
     server.createContext("$path/project-source-choices") { call ->
         val body = """{"organizationId":"$organization","projects":[{"id":"$project","code":"HT-QA-04","name":"Site north / الموقع الشمالي"}],
             "offset":0,"hasMore":false}""".encodeToByteArray()
@@ -94,7 +118,7 @@ fun main() = runBlocking {
           "sourceStatus":"READY","rows":[{"organizationId":"$organization","opportunityId":"$renewal","projectId":"$project",
           "clientOrganizationId":"$movement","quoteVersionId":"$journal","quoteRevision":1,"quoteRecordVersion":3,
           "contractId":"$project","clientPoId":"$journal","sellAmount":"45000.00","currency":"EGP",
-          "paymentTerms":"Synthetic agreement","sourceFingerprintSha256":"${"a".repeat(64)}"}]}""")
+          "paymentTerms":"Synthetic agreement","contractCode":"SERVICE-024","projectCode":"HT-QA-04","projectName":"Site north / الموقع الشمالي","customerName":"Synthetic client","sourceFingerprintSha256":"${"a".repeat(64)}"}]}""")
     }
     server.createContext("$path/awards/$renewal/termination") { exchange ->
         fun packet(state: String) = """{"id":"$termination","organizationId":"$organization","opportunityId":"$renewal",
@@ -212,6 +236,25 @@ fun main() = runBlocking {
                 check(terminationWrites.get()==4)
             } finally { deniedActions.close() }
             println("HILTECH_CONTRACT_BILLING_ACTION_RENDER_PASS")
+            distributionAllowed.set(true)
+            for(language in HiltechLanguage.entries) {
+                distributionPosted.set(false)
+                val costWorkspace=financeProjectSourcesWorkspace(api,organization,"project-finance-render",newAllocationOperation={operation}) {}
+                val costScene=ImageComposeScene(420,1280,coroutineContext=coroutineContext) {
+                    HiltechLanguageProvider(language) {
+                        HiltechOperationalTheme(dark=false) {costWorkspace.content {}}
+                    }
+                }
+                try {
+                    costScene.click(language.text("توزيع تكاليف المشاريع","Distribute project costs"))
+                    costScene.awaitNode("250.00 EGP")
+                    costScene.save(output.resolve("project-cost-distribution-${language.code}-420.png"))
+                    costScene.click(language.text("تسجيل التوزيع المعتمد","Record approved distribution"))
+                    costScene.awaitNode(language.text("توزيع مسجل","Distribution recorded"))
+                } finally {costScene.close()}
+            }
+            check(distributionWrites.get()==2)
+            println("HILTECH_PROJECT_COST_DISTRIBUTION_RENDER_PASS")
         }
     } finally {
         server.stop(0)
@@ -258,7 +301,7 @@ private suspend fun actionScene(width: Int, language: HiltechLanguage, api: Fina
     ImageComposeScene(width,1480,coroutineContext=currentCoroutineContext()) {
         HiltechLanguageProvider(language) {
             HiltechOperationalTheme(dark=false) {
-                Column(Modifier.fillMaxSize()) {
+                Surface(Modifier.fillMaxSize(),color=LocalHiltechOperationalColors.current.canvas) {
                     FinanceInvoiceCandidateSection("finance-render",organization,"finance-render",api,{operation},onUseCandidate={})
                 }
             }
@@ -270,6 +313,8 @@ private suspend fun ImageComposeScene.openContract(language: HiltechLanguage) {
     click(language.text("إنشاء مسودة فاتورة من عقد العميل","Draft an invoice from a customer contract"))
     click(language.text("عرض العقود المتاحة","Show available contracts"))
     click(language.text("اختيار العقد","Select contract"))
+    check(findNode(language.text("معرّف الفرصة التجارية المعتمدة","Approved opportunity reference"),clickable=false)==null)
+    awaitNode(language.text("العقد المختار","Selected contract")+" · SERVICE-024 · 45000.00 EGP")
 }
 
 @OptIn(ExperimentalComposeUiApi::class)

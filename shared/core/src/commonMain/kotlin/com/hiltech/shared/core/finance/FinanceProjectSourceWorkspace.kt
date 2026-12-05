@@ -47,6 +47,7 @@ fun financeProjectSourcesWorkspace(
     client: FinanceProjectSourceApiClient,
     org: String,
     installation: String,
+    newAllocationOperation: (() -> String)? = null,
     onReauthenticate: () -> Unit,
 ): NativeOperationalWorkspace = NativeOperationalWorkspace(
     id = "finance-project-sources",
@@ -59,7 +60,8 @@ fun financeProjectSourcesWorkspace(
             if (failure.httpStatus in setOf(401, 403, 404)) false else throw failure
         }
     },
-    content = { key(client, org, installation) { ProjectFinanceSources(client, org, installation, onReauthenticate) } },
+    content = { key(client, org, installation) { ProjectFinanceSources(client, org, installation, onReauthenticate,
+        newAllocationOperation = newAllocationOperation) } },
 )
 
 @Composable
@@ -70,6 +72,7 @@ internal fun ProjectFinanceSources(
     onReauthenticate: () -> Unit,
     initialProject: FinanceProjectChoiceDto? = null,
     onBackToProject: (() -> Unit)? = null,
+    newAllocationOperation: (() -> String)? = null,
 ) {
     var input by remember { mutableStateOf("") }
     var search by remember { mutableStateOf("") }
@@ -114,6 +117,9 @@ internal fun ProjectFinanceSources(
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     if (project == null) {
+                        if(newAllocationOperation!=null) item {
+                            ProjectCostDistributionPanel(client,org,installation,newAllocationOperation,onReauthenticate) { revision++ }
+                        }
                         item {
                             OutlinedTextField(
                                 value = input,
@@ -258,8 +264,8 @@ private fun ProjectPostedContribution(rows: List<FinanceProjectPostedContributio
                     Text(if (expanded) hiltechText("إخفاء الفترات الأقدم", "Hide older periods")
                         else hiltechText("عرض الفترات الأقدم", "Show older periods"))
                 }
-                Text(hiltechText("المصروفات المشتركة والعمالة غير المخصّصة والقيود غير المرحّلة خارج الإجمالي.",
-                    "Shared expenses, unallocated labor, and unposted entries are outside these totals."),
+                Text(hiltechText("النتيجة بعد التوزيع تحتسب حصص التكاليف المسجلة للمشروع.",
+                    "The result after allocation includes shared costs recorded for the project."),
                     style = MaterialTheme.typography.bodySmall)
             }
         }
@@ -271,6 +277,8 @@ private fun PostedContributionFacts(row: FinanceProjectPostedContributionDto, mo
     HiltechKeyValue(hiltechText("الإيراد", "Revenue"), row.revenue, modifier)
     HiltechKeyValue(hiltechText("التكلفة المباشرة", "Direct cost"), row.directCost, modifier)
     HiltechKeyValue(hiltechText("المساهمة", "Contribution"), row.contribution, modifier)
+    row.allocatedCost?.let { HiltechKeyValue(hiltechText("التكلفة الموزّعة","Allocated cost"),it,modifier) }
+    row.afterAllocatedCosts?.let { HiltechKeyValue(hiltechText("النتيجة بعد التوزيع","Result after allocation"),it,modifier) }
 }
 
 @Composable

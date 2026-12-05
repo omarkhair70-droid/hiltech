@@ -49,6 +49,8 @@ enum class OperationalResponsibility(val domain: String, vararg properties: Stri
         "hiltech.finance.cash-allocation.operator-authority-key", "hiltech.finance.cash-allocation-void.operator-authority-key"),
     FINANCE_PERIOD_CLOSE_PREPARE("FINANCE", "hiltech.finance.gl-period-close.preparer-authority-key"),
     FINANCE_PERIOD_CLOSE_EXECUTE("FINANCE", "hiltech.finance.gl-period-close.operator-authority-key"),
+    FINANCE_PROJECT_COST_PREPARE("FINANCE", "hiltech.finance.project-cost-distribution.preparer-authority-key"),
+    FINANCE_PROJECT_COST_POST("FINANCE", "hiltech.finance.project-cost-distribution.operator-authority-key"),
     FINANCE_REPORT_READ("FINANCE",
         "hiltech.finance.ap-reporting.viewer-authority-key", "hiltech.finance.ap-ar-balances.reader-authority-key",
         "hiltech.finance.project-sources.reader-authority-key", "hiltech.finance.bank-reconciliation.reader-authority-key",

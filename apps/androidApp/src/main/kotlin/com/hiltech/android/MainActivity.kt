@@ -674,6 +674,7 @@ class MainActivity : ComponentActivity() {
                                 org = org.organizationId,
                                 installation = hiltechApplication.installationId,
                                 onReauthenticate = ::startReauthentication,
+                                newAllocationOperation = { java.util.UUID.randomUUID().toString() },
                             ))
                         }
                         if (financeOperationsAvailable()) {
