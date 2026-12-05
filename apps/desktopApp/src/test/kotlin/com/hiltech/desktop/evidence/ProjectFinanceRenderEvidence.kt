@@ -309,7 +309,9 @@ fun main() = runBlocking {
                 fiscalRecorded.set(false)
                 val certificationScene = ImageComposeScene(650,1260,coroutineContext=coroutineContext) {
                     HiltechLanguageProvider(language) {
-                        HiltechOperationalTheme(dark=false) {desk.content {}}
+                        HiltechOperationalTheme(dark=false) {
+                            Surface(Modifier.fillMaxSize(),color=LocalHiltechOperationalColors.current.canvas) {desk.content {}}
+                        }
                     }
                 }
                 try {
@@ -324,7 +326,9 @@ fun main() = runBlocking {
             fiscalReadinessAllowed.set(false)
             val limited = ImageComposeScene(650,1260,coroutineContext=coroutineContext) {
                 HiltechLanguageProvider(HiltechLanguage.English) {
-                    HiltechOperationalTheme(dark=false) {desk.content {}}
+                    HiltechOperationalTheme(dark=false) {
+                        Surface(Modifier.fillMaxSize(),color=LocalHiltechOperationalColors.current.canvas) {desk.content {}}
+                    }
                 }
             }
             try {

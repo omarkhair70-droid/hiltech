@@ -176,7 +176,9 @@ class AssetAccountingPostgresContractTest {
             fun proposal(action: String, amount: Int? = null, assetId: UUID = asset, residual: Int = 10,
                          original: UUID? = null, openingGross: Int? = null, openingContra: Int? = null,
                          openingCreditLine: Int = 2, fromOpening: Boolean = openingGross!=null,
-                         saleJournal: UUID? = null, gainAccount: UUID = disposalGain): Pair<UUID,UUID> {
+                         saleJournal: UUID? = null, gainAccount: UUID = disposalGain,
+                         targetPeriod: UUID = period, preparedAt: OffsetDateTime = now,
+                         apSource: UUID = source): Pair<UUID,UUID> {
                 val id = UUID.randomUUID()
                 val approval = UUID.randomUUID()
                 val capitalization = action=="CAPITALIZE"
@@ -187,25 +189,26 @@ class AssetAccountingPostgresContractTest {
                         reviewer_binding_id,reviewer_binding_version,prepared_by,prepared_at,original_depreciation_id,
                         opening_gross_amount,opening_contra_line_number,opening_accumulated_amount,sale_journal_id,sale_gain_account_id)
                     VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'Asset policy proof','Verified fixed asset treatment',1,?,1,?,?,?,?,?,?,?,?)
-                """,id,org,UUID.randomUUID(),assetId,period,action,date,
-                    (if(fromOpening) "OPENING" else "AP").takeIf{capitalization},(if(fromOpening) opening else source).takeIf{capitalization},
+                """,id,org,UUID.randomUUID(),assetId,targetPeriod,action,preparedAt.toLocalDate(),
+                    (if(fromOpening) "OPENING" else "AP").takeIf{capitalization},(if(fromOpening) opening else apSource).takeIf{capitalization},
                     1.takeIf{capitalization},cost.takeIf{capitalization},contra.takeIf{capitalization},expense.takeIf{capitalization},
-                    disposalLoss.takeIf{capitalization},residual.takeIf{capitalization},amount,binding,preparer,now,original,
+                    disposalLoss.takeIf{capitalization},residual.takeIf{capitalization},amount,binding,preparer,preparedAt,original,
                     openingGross,openingCreditLine.takeIf { openingContra!=null },openingContra,saleJournal,
                     gainAccount.takeIf { saleJournal!=null })
                 db.change("""
                     INSERT INTO approval_request VALUES(?,?,'FINANCE_ASSET_ACCOUNTING','FINANCE_ASSET_ACCOUNTING_REVIEW',
                         ?,1,1,?,'APPROVED',?)
-                """,approval,org,id,preparer,now.plusMinutes(1))
-                db.change("INSERT INTO approval_decision VALUES(?,'APPROVE',1,?,?)",approval,reviewer,now.plusMinutes(1))
+                """,approval,org,id,preparer,preparedAt.plusMinutes(1))
+                db.change("INSERT INTO approval_decision VALUES(?,'APPROVE',1,?,?)",approval,reviewer,preparedAt.plusMinutes(1))
                 return id to approval
             }
 
-            fun post(approved: Pair<UUID,UUID>, journal: UUID = UUID.randomUUID(), actor: UUID = poster) =
+            fun post(approved: Pair<UUID,UUID>, journal: UUID = UUID.randomUUID(), actor: UUID = poster,
+                     postedAt: OffsetDateTime = now.plusMinutes(2)) =
                 db.change("""
                     INSERT INTO finance_asset_accounting_posted(id,organization_id,operation_id,proposal_id,approval_request_id,
                         posted_by,posted_at,correlation_id) VALUES(?,?,?,?,?,?,?,'contract')
-                """,journal,org,UUID.randomUUID(),approved.first,approved.second,actor,now.plusMinutes(2))
+                """,journal,org,UUID.randomUUID(),approved.first,approved.second,actor,postedAt)
 
             val recognition = UUID.randomUUID()
             reject { post(proposal("CAPITALIZE",residual=110)) }
@@ -325,6 +328,32 @@ class AssetAccountingPostgresContractTest {
                     assertEquals(10,rows.getInt(1))
                 }
             }
+
+            val fourthSource=UUID.randomUUID()
+            db.change("INSERT INTO finance_ap_posted_journal VALUES(?,?,?)",fourthSource,org,period)
+            db.change("INSERT INTO finance_asset_cost_source VALUES(?,'AP',?,1,?,100,'EGP',?,?)",
+                org,fourthSource,cost,now.minusDays(1),fourthSource)
+            assertEquals(1,post(proposal("CAPITALIZE",assetId=fourthAsset,apSource=fourthSource)))
+            val originalDepreciation=UUID.randomUUID()
+            assertEquals(1,post(proposal("DEPRECIATE",18,assetId=fourthAsset),originalDepreciation))
+            val historicalLines=db.lines(originalDepreciation)
+            db.change("INSERT INTO finance_gl_period_close VALUES(?,?)",org,period)
+            reject {post(proposal("DEPR_REVERSAL",assetId=fourthAsset,original=originalDepreciation))}
+
+            val forwardPeriod=UUID.randomUUID()
+            val forwardDate=now.plusDays(8)
+            db.change("INSERT INTO finance_gl_period VALUES(?,?,?,?,'OPEN','Forward correction period',?)",
+                forwardPeriod,org,forwardDate.toLocalDate(),forwardDate.toLocalDate().plusDays(7),forwardDate)
+            val forwardCorrection=proposal("DEPR_REVERSAL",assetId=fourthAsset,original=originalDepreciation,
+                targetPeriod=forwardPeriod,preparedAt=forwardDate)
+            val correctionJournal=UUID.randomUUID()
+            val correctionPostedAt=forwardDate.plusMinutes(2)
+            reject {post(forwardCorrection,actor=reviewer,postedAt=correctionPostedAt)}
+            assertEquals(1,post(forwardCorrection,correctionJournal,postedAt=correctionPostedAt))
+            assertEquals(listOf(Triple(contra,"DEBIT",18),Triple(expense,"CREDIT",18)),db.lines(correctionJournal))
+            assertEquals(historicalLines,db.lines(originalDepreciation))
+            assertEquals(listOf(100,0),db.assetBasis(fourthAsset))
+            reject {post(forwardCorrection,postedAt=correctionPostedAt)}
         }
     }
 

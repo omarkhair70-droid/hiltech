@@ -171,8 +171,15 @@ internal fun CompanyPeriodCertificationApproval(
     },facts={CompanyCertificationFacts(it)})
 
 @Composable
+internal fun financePeriodDateRange(start: String,end: String): String {
+    val from=hiltechDateText(start)
+    val to=hiltechDateText(end)
+    return hiltechText("من $from إلى $to","$from – $to")
+}
+
+@Composable
 private fun CompanyCertificationFacts(data: CompanyPeriodCertificationDto) {
-    HiltechKeyValue(hiltechText("الفترة","Fiscal period"),hiltechDateText(data.dateStart)+" – "+hiltechDateText(data.dateEnd))
+    HiltechKeyValue(hiltechText("الفترة","Fiscal period"),financePeriodDateRange(data.dateStart,data.dateEnd))
     data.reviewReference?.let {HiltechKeyValue(hiltechText("مرجع المراجعة","Review reference"),it)}
     Text(when(data.state) {
         "CERTIFIED" -> hiltechText("شهادة المطابقة مسجلة","Reconciliation certificate recorded")

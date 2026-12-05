@@ -24,8 +24,8 @@ internal fun FinancePeriodReadinessPanel(report: FinancePeriodReadinessDto) {
         )
         if (report.fullPostedScope) {
             Text(hiltechText(
-                "نتائج الفحوصات تخص السجلات المتاحة وقت القراءة. يظل اعتماد إقفال الشركة قيد التحقق.",
-                "Checks reflect the records available at the time shown. Company close certification still requires verification.",
+                "نتائج الفحوصات تخص السجلات المتاحة وقت القراءة. إقفال الفترة يتطلب اعتمادًا منفصلًا.",
+                "Checks reflect the records available at the time shown. Closing the period requires separate approval.",
             ), style = MaterialTheme.typography.bodySmall)
         } else {
             Text(hiltechText(

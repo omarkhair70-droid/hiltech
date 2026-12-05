@@ -278,6 +278,8 @@ jobs:
           HILTECH_DB_USER: hiltech_app
           HILTECH_DB_PASSWORD: hiltech-app-local
           HILTECH_MIGRATIONS_PATH: ${{ github.workspace }}/database/migrations
+          HILTECH_AP_LEDGER_SQL: ${{ github.workspace }}/database/phase8/pending_ap_ledger_posting.sql
+          HILTECH_GL_CLOSE_SQL: ${{ github.workspace }}/database/phase8/pending_gl_period_close.sql
           HILTECH_ROLE_TEAM_AUTH_CONTRACT_TEST: "1"
           HILTECH_IDENTITY_SESSION_CONTRACT_TEST: "1"
           HILTECH_AUDIT_CONTRACT_TEST: "1"
@@ -338,6 +340,7 @@ jobs:
             --tests com.hiltech.server.finance.FinanceRenewalBillingPostgresContractTest \
             --tests com.hiltech.server.finance.FinanceProjectCostDistributionPostgresContractTest \
             --tests com.hiltech.server.finance.FinanceCompanyPeriodCertificationPostgresContractTest \
+            --tests com.hiltech.server.finance.FinanceGlPeriodCloseApprovedPostgresContractTest \
             --tests com.hiltech.server.procurement.PurchaseOrderReviewPostgresContractTest \
             --tests com.hiltech.server.procurement.SupplierTechnicalPostgresContractTest \
             --tests com.hiltech.server.administration.CompanyReviewPolicyMaintenancePostgresTest \

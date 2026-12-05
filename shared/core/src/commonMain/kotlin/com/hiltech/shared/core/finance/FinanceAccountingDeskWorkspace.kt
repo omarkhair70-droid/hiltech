@@ -212,7 +212,7 @@ private fun FinanceAccountingDesk(client:FinanceAccountingDeskApiClient,org:Stri
         if(tab=="LEDGER"||tab=="BALANCES"||tab=="PERIOD_READINESS") {
             periods?.let { list ->
                 HiltechRecordPicker(hiltechText("الفترة المحاسبية","Accounting period"),periodId,
-                    list.records.map { HiltechRecordChoice(it.id,it.dateStart+" — "+it.dateEnd,
+                    list.records.map { HiltechRecordChoice(it.id,financePeriodDateRange(it.dateStart,it.dateEnd),
                         if(it.state=="CLOSED") hiltechText("مقفلة","Closed") else hiltechText("مفتوحة","Open")) },
                     onChange={ if(periodId!=it || offset!=0) {periodId=it;offset=0;ledger=null;balances=null;loading=true} },
                     allowKnownReference=false,allowClear=false,enabled=!loading && !companyCertificationWriteLocked)
