@@ -13,6 +13,7 @@ import com.hiltech.shared.core.finance.SupplierPaymentDto
 import com.hiltech.shared.core.finance.SupplierCreditReviewDto
 import com.hiltech.shared.core.finance.SupplierBankReturnDto
 import com.hiltech.shared.core.finance.SupplierCreditAdjustmentRowDto
+import com.hiltech.shared.core.finance.AssetAccountingRowDto
 import com.hiltech.shared.core.finance.SupplierClaimRowDto
 import com.hiltech.shared.core.finance.SupplierCreditProofPageDto
 import io.ktor.http.HttpMethod
@@ -45,6 +46,13 @@ class ApprovalApiClient(
         return api.request(HttpMethod.Get, "/v1/finance/supplier-commercial-claim-reviews/$id",
             options = HiltechRequestOptions(installationId = installation),
             decode = { json.decodeFromString(SupplierClaimRowDto.serializer(), it) })
+    }
+
+    internal suspend fun fixedAssetAccountingReview(id: String, installation: String): AssetAccountingRowDto {
+        require(APPROVAL_ID_PATTERN.matches(id))
+        return api.request(HttpMethod.Get, "/v1/finance/fixed-asset-accounting-reviews/$id",
+            options = HiltechRequestOptions(installationId = installation),
+            decode = { json.decodeFromString(AssetAccountingRowDto.serializer(), it) })
     }
 
     internal suspend fun supplierBankReturnReview(id:String,installation:String):SupplierBankReturnDto {

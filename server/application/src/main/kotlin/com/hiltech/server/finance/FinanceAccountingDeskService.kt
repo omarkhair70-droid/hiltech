@@ -109,7 +109,7 @@ data class FinancePostedSupplierBalance(
 )
 
 private const val PAGE_SIZE = 50
-private val assetKinds=setOf("INVENTORY_ASSET","FIXED_ASSET","TAX_RECOVERABLE","OTHER_ASSET","SUPPLIER_RECEIVABLE",
+private val assetKinds=setOf("INVENTORY_ASSET","FIXED_ASSET","ACCUMULATED_DEPRECIATION","TAX_RECOVERABLE","OTHER_ASSET","SUPPLIER_RECEIVABLE",
     "CUSTOMER_RECEIVABLE","BANK_ASSET","CASH_ASSET","EMPLOYEE_ADVANCE_ASSET","EMPLOYEE_IMPREST_ASSET")
 private val liabilityKinds=setOf("SUPPLIER_PAYABLE","TAX_PAYABLE","PAYROLL_PAYABLE","PAYROLL_DEDUCTION_PAYABLE","OTHER_LIABILITY")
 private val expenseKinds=setOf("EXPENSE","PAYROLL_EXPENSE")
@@ -279,6 +279,12 @@ internal class FinanceAccountingDeskReadStore(private val jdbc: JdbcTemplate) {
                 j.bank_statement_line_id,coalesce(j.correction_of,j.original_payment_journal_id),j.approval_request_id
             FROM period_scope s JOIN finance_supplier_payment_return_posted j ON j.organization_id=s.org AND j.period_id=s.period
             JOIN finance_supplier_payment_return_line l ON l.organization_id=s.org AND l.journal_id=j.id
+            UNION ALL
+            SELECT CASE h.action WHEN 'DEPRECIATE' THEN 'FIXED_ASSET_DEPRECIATION' ELSE 'FIXED_ASSET_DERECOGNITION' END,
+                h.id,h.posted_at,h.currency,l.line_number,l.gl_account_id,l.side,l.amount,s.current_period,
+                h.proposal_id,h.retirement_outcome_id,h.approval_request_id
+            FROM period_scope s JOIN finance_asset_accounting_history h ON h.organization_id=s.org AND h.period_id=s.period
+            JOIN finance_asset_accounting_line l ON l.organization_id=s.org AND l.journal_id=h.id
             ${if(includeSettlements) """
             UNION ALL
             SELECT j.source_type,j.id,j.posted_at,j.currency,l.line_number,l.gl_account_id,l.side,l.amount,s.current_period,
@@ -352,7 +358,8 @@ internal class FinanceAccountingDeskReadStore(private val jdbc: JdbcTemplate) {
         return FinanceDeskLedger(org,period,offset,page.size>PAGE_SIZE,movements,page.take(PAGE_SIZE),
             includedSources=listOf("AP","AR","AP_REVERSAL","SUPPLIER_CREDIT","SUPPLIER_PAYMENT_RETURN","SUPPLIER_PAYMENT_RETURN_CORRECTION",
                 "SUPPLIER_CREDIT_REVERSAL","SUPPLIER_DISPATCH_CLEAR_EXPENSE",
-                "SUPPLIER_CLAIM_RECOGNITION","SUPPLIER_COMMERCIAL_REFUND","SUPPLIER_CLAIM_WRITE_OFF", "SUPPLIER_COMMERCIAL_REFUND_VOID","SUPPLIER_DISPATCH_LOSS")+
+                "SUPPLIER_CLAIM_RECOGNITION","SUPPLIER_COMMERCIAL_REFUND","SUPPLIER_CLAIM_WRITE_OFF", "SUPPLIER_COMMERCIAL_REFUND_VOID","SUPPLIER_DISPATCH_LOSS",
+                "FIXED_ASSET_DEPRECIATION","FIXED_ASSET_DERECOGNITION")+
                 (if(includeSettlements) listOf("BANK_ALLOCATION","CASH_VOUCHER","BANK_VOID","FINANCING_RECEIPT","FINANCING_REPAYMENT","STOCK_CONSUMPTION","STOCKTAKE_ADJUSTMENT") else emptyList())+
                 (if(includeSettlements && includeEmployee) listOf("EMPLOYEE_FUNDING","EMPLOYEE_RETURN","IMPREST_EXPENSE","EXPENSE_REIMBURSEMENT","PAYROLL_RECOVERY","PAYROLL_OPENING_PAYMENT") else emptyList())+
                 (if(includePayroll) listOf("PAYROLL_ACCRUAL","PAYROLL_PAYMENT","PAYROLL_RETURN","PAYROLL_VOID") else emptyList())+
@@ -480,7 +487,8 @@ internal class FinanceAccountingDeskReadStore(private val jdbc: JdbcTemplate) {
         return FinanceDeskBalances(org,period,coverage.start,coverage.end,
             listOf("AP","AR","AP_REVERSAL","SUPPLIER_CREDIT","SUPPLIER_PAYMENT_RETURN","SUPPLIER_PAYMENT_RETURN_CORRECTION",
                 "SUPPLIER_CREDIT_REVERSAL","SUPPLIER_DISPATCH_CLEAR_EXPENSE",
-                "SUPPLIER_CLAIM_RECOGNITION","SUPPLIER_COMMERCIAL_REFUND","SUPPLIER_CLAIM_WRITE_OFF", "SUPPLIER_COMMERCIAL_REFUND_VOID","SUPPLIER_DISPATCH_LOSS")+
+                "SUPPLIER_CLAIM_RECOGNITION","SUPPLIER_COMMERCIAL_REFUND","SUPPLIER_CLAIM_WRITE_OFF", "SUPPLIER_COMMERCIAL_REFUND_VOID","SUPPLIER_DISPATCH_LOSS",
+                "FIXED_ASSET_DEPRECIATION","FIXED_ASSET_DERECOGNITION")+
                 (if(includeSettlements)listOf("BANK_ALLOCATION","CASH_VOUCHER","BANK_VOID","FINANCING_RECEIPT","FINANCING_REPAYMENT","STOCK_CONSUMPTION","STOCKTAKE_ADJUSTMENT")else emptyList())+
                 (if(includeSettlements&&includeEmployee)listOf("EMPLOYEE_FUNDING","EMPLOYEE_RETURN","IMPREST_EXPENSE","EXPENSE_REIMBURSEMENT","PAYROLL_RECOVERY","PAYROLL_OPENING_PAYMENT")else emptyList())+
                 (if(includePayroll)listOf("PAYROLL_ACCRUAL","PAYROLL_PAYMENT","PAYROLL_RETURN","PAYROLL_VOID")else emptyList())+listOf("OPENING_BALANCE"),
@@ -558,7 +566,7 @@ class FinanceAccountingDeskService @org.springframework.beans.factory.annotation
     private val valuation = FinanceStockCurrentValuationStore(jdbc)
     private val readiness = FinancePeriodReadinessStore(jdbc)
 
-    private fun authorize(actor: UUID, org: UUID, ledger: Boolean) {
+    internal fun authorize(actor: UUID, org: UUID, ledger: Boolean) {
         val now=clock.instant()
         val policies = buildList {
             add("hiltech.finance.ap-ar-balances.enabled" to "hiltech.finance.ap-ar-balances.reader-authority-key")

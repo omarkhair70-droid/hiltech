@@ -1,0 +1,397 @@
+package com.hiltech.shared.core.finance
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import com.hiltech.shared.core.approval.ApprovalApiClient
+import com.hiltech.shared.core.approval.ApprovalDecisionRequestDto
+import com.hiltech.shared.core.approval.ApprovalRequestDto
+import com.hiltech.shared.core.design.HiltechDateField
+import com.hiltech.shared.core.design.HiltechKeyValue
+import com.hiltech.shared.core.design.HiltechPanel
+import com.hiltech.shared.core.design.HiltechRecordChoice
+import com.hiltech.shared.core.design.HiltechRecordPicker
+import com.hiltech.shared.core.design.hiltechText
+import com.hiltech.shared.core.network.HiltechApiException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
+import kotlinx.serialization.Serializable
+
+internal const val FIXED_ASSET_ACCOUNTING_REVIEW = "FINANCE_ASSET_ACCOUNTING"
+
+@Serializable internal data class AssetAccountingCostDto(
+    val kind: String, val journalId: String, val line: Int, val accountId: String, val reference: String,
+    val amount: String, val currency: String, val postedOn: String,
+) {
+    val key: String get() = "$kind/$journalId/$line"
+}
+
+@Serializable internal data class AssetAccountingChoiceDto(
+    val id: String, val code: String, val name: String, val ownership: String, val nextAction: String? = null,
+    val gross: String? = null, val accumulated: String? = null, val residual: String? = null,
+    val currency: String? = null, val retiredOn: String? = null,
+)
+
+@Serializable internal data class AssetAccountingRowDto(
+    val id: String, val assetCode: String, val assetName: String, val ownership: String, val action: String,
+    val effectiveOn: String, val documentReference: String, val reason: String, val currency: String, val gross: String,
+    val accumulated: String, val amount: String? = null, val residual: String? = null, val source: String? = null,
+    val cost: String, val contra: String, val expense: String, val retirementExpense: String, val state: String,
+    val canPost: Boolean, val journalId: String? = null,
+)
+
+@Serializable internal data class AssetAccountingPageDto(
+    val canPrepare: Boolean, val assets: List<AssetAccountingChoiceDto>, val costSources: List<AssetAccountingCostDto>,
+    val accounts: List<SupplierClaimAccountDto>, val periods: List<SupplierCreditPeriodDto>, val rows: List<AssetAccountingRowDto>,
+)
+
+@Serializable internal data class AssetCapitalizationDto(
+    val sourceKind: String, val journalId: String, val sourceLine: Int, val costAccountId: String,
+    val contraAccountId: String, val depreciationAccountId: String, val retirementAccountId: String, val residualAmount: String,
+)
+
+@Serializable internal data class AssetAccountingDraftDto(
+    val operationId: String, val assetId: String, val periodId: String, val action: String,
+    val effectiveOn: String, val documentReference: String, val reason: String,
+    val capitalization: AssetCapitalizationDto? = null, val depreciationAmount: String? = null,
+)
+
+@Serializable internal data class PostFixedAssetDto(val operationId: String)
+
+private data class AssetRegisterCommand(
+    val draft: AssetAccountingDraftDto? = null, val proposal: String? = null, val postingOperation: String? = null,
+)
+
+@Composable
+internal fun FixedAssetAccountingSection(
+    api: FinancePaymentPreflightApiClient, org: String, installation: String, newOperation: () -> String,
+    reauthenticate: () -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    var page by remember { mutableStateOf<AssetAccountingPageDto?>(null) }
+    var assetSearch by remember { mutableStateOf("") }
+    var journalSearch by remember { mutableStateOf("") }
+    var filter by remember { mutableStateOf("" to "") }
+    var revision by remember { mutableIntStateOf(0) }
+    var busy by remember { mutableStateOf(false) }
+    var failed by remember { mutableStateOf(false) }
+    var savedState by remember { mutableStateOf<String?>(null) }
+    var command by remember { mutableStateOf<AssetRegisterCommand?>(null) }
+
+    LaunchedEffect(api,org,installation,filter,revision) {
+        busy = true
+        failed = false
+        try {
+            page = api.fixedAssets(org,filter.first,filter.second,installation)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (e: HiltechApiException) {
+            if (e.httpStatus==401 || e.code=="REAUTH_REQUIRED") reauthenticate()
+            failed = true
+        } catch (_: Exception) {
+            failed = true
+        } finally {
+            busy = false
+        }
+    }
+
+    fun send(intent: AssetRegisterCommand) {
+        command = intent
+        busy = true
+        failed = false
+        savedState = null
+        scope.launch {
+            try {
+                val draft = intent.draft
+                val result = if (draft!=null) api.prepareFixedAsset(org,draft,installation)
+                    else api.postFixedAsset(org,requireNotNull(intent.proposal),requireNotNull(intent.postingOperation),installation)
+                savedState = result.state
+                command = null
+                revision++
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (e: HiltechApiException) {
+                if (e.httpStatus==401 || e.code=="REAUTH_REQUIRED") reauthenticate()
+                if (e.httpStatus in setOf(400,403,404,409,422)) command = null
+                failed = true
+            } catch (_: Exception) {
+                failed = true
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    HiltechPanel {
+        Text(hiltechText("سجل الأصول الثابتة","Fixed asset register"),style=MaterialTheme.typography.titleLarge)
+        AssetField(hiltechText("رمز أو اسم الأصل","Asset code or name"),assetSearch,{assetSearch=it},100,!busy && command==null)
+        AssetField(hiltechText("مرجع فاتورة الشراء أو قيد الافتتاح","Purchase invoice or opening reference"),
+            journalSearch,{journalSearch=it},100,!busy && command==null)
+        OutlinedButton(enabled=!busy && command==null,onClick={
+            filter=assetSearch.trim() to journalSearch.trim()
+            revision++
+        }) { Text(hiltechText("بحث وتحديث","Search and refresh")) }
+        if (busy) Text(hiltechText("جارٍ تحميل السجل…","Loading the register…"))
+        if (failed) Text(hiltechText("تعذر إتمام الإجراء. حدّث السجل وتحقق من المستند والفترة والاعتماد.",
+            "The action could not finish. Refresh the register and check the source, period and approval."),color=MaterialTheme.colorScheme.error)
+        command?.let { pending ->
+            OutlinedButton(enabled=!busy,onClick={send(pending)}) { Text(hiltechText("إعادة محاولة الطلب","Retry this request")) }
+        }
+        when (savedState) {
+            "PENDING" -> Text(hiltechText("أُرسل للمراجع المعيّن.","Sent to the assigned reviewer."))
+            "POSTED" -> Text(hiltechText("تم تسجيل المعالجة المعتمدة.","Approved treatment recorded."))
+        }
+    }
+    page?.let { current ->
+        if (current.canPrepare) HiltechPanel {
+            key(filter,revision) {
+                AssetAccountingForm(current,!busy && command==null,newOperation) { send(AssetRegisterCommand(draft=it)) }
+            }
+        } else if (!busy) {
+            Text(hiltechText("يلزم وجود فترة مفتوحة وسياسة اعتماد نشطة ومراجع مستقل لإعداد معالجة.",
+                "Preparing a treatment requires an open fiscal period, an active policy and an independent reviewer."))
+        }
+        if (current.rows.isEmpty() && !busy) Text(hiltechText("لا توجد معاملات مطابقة.","No matching treatments."))
+        current.rows.forEach { row ->
+            key(row.id) { HiltechPanel {
+                AssetAccountingTerms(row)
+                if (row.canPost) OutlinedButton(enabled=!busy && command==null,onClick={
+                    send(AssetRegisterCommand(proposal=row.id,postingOperation=newOperation()))
+                }) { Text(hiltechText("ترحيل المعالجة المعتمدة","Post approved treatment")) }
+            } }
+        }
+    }
+}
+
+@Composable
+private fun AssetAccountingForm(
+    page: AssetAccountingPageDto, editable: Boolean, newOperation: () -> String, prepare: (AssetAccountingDraftDto) -> Unit,
+) {
+    var assetId by remember { mutableStateOf("") }
+    val assets = page.assets.filter { it.nextAction!=null }
+    HiltechRecordPicker(hiltechText("الأصل","Asset"),assetId,assets.map {
+        HiltechRecordChoice(it.id,"${it.code} · ${it.name}",assetAction(requireNotNull(it.nextAction)))
+    },{assetId=it},allowKnownReference=false,enabled=editable)
+    if (assets.isEmpty()) Text(hiltechText("لا توجد أصول مؤهلة في نتيجة البحث.","No eligible assets match the search."))
+    assets.singleOrNull { it.id==assetId }?.let { asset ->
+        key(asset.id) { AssetTreatmentFields(asset,page,editable,newOperation,prepare) }
+    }
+}
+
+@Composable
+private fun AssetTreatmentFields(
+    asset: AssetAccountingChoiceDto, page: AssetAccountingPageDto, editable: Boolean,
+    newOperation: () -> String, prepare: (AssetAccountingDraftDto) -> Unit,
+) {
+    val action = requireNotNull(asset.nextAction)
+    val capitalize = action=="CAPITALIZE"
+    val depreciate = action=="DEPRECIATE"
+    var journal by remember { mutableStateOf("") }
+    var periodId by remember { mutableStateOf(page.periods.singleOrNull()?.id.orEmpty()) }
+    var effectiveOn by remember { mutableStateOf(asset.retiredOn.orEmpty()) }
+    var residual by remember { mutableStateOf("") }
+    var depreciation by remember { mutableStateOf("") }
+    var contraId by remember { mutableStateOf("") }
+    var depreciationId by remember { mutableStateOf("") }
+    var retirementId by remember { mutableStateOf("") }
+    var reference by remember { mutableStateOf("") }
+    var reason by remember { mutableStateOf("") }
+    val cost = page.costSources.singleOrNull { it.key==journal }
+    val period = page.periods.singleOrNull { it.id==periodId }
+    Text(assetAction(action),style=MaterialTheme.typography.titleMedium)
+    HiltechKeyValue(hiltechText("الملكية المسجلة","Recorded ownership"),asset.ownership)
+    if (capitalize) {
+        HiltechRecordPicker(hiltechText("بند تكلفة الأصل المرحّل","Posted fixed asset debit"),journal,page.costSources.map {
+            HiltechRecordChoice(it.key,"${it.reference} · ${it.postedOn}","${it.amount} ${it.currency} · ${it.kind} / ${it.line}")
+        },{journal=it},allowKnownReference=false,enabled=editable)
+        cost?.let { entry ->
+            val accounts = page.accounts.filter { it.currency==null || it.currency==entry.currency }
+            val depreciationAccounts = accounts.filter { it.kind=="EXPENSE" }
+            AssetAccountPicker(hiltechText("حساب مجمع الإهلاك","Accumulated depreciation"),contraId,accounts.filter { it.kind=="ACCUMULATED_DEPRECIATION" },
+                {contraId=it},editable)
+            AssetAccountPicker(hiltechText("مصروف الإهلاك","Depreciation expense"),depreciationId,depreciationAccounts,{depreciationId=it},editable)
+            AssetAccountPicker(hiltechText("خسارة الاستبعاد","Disposal loss"),retirementId,depreciationAccounts,{retirementId=it},editable)
+            AssetField(hiltechText("القيمة المتبقية المعتمدة","Approved residual value"),residual,{residual=it},25,editable)
+        }
+    } else {
+        HiltechKeyValue(hiltechText("تكلفة الأصل","Gross cost"),"${asset.gross} ${asset.currency}")
+        HiltechKeyValue(hiltechText("مجمع الإهلاك","Accumulated depreciation"),"${asset.accumulated} ${asset.currency}")
+        if (depreciate) AssetField(hiltechText("إهلاك الفترة حسب جدول الشركة","Depreciation from the company schedule"),
+            depreciation,{depreciation=it},25,editable)
+    }
+    HiltechRecordPicker(hiltechText("الفترة المفتوحة","Open fiscal period"),periodId,page.periods.map {
+        HiltechRecordChoice(it.id,"${it.from} – ${it.through}")
+    },{periodId=it},allowKnownReference=false,enabled=editable)
+    HiltechDateField(hiltechText("تاريخ المعالجة","Accounting date"),effectiveOn,{effectiveOn=it},
+        optional=false,enabled=editable && asset.retiredOn==null)
+    AssetField(hiltechText("مرجع المستند أو جدول الإهلاك","Supporting document or depreciation schedule"),
+        reference,{reference=it},180,editable)
+    AssetField(hiltechText("سبب المعالجة","Treatment reason"),reason,{reason=it},500,editable)
+    val eligibleCost = cost?.takeIf { source -> effectiveOn>=source.postedOn &&
+        listOf(contraId,depreciationId,retirementId).all { id ->
+            page.accounts.any { it.id==id && (it.currency==null || it.currency==source.currency) }
+        } && residual.trim().matches(Regex("[0-9]{1,18}(\\.[0-9]{1,6})?")) }
+    val eligible = period!=null && effectiveOn in period.from..period.through &&
+        (!capitalize || eligibleCost!=null) && (!depreciate || settlementCanonicalAmount(depreciation.trim())!=null)
+    OutlinedButton(enabled=editable && eligible && reference.trim().length>=3 && reason.trim().length>=8,onClick={
+        val treatment = eligibleCost?.let {
+            AssetCapitalizationDto(it.kind,it.journalId,it.line,it.accountId,contraId,depreciationId,retirementId,residual.trim())
+        }
+        prepare(AssetAccountingDraftDto(newOperation(),asset.id,periodId,action,effectiveOn,reference.trim(),reason.trim(),
+            treatment,depreciation.trim().takeIf{depreciate}))
+    }) { Text(hiltechText("إرسال للاعتماد","Submit for approval")) }
+}
+
+@Composable
+private fun AssetAccountingTerms(row: AssetAccountingRowDto) {
+    Text("${row.assetCode} · ${row.assetName}",style=MaterialTheme.typography.titleMedium)
+    HiltechKeyValue(assetAction(row.action),row.effectiveOn)
+    HiltechKeyValue(hiltechText("الملكية","Ownership"),row.ownership)
+    HiltechKeyValue(hiltechText("التكلفة الإجمالية","Gross cost"),"${row.gross} ${row.currency}")
+    HiltechKeyValue(hiltechText("مجمع الإهلاك قبل المعالجة","Accumulated before treatment"),"${row.accumulated} ${row.currency}")
+    row.residual?.let { HiltechKeyValue(hiltechText("القيمة المتبقية","Residual value"),"$it ${row.currency}") }
+    row.amount?.let { HiltechKeyValue(hiltechText("مصروف المعالجة","Treatment expense"),"$it ${row.currency}") }
+    row.source?.let { HiltechKeyValue(hiltechText("قيد إثبات التكلفة","Original cost journal"),it) }
+    HiltechKeyValue(hiltechText("حساب الأصل","Asset cost account"),row.cost)
+    HiltechKeyValue(hiltechText("حساب مجمع الإهلاك","Accumulated depreciation"),row.contra)
+    HiltechKeyValue(hiltechText("حساب مصروف الإهلاك","Depreciation expense"),row.expense)
+    HiltechKeyValue(hiltechText("حساب خسارة الاستبعاد","Disposal loss"),row.retirementExpense)
+    HiltechKeyValue(hiltechText("مرجع","Reference"),row.documentReference)
+    HiltechKeyValue(hiltechText("سبب المعالجة","Treatment reason"),row.reason)
+    when(row.state) {
+        "POSTED" -> Text(hiltechText("معالجة مُرحّلة","Posted treatment"))
+        "PENDING" -> Text(hiltechText("بانتظار الاعتماد","Awaiting approval"))
+        "APPROVED" -> Text(hiltechText("معتمدة","Approved"))
+        "REJECTED" -> Text(hiltechText("مرفوضة","Rejected"))
+    }
+}
+
+@Composable
+internal fun FixedAssetAccountingReview(
+    api: ApprovalApiClient, approval: ApprovalRequestDto, device: String, newOperation: () -> String,
+    reauthenticate: () -> Unit, recorded: (String) -> Unit,
+) = key(approval.approvalRequestId) {
+    val scope = rememberCoroutineScope()
+    var row by remember { mutableStateOf<AssetAccountingRowDto?>(null) }
+    var reason by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var failed by remember { mutableStateOf(false) }
+    var reload by remember { mutableIntStateOf(0) }
+    var pending by remember { mutableStateOf<ApprovalDecisionRequestDto?>(null) }
+    LaunchedEffect(reload) {
+        failed = false
+        try {
+            row = api.fixedAssetAccountingReview(approval.approvalRequestId,device).also {
+                check(it.id==approval.subjectId && it.state=="PENDING")
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: HiltechApiException) {
+            if (e.httpStatus==401 || e.code=="REAUTH_REQUIRED") reauthenticate()
+            failed = true
+        } catch (_: Exception) {
+            failed = true
+        }
+    }
+    fun decide(input: ApprovalDecisionRequestDto) {
+        busy = true
+        failed = false
+        pending = input
+        scope.launch {
+            try {
+                val result = api.decide(approval.approvalRequestId,input,device)
+                check(result.approvalRequestId==approval.approvalRequestId)
+                pending = null
+                recorded(result.state)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: HiltechApiException) {
+                if (e.httpStatus==401 || e.code=="REAUTH_REQUIRED") reauthenticate()
+                failed = true
+            } catch (_: Exception) {
+                failed = true
+            } finally {
+                busy = false
+            }
+        }
+    }
+    row?.let {
+        AssetAccountingTerms(it)
+        AssetField(hiltechText("سبب القرار","Decision reason"),reason,{reason=it},500,!busy && pending==null)
+        if (pending==null) Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(enabled=!busy && reason.isNotBlank(),onClick={decide(ApprovalDecisionRequestDto(newOperation(),"APPROVE",reason.trim()))}) {
+                Text(hiltechText("اعتماد","Approve"))
+            }
+            OutlinedButton(enabled=!busy && reason.isNotBlank(),onClick={decide(ApprovalDecisionRequestDto(newOperation(),"REJECT",reason.trim()))}) {
+                Text(hiltechText("رفض","Reject"))
+            }
+        }
+    }
+    if (failed) {
+        Text(hiltechText("تعذر استكمال المراجعة.","Could not complete the review."),color=MaterialTheme.colorScheme.error)
+        OutlinedButton(enabled=!busy,onClick={ val input=pending; if(input==null) reload++ else decide(input) }) {
+            Text(hiltechText("إعادة المحاولة","Retry"))
+        }
+    }
+}
+
+@Composable
+private fun AssetField(label: String,value: String,change: (String)->Unit,max: Int,editable: Boolean) {
+    OutlinedTextField(value,{change(it.take(max))},label={Text(label)},enabled=editable,modifier=Modifier.fillMaxWidth(),singleLine=max<500)
+}
+
+@Composable
+private fun AssetAccountPicker(label: String,value: String,accounts: List<SupplierClaimAccountDto>,change: (String)->Unit,editable: Boolean) {
+    HiltechRecordPicker(label,value,accounts.map { HiltechRecordChoice(it.id,"${it.code} · ${it.name}") },
+        change,allowKnownReference=false,enabled=editable)
+}
+
+@Composable
+private fun assetAction(action: String) = when(action) {
+    "CAPITALIZE" -> hiltechText("ربط تكلفة الأصل بقيد الإثبات","Link fixed asset cost")
+    "DEPRECIATE" -> hiltechText("ترحيل إهلاك الفترة","Post period depreciation")
+    else -> hiltechText("استبعاد أصل بلا متحصلات","Derecognize asset without proceeds")
+}
+
+@Composable
+internal fun FixedAssetJournalSource(
+    api: FinancePaymentPreflightApiClient, org: String, installation: String, proposal: String, journal: String,
+) {
+    var open by remember { mutableStateOf(false) }
+    var row by remember { mutableStateOf<AssetAccountingRowDto?>(null) }
+    var failed by remember { mutableStateOf(false) }
+    LaunchedEffect(open,proposal) {
+        if (!open) return@LaunchedEffect
+        row = null
+        failed = false
+        try {
+            row = api.postedFixedAsset(org,proposal,installation).also { check(it.journalId==journal) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            failed = true
+        }
+    }
+    OutlinedButton(onClick={open=!open}) {
+        Text(if(open) hiltechText("إخفاء معالجة الأصل","Hide asset treatment") else hiltechText("فتح معالجة الأصل","Open asset treatment"))
+    }
+    if (open) {
+        row?.let { AssetAccountingTerms(it) }
+        if (failed) Text(hiltechText("تعذر فتح سجل الأصل.","Could not open the asset treatment."),color=MaterialTheme.colorScheme.error)
+    }
+}

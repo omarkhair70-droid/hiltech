@@ -1,0 +1,173 @@
+package com.hiltech.server.finance
+
+import org.flywaydb.core.Flyway
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assumptions.assumeTrue
+import org.junit.jupiter.api.Test
+import java.nio.file.Path
+import java.sql.Connection
+import java.sql.DriverManager
+import java.sql.SQLException
+import java.time.OffsetDateTime
+import java.util.UUID
+
+class AssetAccountingPostgresContractTest {
+    @Test
+    fun approvedAssetTreatmentPostsDepreciationAndClearsRetiredCostExactlyOnce() {
+        assumeTrue(System.getenv("HILTECH_DB_CONTRACT_TEST") == "1")
+        val url = System.getenv("HILTECH_DB_URL") ?: "jdbc:postgresql://localhost:5432/hiltech"
+        val user = System.getenv("HILTECH_DB_USER") ?: "hiltech"
+        val password = System.getenv("HILTECH_DB_PASSWORD") ?: "hiltech"
+        val migrations = System.getenv("HILTECH_MIGRATIONS_PATH")
+            ?: Path.of(System.getenv("HILTECH_REPO_ROOT") ?: ".", "database", "migrations").toAbsolutePath().toString()
+        Flyway.configure().dataSource(url,user,password).locations("filesystem:$migrations").load().migrate()
+
+        DriverManager.getConnection(url,user,password).use { db ->
+            db.installAssetFixture()
+            val org = UUID.randomUUID()
+            val asset = UUID.randomUUID()
+            val secondAsset = UUID.randomUUID()
+            val source = UUID.randomUUID()
+            val period = UUID.randomUUID()
+            val cost = UUID.randomUUID()
+            val contra = UUID.randomUUID()
+            val expense = UUID.randomUUID()
+            val disposalLoss = UUID.randomUUID()
+            val preparer = UUID.randomUUID()
+            val reviewer = UUID.randomUUID()
+            val poster = UUID.randomUUID()
+            val binding = UUID.randomUUID()
+            val now = OffsetDateTime.parse("2026-12-02T12:00:00Z")
+            val date = now.toLocalDate()
+            db.change("INSERT INTO asset VALUES(?,?,'ACTIVE'),(?,?,'ACTIVE')",asset,org,secondAsset,org)
+            db.change("INSERT INTO finance_ap_posted_journal VALUES(?,?)",source,org)
+            db.change("INSERT INTO finance_asset_cost_source VALUES(?,'AP',?,1,?,100,'EGP',?,?)",org,source,cost,now.minusDays(5),source)
+            db.change("INSERT INTO finance_gl_period VALUES(?,?,?,?,'OPEN','Asset proof period',?)",period,org,date.minusDays(1),date.plusDays(7),now)
+            for ((id,kind) in listOf(cost to "FIXED_ASSET",contra to "ACCUMULATED_DEPRECIATION",expense to "EXPENSE",disposalLoss to "EXPENSE")) {
+                db.change("INSERT INTO finance_gl_account VALUES(?,?,?,'APPROVED','EGP')",id,org,kind)
+            }
+            db.change("""
+                INSERT INTO approval_authority_binding VALUES(?,?,?,1,'USER','FINANCE_ASSET_ACCOUNTING_REVIEWER',true,?,NULL)
+            """,binding,org,reviewer,now.minusDays(1))
+            db.change("""
+                INSERT INTO approval_policy_version VALUES(?,'FINANCE_ASSET_ACCOUNTING_REVIEW',1,'ACTIVE',
+                    true,'SINGLE','FINANCE_ASSET_ACCOUNTING_REVIEWER',?,NULL)
+            """,org,now.minusDays(1))
+
+            fun proposal(action: String, amount: Int? = null, assetId: UUID = asset, residual: Int = 10): Pair<UUID,UUID> {
+                val id = UUID.randomUUID()
+                val approval = UUID.randomUUID()
+                val capitalization = action=="CAPITALIZE"
+                db.change("""
+                    INSERT INTO finance_asset_accounting_proposal(id,organization_id,operation_id,asset_id,period_id,action,effective_on,
+                        source_kind,source_journal_id,source_line_number,cost_account_id,contra_account_id,depreciation_account_id,
+                        retirement_account_id,residual_amount,depreciation_amount,document_reference,reason,policy_version,
+                        reviewer_binding_id,reviewer_binding_version,prepared_by,prepared_at)
+                    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'Asset policy proof','Verified fixed asset treatment',1,?,1,?,?)
+                """,id,org,UUID.randomUUID(),assetId,period,action,date,"AP".takeIf{capitalization},source.takeIf{capitalization},
+                    1.takeIf{capitalization},cost.takeIf{capitalization},contra.takeIf{capitalization},expense.takeIf{capitalization},
+                    disposalLoss.takeIf{capitalization},residual.takeIf{capitalization},amount,binding,preparer,now)
+                db.change("""
+                    INSERT INTO approval_request VALUES(?,?,'FINANCE_ASSET_ACCOUNTING','FINANCE_ASSET_ACCOUNTING_REVIEW',
+                        ?,1,1,?,'APPROVED',?)
+                """,approval,org,id,preparer,now.plusMinutes(1))
+                db.change("INSERT INTO approval_decision VALUES(?,'APPROVE',1,?,?)",approval,reviewer,now.plusMinutes(1))
+                return id to approval
+            }
+
+            fun post(approved: Pair<UUID,UUID>, journal: UUID = UUID.randomUUID(), actor: UUID = poster) =
+                db.change("""
+                    INSERT INTO finance_asset_accounting_posted(id,organization_id,operation_id,proposal_id,approval_request_id,
+                        posted_by,posted_at,correlation_id) VALUES(?,?,?,?,?,?,?,'contract')
+                """,journal,org,UUID.randomUUID(),approved.first,approved.second,actor,now.plusMinutes(2))
+
+            val recognition = UUID.randomUUID()
+            reject { post(proposal("CAPITALIZE",residual=110)) }
+            val capitalize = proposal("CAPITALIZE")
+            reject { post(capitalize,actor=preparer) }
+            reject { post(capitalize,actor=reviewer) }
+            assertEquals(1,post(capitalize,recognition))
+            assertEquals(emptyList<Triple<UUID,String,Int>>(),db.lines(recognition))
+            reject { post(proposal("CAPITALIZE",assetId=secondAsset)) }
+            reject { post(proposal("DEPRECIATE",91)) }
+            val depreciation = UUID.randomUUID()
+            val depreciate = proposal("DEPRECIATE",35)
+            db.change("INSERT INTO finance_gl_period_close VALUES(?,?)",org,period)
+            reject { post(depreciate) }
+            db.change("DELETE FROM finance_gl_period_close")
+            assertEquals(1,post(depreciate,depreciation))
+            assertEquals(listOf(Triple(expense,"DEBIT",35),Triple(contra,"CREDIT",35)),db.lines(depreciation))
+            reject { post(proposal("DEPRECIATE",5)) }
+
+            val retirement = UUID.randomUUID()
+            val outcome = UUID.randomUUID()
+            val request = UUID.randomUUID()
+            val retire = proposal("DERECOGNIZE")
+            reject { post(retire) }
+            db.change("UPDATE asset SET lifecycle_state='RETIRED' WHERE id=?",asset)
+            db.change("INSERT INTO asset_retirement_request VALUES(?,?,'SALE')",request,org)
+            db.change("INSERT INTO asset_retirement_outcome VALUES(?,?,?,?,'RETIRED',NULL,?)",outcome,asset,org,request,now.plusMinutes(1))
+            reject { post(retire) }
+            db.change("UPDATE asset_retirement_request SET proposed_disposition='SCRAP' WHERE id=?",request)
+            assertEquals(1,post(retire,retirement))
+            assertEquals(listOf(Triple(contra,"DEBIT",35),Triple(disposalLoss,"DEBIT",65),Triple(cost,"CREDIT",100)),db.lines(retirement))
+            reject { post(proposal("DERECOGNIZE")) }
+        }
+    }
+
+    private fun Connection.installAssetFixture() {
+        createStatement().use { st ->
+            st.execute("""
+                CREATE TEMP TABLE asset(id uuid,organization_id uuid,lifecycle_state text);
+                CREATE TEMP TABLE finance_ap_posted_journal(id uuid,organization_id uuid);
+                CREATE TEMP TABLE finance_asset_cost_source (LIKE public.finance_asset_cost_source);
+                CREATE TEMP TABLE finance_gl_period (LIKE public.finance_gl_period);
+                CREATE TEMP TABLE finance_gl_period_close(organization_id uuid,period_id uuid);
+                CREATE TEMP TABLE finance_gl_account(id uuid,organization_id uuid,account_kind text,state text,currency text);
+                CREATE TEMP TABLE asset_retirement_request(id uuid,organization_id uuid,proposed_disposition text);
+                CREATE TEMP TABLE asset_retirement_outcome(id uuid,asset_id uuid,organization_id uuid,request_id uuid,
+                    result text,finance_sale_journal_id uuid,recorded_at timestamptz);
+                CREATE TEMP TABLE approval_authority_binding(id uuid,organization_id uuid,principal_user_id uuid,version bigint,
+                    principal_type text,authority_key text,active boolean,effective_from timestamptz,effective_to timestamptz);
+                CREATE TEMP TABLE approval_policy_version(organization_id uuid,policy_key text,version_number int,lifecycle_state text,
+                    approval_required boolean,step_mode text,authority_key text,effective_from timestamptz,effective_to timestamptz);
+                CREATE TEMP TABLE approval_request(id uuid,organization_id uuid,subject_type text,policy_key text,
+                    subject_id uuid,subject_version bigint,policy_version int,requester_user_id uuid,state text,completed_at timestamptz);
+                CREATE TEMP TABLE approval_decision(approval_request_id uuid,decision text,subject_version bigint,actor_user_id uuid,decided_at timestamptz);
+                CREATE TEMP TABLE finance_asset_accounting_proposal (LIKE public.finance_asset_accounting_proposal INCLUDING ALL);
+                CREATE TEMP TABLE finance_asset_accounting_posted (LIKE public.finance_asset_accounting_posted INCLUDING ALL);
+                CREATE TRIGGER asset_test_post BEFORE INSERT ON finance_asset_accounting_posted
+                    FOR EACH ROW EXECUTE FUNCTION public.guard_finance_asset_accounting_posting();
+            """)
+            for (suffix in listOf("history","basis","ready","line")) {
+                val view = "finance_asset_accounting_$suffix"
+                val definition = st.executeQuery("SELECT pg_get_viewdef('public.$view'::regclass)").use {
+                    it.next()
+                    it.getString(1)
+                }.replace("public.","pg_temp.")
+                st.execute("CREATE TEMP VIEW $view AS $definition")
+            }
+        }
+    }
+
+    private fun Connection.change(sql: String,vararg args: Any?): Int = prepareStatement(sql).use { statement ->
+        args.forEachIndexed { index,value -> statement.setObject(index+1,value) }
+        statement.executeUpdate()
+    }
+
+    private fun Connection.lines(journal: UUID) = prepareStatement("""
+        SELECT gl_account_id,side,amount FROM finance_asset_accounting_line WHERE journal_id=? ORDER BY line_number
+    """).use { statement ->
+        statement.setObject(1,journal)
+        statement.executeQuery().use { rows ->
+            buildList {
+                while (rows.next()) add(Triple(rows.getObject(1,UUID::class.java),rows.getString(2),rows.getBigDecimal(3).intValueExact()))
+            }
+        }
+    }
+
+    private fun reject(action: () -> Unit) {
+        assertEquals("23514",assertThrows(SQLException::class.java) { action() }.sqlState)
+    }
+}

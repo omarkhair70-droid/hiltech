@@ -64,6 +64,8 @@ import com.hiltech.shared.core.finance.SUPPLIER_CREDIT_ADJUSTMENT_REVIEW
 import com.hiltech.shared.core.finance.SupplierCreditAdjustmentReview
 import com.hiltech.shared.core.finance.SUPPLIER_COMMERCIAL_CLAIM_REVIEW
 import com.hiltech.shared.core.finance.SupplierClaimReview
+import com.hiltech.shared.core.finance.FIXED_ASSET_ACCOUNTING_REVIEW
+import com.hiltech.shared.core.finance.FixedAssetAccountingReview
 import com.hiltech.shared.core.finance.SUPPLIER_CREDIT_REVIEW
 import com.hiltech.shared.core.finance.SUPPLIER_BANK_RETURN_REVIEW
 import com.hiltech.shared.core.finance.SupplierBankReturnReview
@@ -351,6 +353,12 @@ fun InboxWorkspace(
                         }
                     } else if (approval.subjectType == SUPPLIER_CREDIT_ADJUSTMENT_REVIEW && item.actionable) {
                         SupplierCreditAdjustmentReview(approvals, approval, installationId, newOperationId, onReauthenticate) { state ->
+                            detail = entry.copy(item = item.copy(actionable = false, state = "RESOLVED"), approval = approval.copy(state = state))
+                            items = if (filter == InboxFilter.Attention) items.filterNot { it.inboxItemId == item.inboxItemId }
+                                else items.map { if (it.inboxItemId == item.inboxItemId) it.copy(actionable = false, state = "RESOLVED") else it }
+                        }
+                    } else if (approval.subjectType == FIXED_ASSET_ACCOUNTING_REVIEW && item.actionable) {
+                        FixedAssetAccountingReview(approvals, approval, installationId, newOperationId, onReauthenticate) { state ->
                             detail = entry.copy(item = item.copy(actionable = false, state = "RESOLVED"), approval = approval.copy(state = state))
                             items = if (filter == InboxFilter.Attention) items.filterNot { it.inboxItemId == item.inboxItemId }
                                 else items.map { if (it.inboxItemId == item.inboxItemId) it.copy(actionable = false, state = "RESOLVED") else it }

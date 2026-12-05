@@ -93,6 +93,9 @@ private fun SupplierClaimJournalSource(
 
 @Composable
 private fun deskKind(kind:String):String=when(kind) {
+    "FIXED_ASSETS" -> hiltechText("الأصول الثابتة","Fixed assets")
+    "FIXED_ASSET_DEPRECIATION" -> hiltechText("إهلاك أصل ثابت","Fixed asset depreciation")
+    "FIXED_ASSET_DERECOGNITION" -> hiltechText("استبعاد أصل ثابت","Fixed asset derecognition")
     "AP" -> hiltechText("الموردون","Suppliers")
     "AR" -> hiltechText("العملاء","Customers")
     "SUPPLIER_PAYMENT_RETURN" -> hiltechText("رد البنك لدفعة مورد","Returned supplier bank payment")
@@ -166,7 +169,7 @@ private fun FinanceAccountingDesk(client:FinanceAccountingDeskApiClient,org:Stri
                 if(periods!=null)stockCost=client.stockCostCoverage(org,offset,installation)
             } else if(tab=="STOCK_VALUATION") {
                 if(periods!=null)stockValuation=client.currentStockValuation(org,offset,installation)
-            } else exposure=client.exposure(org,tab,offset,installation)
+            } else if(tab!="FIXED_ASSETS") exposure=client.exposure(org,tab,offset,installation)
         } catch (cancelled:CancellationException) { throw cancelled }
         catch (_:Exception) { error=true }
         finally { loading=false }
@@ -178,15 +181,19 @@ private fun FinanceAccountingDesk(client:FinanceAccountingDeskApiClient,org:Stri
             hiltechText("من القيود المسجلة إلى المستحقات الفعلية، دون خلط العملات أو افتراض حركة نقدية.",
                 "From posted journals to recorded obligations, without mixing currencies or inferring cash movement."))
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-            val tabs=listOf("AP","AR")+(if(periods!=null) listOf("BALANCES","LEDGER","PERIOD_READINESS","STOCK_COST","STOCK_VALUATION") else emptyList())
+            val tabs=listOf("AP","AR")+(if(periods!=null) listOf("BALANCES","LEDGER","PERIOD_READINESS","STOCK_COST","STOCK_VALUATION") else emptyList())+
+                (if(periods!=null && supplierClaims!=null && newOperationId!=null) listOf("FIXED_ASSETS") else emptyList())
             tabs.forEach { item ->
                 FilterChip(selected=tab==item,onClick={
                     if(tab!=item) { tab=item; offset=0; exposure=null; ledger=null; balances=null; stockCost=null; stockValuation=null; loading=true }
                 },label={Text(deskKind(item))})
             }
         }
-        TextButton(onClick={offset=0;exposure=null;ledger=null;balances=null;stockCost=null;stockValuation=null;loading=true;revision++},enabled=!loading) {
+        if(tab!="FIXED_ASSETS") TextButton(onClick={offset=0;exposure=null;ledger=null;balances=null;stockCost=null;stockValuation=null;loading=true;revision++},enabled=!loading) {
             Text(hiltechText("تحديث من المصدر","Refresh from source"))
+        }
+        if(tab=="FIXED_ASSETS" && supplierClaims!=null && newOperationId!=null) {
+            FixedAssetAccountingSection(supplierClaims,org,installation,newOperationId,onReauthenticate)
         }
         if(tab=="LEDGER"||tab=="BALANCES"||tab=="PERIOD_READINESS") {
             periods?.let { list ->
@@ -256,6 +263,10 @@ private fun FinanceAccountingDesk(client:FinanceAccountingDeskApiClient,org:Stri
                             journal.approvalId?.let { HiltechKeyValue(hiltechText("مرجع الاعتماد", "Approval ID"), it) }
                             if (supplierClaims!=null && journal.sourceId!=null && journal.kind in supplierClaimDeskKinds) {
                                 key(journal.id) { SupplierClaimJournalSource(supplierClaims,org,installation,journal.sourceId,journal.id) }
+                            }
+                            if (supplierClaims!=null && journal.sourceId!=null &&
+                                journal.kind in setOf("FIXED_ASSET_DEPRECIATION","FIXED_ASSET_DERECOGNITION")) {
+                                key(journal.id) { FixedAssetJournalSource(supplierClaims,org,installation,journal.sourceId,journal.id) }
                             }
                         }
                     }

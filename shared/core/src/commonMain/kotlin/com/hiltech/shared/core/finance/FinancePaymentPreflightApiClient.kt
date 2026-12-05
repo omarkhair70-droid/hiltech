@@ -3,6 +3,7 @@
 import com.hiltech.shared.core.network.HiltechApiClient
 import com.hiltech.shared.core.network.HiltechRequestOptions
 import io.ktor.http.HttpMethod
+import io.ktor.http.encodeURLQueryComponent
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
@@ -195,6 +196,28 @@ class FinancePaymentPreflightApiClient(
         api.request(HttpMethod.Post,"/v1/finance/organizations/${uuid(org)}/supplier-bank-returns$suffix",
             options=HiltechRequestOptions(installationId=device,idempotencyKey=uuid(operation)),requestBody=body,
             decode={json.decodeFromString(SupplierBankReturnDto.serializer(),it)})
+
+    internal suspend fun fixedAssets(org: String, assetSearch: String, sourceSearch: String, device: String): AssetAccountingPageDto =
+        api.request(HttpMethod.Get, "/v1/finance/organizations/${uuid(org)}/fixed-asset-accounting" +
+            "?q=${assetSearch.encodeURLQueryComponent()}&source=${sourceSearch.encodeURLQueryComponent()}",
+            options=HiltechRequestOptions(installationId=device),
+            decode={json.decodeFromString(AssetAccountingPageDto.serializer(),it)})
+
+    internal suspend fun prepareFixedAsset(org: String, input: AssetAccountingDraftDto, device: String): AssetAccountingRowDto =
+        fixedAssetCommand(org,"",input.operationId,json.encodeToString(AssetAccountingDraftDto.serializer(),input),device)
+
+    internal suspend fun postFixedAsset(org: String, id: String, operation: String, device: String): AssetAccountingRowDto =
+        fixedAssetCommand(org,"/${uuid(id)}/post",operation,json.encodeToString(PostFixedAssetDto.serializer(),PostFixedAssetDto(operation)),device)
+
+    internal suspend fun postedFixedAsset(org: String, proposal: String, device: String): AssetAccountingRowDto =
+        api.request(HttpMethod.Get,"/v1/finance/organizations/${uuid(org)}/fixed-asset-accounting/${uuid(proposal)}",
+            options=HiltechRequestOptions(installationId=device),
+            decode={json.decodeFromString(AssetAccountingRowDto.serializer(),it)})
+
+    private suspend fun fixedAssetCommand(org: String, suffix: String, operation: String, body: String, device: String): AssetAccountingRowDto =
+        api.request(HttpMethod.Post,"/v1/finance/organizations/${uuid(org)}/fixed-asset-accounting$suffix",
+            options=HiltechRequestOptions(installationId=device,idempotencyKey=uuid(operation)),requestBody=body,
+            decode={json.decodeFromString(AssetAccountingRowDto.serializer(),it)})
 
     suspend fun readiness(orgId: String, installationId: String):
         FinancePaymentPreflightReportDto = api.request(
