@@ -328,7 +328,14 @@ jobs:
             --tests com.hiltech.server.administration.CompanyResponsibilityPostgresContractTest \
             --tests com.hiltech.server.operationalaccess.OperationalAuthorityPostgresContractTest \
             --tests com.hiltech.server.companysettings.PurchaseOrderNumberingPostgresContractTest \
+            --tests com.hiltech.server.companysettings.FinanceConfigurationPostgresContractTest \
             --tests com.hiltech.server.finance.FinanceCashboxOpeningPostgresContractTest \
+            --tests com.hiltech.server.finance.SupplierClaimPostgresContractTest \
+            --tests com.hiltech.server.finance.AssetAccountingPostgresContractTest \
+            --tests com.hiltech.server.finance.SupplierCreditAdjustmentPostgresContractTest \
+            --tests com.hiltech.server.finance.FinanceMixedBankCashPostgresContractTest \
+            --tests com.hiltech.server.finance.FinanceProjectSourceReportPostgresContractTest \
+            --tests com.hiltech.server.finance.FinanceRenewalBillingPostgresContractTest \
             --tests com.hiltech.server.procurement.PurchaseOrderReviewPostgresContractTest \
             --tests com.hiltech.server.procurement.SupplierTechnicalPostgresContractTest \
             --tests com.hiltech.server.administration.CompanyReviewPolicyMaintenancePostgresTest \
@@ -351,6 +358,8 @@ jobs:
               "com.hiltech.server.administration.CompanyResponsibilityPostgresContractTest": 9,
               "com.hiltech.server.operationalaccess.OperationalAuthorityPostgresContractTest": 6,
               "com.hiltech.server.companysettings.PurchaseOrderNumberingPostgresContractTest": 5,
+              "com.hiltech.server.finance.SupplierClaimPostgresContractTest": 1,
+              "com.hiltech.server.finance.SupplierCreditAdjustmentPostgresContractTest": 1,
               "com.hiltech.server.finance.FinanceCashboxOpeningPostgresContractTest": 9,
               "com.hiltech.server.procurement.PurchaseOrderReviewPostgresContractTest": 1,
               "com.hiltech.server.procurement.SupplierTechnicalPostgresContractTest": 4,

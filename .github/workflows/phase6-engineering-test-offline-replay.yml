@@ -54,14 +54,15 @@ jobs:
           grep -q '"local_engineering_test_intent"'             shared/core/schemas/com.hiltech.shared.core.local.HiltechLocalDatabase/4.json
           grep -q 'ROOM_SCHEMA_VERSION = 4'             shared/core/src/commonMain/kotlin/com/hiltech/shared/core/local/OfflineSchemaContract.kt
 
-      - name: Compile Android with engineering tests enabled
+      - name: Compile Android field engineering workspace
         run: |
-          ./gradlew :apps:androidApp:compileDebugKotlin             -Philtech.engineeringTestsEnabled=true             -Philtech.assignedAssetLookupEnabled=true             --no-configuration-cache --console=plain
+          ./gradlew :apps:androidApp:compileDebugKotlin --no-configuration-cache --console=plain
 
-      - name: Verify rollout defaults remain OFF
+      - name: Verify server availability and incident overrides
         run: |
-          grep -Fq 'enabled: ${HILTECH_FIELD_ENGINEERING_TESTS_ENABLED:false}'             server/application/src/main/resources/application.yml
-          grep -A2 'gradleProperty("hiltech.engineeringTestsEnabled")'             apps/androidApp/build.gradle.kts | grep -Fq '.getOrElse("false") == "true"'
+          ./gradlew :server:application:test \
+            --tests com.hiltech.server.OperationsProfileTest \
+            --no-configuration-cache --console=plain
 
       - name: Verify clean patch formatting
         run: git diff --check HEAD^ HEAD

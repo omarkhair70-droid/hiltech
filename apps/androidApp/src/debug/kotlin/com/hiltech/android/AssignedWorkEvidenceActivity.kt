@@ -223,7 +223,10 @@ class AssignedWorkEvidenceActivity :
                         expiresAtEpochMs = now + 600_000,
                     ),
                 )
-                store.saveVerifiedFieldIdentity(identity, app.installationId)
+                store.saveVerifiedFieldIdentity(identity, app.installationId, "phase6-debug-prior-session-token")
+                check(store.loadVerifiedOfflineFieldIdentity(app.installationId) == null)
+                store.saveVerifiedFieldIdentity(identity, app.installationId, "phase6-debug-offline-token")
+                check(store.loadVerifiedOfflineFieldIdentity(app.installationId) == identity.identityId)
                 app.fieldOfflineReadCache.saveToday(identity.identityId, listOf(todayItem(actionable = true)))
                 app.fieldOfflineReadCache.saveBundle(identity.identityId, jobBundle())
             }
@@ -252,7 +255,9 @@ class AssignedWorkEvidenceActivity :
             )
             val existing = if (mode == "field-command-persisted") {
                 runBlocking {
-                    app.fieldExecutionQueue.outstanding(fixtureIdentity().identityId, WORK_ORDER_ID)
+                    app.fieldExecutionQueue.outstanding(
+                        fixtureIdentity().identityId, app.installationId, WORK_ORDER_ID,
+                    )
                 }
             } else null
             val initial = fixtureState("detail").copy(

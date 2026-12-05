@@ -43,6 +43,50 @@ import com.hiltech.shared.core.procurement.PurchaseOrderReviewApiClient
 import com.hiltech.shared.core.procurement.PurchaseOrderReviewWorkspace
 import com.hiltech.shared.core.procurement.PurchaseReviewCompletedDto
 import com.hiltech.shared.core.procurement.purchaseReviewState
+import com.hiltech.shared.core.finance.FinanceFinancingReviewApiClient
+import com.hiltech.shared.core.finance.FinanceFinancingReviewSection
+import com.hiltech.shared.core.finance.FinanceAccountingDeskApiClient
+import com.hiltech.shared.core.finance.FINANCE_PERIOD_CLOSE_REVIEW_SUBJECT
+import com.hiltech.shared.core.finance.FinanceGlPeriodCloseApiClient
+import com.hiltech.shared.core.finance.FinanceGlPeriodCloseReviewSection
+import com.hiltech.shared.core.projects.ProjectProgressCertificateReview
+import com.hiltech.shared.core.projects.PROJECT_VARIATION_REVIEW
+import com.hiltech.shared.core.projects.ProjectVariationReview
+import com.hiltech.shared.core.payroll.PAYROLL_FINAL_PAY_SCOPE_SUBJECT
+import com.hiltech.shared.core.payroll.PayrollFinalPayScopeReview
+import com.hiltech.shared.core.warehouse.ASSET_RETIREMENT_REVIEW
+import com.hiltech.shared.core.warehouse.AssetRetirementReview
+import com.hiltech.shared.core.warehouse.SUPPLIER_RETURN_REVIEW
+import com.hiltech.shared.core.warehouse.SupplierReturnClaimReview
+import com.hiltech.shared.core.finance.SUPPLIER_PAYMENT_REVIEW
+import com.hiltech.shared.core.finance.SupplierPaymentReview
+import com.hiltech.shared.core.finance.SUPPLIER_CREDIT_ADJUSTMENT_REVIEW
+import com.hiltech.shared.core.finance.SupplierCreditAdjustmentReview
+import com.hiltech.shared.core.finance.SUPPLIER_COMMERCIAL_CLAIM_REVIEW
+import com.hiltech.shared.core.finance.SupplierClaimReview
+import com.hiltech.shared.core.finance.FIXED_ASSET_ACCOUNTING_REVIEW
+import com.hiltech.shared.core.finance.FixedAssetAccountingReview
+import com.hiltech.shared.core.finance.AssetCertificationReview
+import com.hiltech.shared.core.finance.RENEWAL_BILLING_SUBJECT
+import com.hiltech.shared.core.finance.RenewalBillingApproval
+import com.hiltech.shared.core.finance.CONTRACT_TERMINATION_SUBJECT
+import com.hiltech.shared.core.finance.ContractTerminationApproval
+import com.hiltech.shared.core.finance.PROJECT_RETENTION_SUBJECT
+import com.hiltech.shared.core.finance.ProjectRetentionApproval
+import com.hiltech.shared.core.finance.ASSET_CERTIFICATION_REVIEW
+import com.hiltech.shared.core.finance.SUPPLIER_CREDIT_REVIEW
+import com.hiltech.shared.core.finance.SUPPLIER_BANK_RETURN_REVIEW
+import com.hiltech.shared.core.finance.SupplierBankReturnReview
+import com.hiltech.shared.core.finance.SupplierCreditReview
+import com.hiltech.shared.core.projects.PROJECT_PROGRESS_REVIEW
+import com.hiltech.shared.core.service.ContractSlaReview
+import com.hiltech.shared.core.service.CONTRACT_SLA_REVIEW
+import com.hiltech.shared.core.service.PREVENTIVE_REVIEW
+import com.hiltech.shared.core.service.PREVENTIVE_CANCELLATION_REVIEW
+import com.hiltech.shared.core.service.PreventiveScheduleReview
+import com.hiltech.shared.core.finance.StockConsumptionReviewSection
+import com.hiltech.shared.core.finance.StocktakeJournalReviewSection
+import com.hiltech.shared.core.finance.FinancingReviewCompletedDto
 import com.hiltech.shared.core.design.hiltechDateText
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -55,7 +99,14 @@ private data class InboxDetail(
     val item: InboxItemDto,
     val approval: ApprovalRequestDto?,
     val purchaseReceipt: PurchaseReviewCompletedDto? = null,
+    val financingReceipt: FinancingReviewCompletedDto? = null,
 )
+
+data class InboxApprovalLink(val inboxItemId: String, val approvalRequestId: String)
+
+internal fun inboxApprovalLinkMatches(item: InboxItemDto, link: InboxApprovalLink): Boolean =
+    item.inboxItemId == link.inboxItemId && item.sourceType == "APPROVAL_REQUEST" &&
+        item.actionKey == "DECIDE_APPROVAL" && item.sourceId == link.approvalRequestId
 
 @Composable
 fun InboxWorkspace(
@@ -66,17 +117,23 @@ fun InboxWorkspace(
     newOperationId: () -> String,
     purchaseReviews: PurchaseOrderReviewApiClient? = null,
     onReauthenticate: () -> Unit = {},
-) = key(sessionScope, installationId) {
+    financingReviews: FinanceFinancingReviewApiClient? = null,
+    exportFinancingDocument: (suspend (String,String,ByteArray,String)->Boolean)? = null,
+    stockConsumptionReviews:FinanceAccountingDeskApiClient?=null,
+    periodCloseReviews: FinanceGlPeriodCloseApiClient? = null,
+    approvalLink: InboxApprovalLink? = null,
+    onExitApproval: () -> Unit = {},
+) = key(sessionScope, installationId, approvalLink) {
     val jobs = rememberCoroutineScope()
     val colors = LocalHiltechOperationalColors.current
     var query by remember { mutableStateOf("") }
     var filter by remember { mutableStateOf(InboxFilter.Attention) }
     var items by remember { mutableStateOf<List<InboxItemDto>>(emptyList()) }
     var nextCursor by remember { mutableStateOf<String?>(null) }
-    var selectedId by remember { mutableStateOf<String?>(null) }
+    var selectedId by remember { mutableStateOf(approvalLink?.inboxItemId) }
     var detail by remember { mutableStateOf<InboxDetail?>(null) }
     var revision by remember { mutableIntStateOf(0) }
-    var listing by remember { mutableStateOf(true) }
+    var listing by remember { mutableStateOf(approvalLink == null) }
     var opening by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
     var listError by remember { mutableStateOf<String?>(null) }
@@ -90,6 +147,7 @@ fun InboxWorkspace(
     }
 
     LaunchedEffect(filter, revision) {
+        if (approvalLink != null) return@LaunchedEffect
         listing = true
         items = emptyList()
         nextCursor = null
@@ -115,7 +173,9 @@ fun InboxWorkspace(
         opening = true
         try {
             val item = inbox.one(id, installationId)
-            if (item.inboxItemId != id) error("Inbox source mismatch")
+            if (item.inboxItemId != id || (approvalLink != null && !inboxApprovalLinkMatches(item, approvalLink))) {
+                error("Inbox source mismatch")
+            }
             val approval = if (item.sourceType == "APPROVAL_REQUEST") {
                 try {
                     approvals.one(item.sourceId, installationId).takeIf { it.approvalRequestId == item.sourceId }
@@ -130,7 +190,11 @@ fun InboxWorkspace(
                 catch (cancelled: CancellationException) { throw cancelled }
                 catch (_: Exception) { null }
             } else null
-            detail = InboxDetail(item, approval, purchaseReceipt)
+            val financingReceipt=if(approval==null&&purchaseReceipt==null&&item.sourceType=="APPROVAL_REQUEST"&&financingReviews!=null){
+                try{financingReviews.completed(item.sourceId,installationId)}
+                catch(cancelled:CancellationException){throw cancelled}catch(_:Exception){null}
+            }else null
+            detail = InboxDetail(item, approval, purchaseReceipt,financingReceipt)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
@@ -223,7 +287,12 @@ fun InboxWorkspace(
 
     val detailPane: @Composable () -> Unit = {
         HiltechPanel(Modifier.fillMaxWidth()) {
-            TextButton(enabled = !saving, onClick = { selectedId = null }) { Text(hiltechText("العودة إلى الوارد", "Back to inbox")) }
+            TextButton(enabled = !saving, onClick = {
+                if (approvalLink != null) onExitApproval() else selectedId = null
+            }) {
+                Text(if (approvalLink != null) hiltechText("الرجوع للإدارة", "Back to executive home")
+                    else hiltechText("العودة إلى الوارد", "Back to inbox"))
+            }
             if (opening) CircularProgressIndicator()
             detailError?.let { Text(inboxErrorLabel(it), color = MaterialTheme.colorScheme.error) }
             detail?.takeIf { it.item.inboxItemId == selectedId }?.let { entry ->
@@ -238,6 +307,13 @@ fun InboxWorkspace(
                     if (item.actionable) HiltechStateTone.ATTENTION else HiltechStateTone.NEUTRAL,
                 )
                 item.safeSummary?.takeIf(String::isNotBlank)?.let { Text(it) }
+                if (item.sourceType == SLA_ESCALATION_SOURCE) {
+                    InboxSlaEscalation(inbox, item, installationId, newOperationId) {
+                        detail = entry.copy(item = item.copy(actionable = false, state = "RESOLVED"))
+                        items = if (filter == InboxFilter.Attention) items.filterNot { it.inboxItemId == item.inboxItemId }
+                            else items.map { if (it.inboxItemId == item.inboxItemId) it.copy(actionable = false, state = "RESOLVED") else it }
+                    }
+                }
                 entry.approval?.let { approval ->
                     if (approval.subjectType == "PROCUREMENT_PO_CANDIDATE") {
                         if (purchaseReviews == null) Text(hiltechText("مراجعة المشتريات غير متاحة حاليًا في هذه الجلسة. حدّث الاتصال أو راجع مسؤول النظام.",
@@ -252,6 +328,139 @@ fun InboxWorkspace(
                                     else items.map { if (it.inboxItemId == item.inboxItemId) it.copy(actionable = false, state = "RESOLVED") else it }
                             },
                         )
+                    } else if(approval.subjectType=="FINANCE_STOCKTAKE_POSTING"){
+                        if(stockConsumptionReviews==null)Text(hiltechText("مراجعة قيد الجرد غير متاحة في هذه الجلسة.","Stocktake journal review is unavailable in this session."))
+                        else StocktakeJournalReviewSection(stockConsumptionReviews,approvals,approval,installationId,newOperationId,exportFinancingDocument,onReauthenticate){state->
+                            detail=entry.copy(item=item.copy(actionable=false,state="RESOLVED"),approval=approval.copy(state=state))
+                            items=if(filter==InboxFilter.Attention)items.filterNot{it.inboxItemId==item.inboxItemId}
+                                else items.map{if(it.inboxItemId==item.inboxItemId)it.copy(actionable=false,state="RESOLVED")else it}
+                        }
+                    } else if(approval.subjectType=="FINANCE_STOCK_CONSUMPTION"&&stockConsumptionReviews!=null){
+                        StockConsumptionReviewSection(stockConsumptionReviews,approvals,approval,installationId,newOperationId,onReauthenticate){state->
+                            detail=entry.copy(item=item.copy(actionable=false,state="RESOLVED"),approval=approval.copy(state=state))
+                            items=if(filter==InboxFilter.Attention)items.filterNot{it.inboxItemId==item.inboxItemId}
+                                else items.map{if(it.inboxItemId==item.inboxItemId)it.copy(actionable=false,state="RESOLVED")else it}
+                        }
+                    } else if(approval.subjectType=="FINANCE_FINANCING_RECEIPT"&&financingReviews!=null&&exportFinancingDocument!=null){
+                        FinanceFinancingReviewSection(financingReviews,approvals,approval,installationId,newOperationId,exportFinancingDocument,onReauthenticate){state->
+                            detail=entry.copy(item=item.copy(actionable=false,state="RESOLVED"),approval=approval.copy(state=state))
+                            items=if(filter==InboxFilter.Attention)items.filterNot{it.inboxItemId==item.inboxItemId}
+                                else items.map{if(it.inboxItemId==item.inboxItemId)it.copy(actionable=false,state="RESOLVED")else it}
+                        }
+                    } else if (approval.subjectType == PAYROLL_FINAL_PAY_SCOPE_SUBJECT && item.actionable) {
+                        PayrollFinalPayScopeReview(approvals, approval, installationId, newOperationId, onReauthenticate) { state ->
+                            detail = entry.copy(item = item.copy(actionable = false, state = "RESOLVED"), approval = approval.copy(state = state))
+                            items = if (filter == InboxFilter.Attention) items.filterNot { it.inboxItemId == item.inboxItemId }
+                                else items.map { if (it.inboxItemId == item.inboxItemId) it.copy(actionable = false, state = "RESOLVED") else it }
+                        }
+                    } else if (approval.subjectType == SUPPLIER_BANK_RETURN_REVIEW && item.actionable) {
+                        SupplierBankReturnReview(approvals,approval,installationId,newOperationId,onReauthenticate) { state ->
+                            detail = entry.copy(item = item.copy(actionable = false, state = "RESOLVED"), approval = approval.copy(state = state))
+                            items = if (filter == InboxFilter.Attention) items.filterNot { it.inboxItemId == item.inboxItemId }
+                                else items.map { if (it.inboxItemId == item.inboxItemId) it.copy(actionable = false, state = "RESOLVED") else it }
+                        }
+                    } else if (approval.subjectType == SUPPLIER_CREDIT_ADJUSTMENT_REVIEW && item.actionable) {
+                        SupplierCreditAdjustmentReview(approvals, approval, installationId, newOperationId, onReauthenticate) { state ->
+                            detail = entry.copy(item = item.copy(actionable = false, state = "RESOLVED"), approval = approval.copy(state = state))
+                            items = if (filter == InboxFilter.Attention) items.filterNot { it.inboxItemId == item.inboxItemId }
+                                else items.map { if (it.inboxItemId == item.inboxItemId) it.copy(actionable = false, state = "RESOLVED") else it }
+                        }
+                    } else if (approval.subjectType == FIXED_ASSET_ACCOUNTING_REVIEW && item.actionable) {
+                        FixedAssetAccountingReview(approvals, approval, installationId, newOperationId, onReauthenticate) { state ->
+                            detail = entry.copy(item = item.copy(actionable = false, state = "RESOLVED"), approval = approval.copy(state = state))
+                            items = if (filter == InboxFilter.Attention) items.filterNot { it.inboxItemId == item.inboxItemId }
+                                else items.map { if (it.inboxItemId == item.inboxItemId) it.copy(actionable = false, state = "RESOLVED") else it }
+                        }
+                    } else if (approval.subjectType == PROJECT_RETENTION_SUBJECT && item.actionable) {
+                        ProjectRetentionApproval(approvals,approval,installationId,newOperationId,onReauthenticate) { state ->
+                            detail = entry.copy(item = item.copy(actionable = false, state = "RESOLVED"), approval = approval.copy(state = state))
+                            items = if (filter == InboxFilter.Attention) items.filterNot { it.inboxItemId == item.inboxItemId }
+                                else items.map { if (it.inboxItemId == item.inboxItemId) it.copy(actionable = false, state = "RESOLVED") else it }
+                        }
+                    } else if (approval.subjectType == CONTRACT_TERMINATION_SUBJECT && item.actionable) {
+                        ContractTerminationApproval(approvals,approval,installationId,newOperationId,onReauthenticate) { state ->
+                            detail = entry.copy(item = item.copy(actionable = false, state = "RESOLVED"), approval = approval.copy(state = state))
+                            items = if (filter == InboxFilter.Attention) items.filterNot { it.inboxItemId == item.inboxItemId }
+                                else items.map { if (it.inboxItemId == item.inboxItemId) it.copy(actionable = false, state = "RESOLVED") else it }
+                        }
+                    } else if (approval.subjectType == RENEWAL_BILLING_SUBJECT && item.actionable) {
+                        RenewalBillingApproval(approvals,approval,installationId,newOperationId,onReauthenticate) { state ->
+                            detail = entry.copy(item = item.copy(actionable = false, state = "RESOLVED"), approval = approval.copy(state = state))
+                            items = if (filter == InboxFilter.Attention) items.filterNot { it.inboxItemId == item.inboxItemId }
+                                else items.map { if (it.inboxItemId == item.inboxItemId) it.copy(actionable = false, state = "RESOLVED") else it }
+                        }
+                    } else if (approval.subjectType == ASSET_CERTIFICATION_REVIEW && item.actionable) {
+                        AssetCertificationReview(approvals,approval,installationId,newOperationId,onReauthenticate) { state ->
+                            detail = entry.copy(item = item.copy(actionable = false, state = "RESOLVED"), approval = approval.copy(state = state))
+                            items = if (filter == InboxFilter.Attention) items.filterNot { it.inboxItemId == item.inboxItemId }
+                                else items.map { if (it.inboxItemId == item.inboxItemId) it.copy(actionable = false, state = "RESOLVED") else it }
+                        }
+                    } else if (approval.subjectType == SUPPLIER_COMMERCIAL_CLAIM_REVIEW && item.actionable) {
+                        SupplierClaimReview(approvals, approval, installationId, newOperationId, onReauthenticate) { state ->
+                            detail = entry.copy(item = item.copy(actionable = false, state = "RESOLVED"), approval = approval.copy(state = state))
+                            items = if (filter == InboxFilter.Attention) items.filterNot { it.inboxItemId == item.inboxItemId }
+                                else items.map { if (it.inboxItemId == item.inboxItemId) it.copy(actionable = false, state = "RESOLVED") else it }
+                        }
+                    } else if (approval.subjectType == SUPPLIER_CREDIT_REVIEW && item.actionable) {
+                        SupplierCreditReview(approvals, approval, installationId, newOperationId, onReauthenticate) { state ->
+                            detail = entry.copy(item = item.copy(actionable = false, state = "RESOLVED"), approval = approval.copy(state = state))
+                            items = if (filter == InboxFilter.Attention) items.filterNot { it.inboxItemId == item.inboxItemId }
+                                else items.map { if (it.inboxItemId == item.inboxItemId) it.copy(actionable = false, state = "RESOLVED") else it }
+                        }
+                    } else if (approval.subjectType == SUPPLIER_PAYMENT_REVIEW && item.actionable) {
+                        SupplierPaymentReview(approvals, approval, installationId, newOperationId, onReauthenticate) { state ->
+                            detail = entry.copy(item = item.copy(actionable = false, state = "RESOLVED"), approval = approval.copy(state = state))
+                            items = if (filter == InboxFilter.Attention) items.filterNot { it.inboxItemId == item.inboxItemId }
+                                else items.map { if (it.inboxItemId == item.inboxItemId) it.copy(actionable = false, state = "RESOLVED") else it }
+                        }
+                    } else if (approval.subjectType == SUPPLIER_RETURN_REVIEW && item.actionable) {
+                        SupplierReturnClaimReview(approvals, approval, installationId, newOperationId, onReauthenticate) { state ->
+                            detail = entry.copy(item = item.copy(actionable = false, state = "RESOLVED"), approval = approval.copy(state = state))
+                            items = if (filter == InboxFilter.Attention) items.filterNot { it.inboxItemId == item.inboxItemId }
+                                else items.map { if (it.inboxItemId == item.inboxItemId) it.copy(actionable = false, state = "RESOLVED") else it }
+                        }
+                    } else if (approval.subjectType == ASSET_RETIREMENT_REVIEW && item.actionable) {
+                        AssetRetirementReview(approvals, approval, installationId, newOperationId, onReauthenticate) { state ->
+                            detail = entry.copy(item = item.copy(actionable = false, state = "RESOLVED"), approval = approval.copy(state = state))
+                            items = if (filter == InboxFilter.Attention) items.filterNot { it.inboxItemId == item.inboxItemId }
+                                else items.map { if (it.inboxItemId == item.inboxItemId) it.copy(actionable = false, state = "RESOLVED") else it }
+                        }
+                    } else if (approval.subjectType == PROJECT_VARIATION_REVIEW && item.actionable) {
+                        ProjectVariationReview(approvals, approval, installationId, newOperationId, onReauthenticate) { state ->
+                            detail = entry.copy(item = item.copy(actionable = false, state = "RESOLVED"), approval = approval.copy(state = state))
+                            items = if (filter == InboxFilter.Attention) items.filterNot { it.inboxItemId == item.inboxItemId }
+                                else items.map { if (it.inboxItemId == item.inboxItemId) it.copy(actionable = false, state = "RESOLVED") else it }
+                        }
+                    } else if (approval.subjectType in setOf(PREVENTIVE_REVIEW, PREVENTIVE_CANCELLATION_REVIEW) && item.actionable) {
+                        PreventiveScheduleReview(approvals, approval, installationId, newOperationId, onReauthenticate) { state ->
+                            detail = entry.copy(item = item.copy(actionable = false, state = "RESOLVED"), approval = approval.copy(state = state))
+                            items = if (filter == InboxFilter.Attention) items.filterNot { it.inboxItemId == item.inboxItemId }
+                                else items.map { if (it.inboxItemId == item.inboxItemId) it.copy(actionable = false, state = "RESOLVED") else it }
+                        }
+                    } else if (approval.subjectType == CONTRACT_SLA_REVIEW && item.actionable) {
+                        ContractSlaReview(approvals,approval,installationId,newOperationId,onReauthenticate) { state ->
+                            detail = entry.copy(item=item.copy(actionable=false,state="RESOLVED"),approval=approval.copy(state=state))
+                            items = if(filter==InboxFilter.Attention) items.filterNot { it.inboxItemId==item.inboxItemId }
+                                else items.map { if(it.inboxItemId==item.inboxItemId) it.copy(actionable=false,state="RESOLVED") else it }
+                        }
+                    } else if (approval.subjectType == PROJECT_PROGRESS_REVIEW && item.actionable) {
+                        ProjectProgressCertificateReview(approvals,approval,installationId,newOperationId,onReauthenticate) { state ->
+                            detail = entry.copy(item = item.copy(actionable = false, state = "RESOLVED"), approval = approval.copy(state = state))
+                            items = if (filter == InboxFilter.Attention) items.filterNot { it.inboxItemId == item.inboxItemId }
+                                else items.map { if (it.inboxItemId == item.inboxItemId) it.copy(actionable = false, state = "RESOLVED") else it }
+                        }
+                    } else if (approval.subjectType == FINANCE_PERIOD_CLOSE_REVIEW_SUBJECT && item.actionable) {
+                        if (periodCloseReviews == null) {
+                            Text(hiltechText("مراجعة إقفال الفترة غير متاحة في هذه الجلسة.", "Period close review is unavailable in this session."))
+                        } else {
+                            FinanceGlPeriodCloseReviewSection(periodCloseReviews, approvals, approval, installationId,
+                                newOperationId, onReauthenticate) { state ->
+                                detail = entry.copy(item = item.copy(actionable = false, state = "RESOLVED"),
+                                    approval = approval.copy(state = state))
+                                items = if (filter == InboxFilter.Attention) items.filterNot { it.inboxItemId == item.inboxItemId }
+                                    else items.map { if (it.inboxItemId == item.inboxItemId) it.copy(actionable = false, state = "RESOLVED") else it }
+                            }
+                        }
                     } else {
                         Text(humanizeInboxCode(approval.subjectType), style = MaterialTheme.typography.titleMedium)
                         HiltechKeyValue(hiltechText("حالة الموافقة", "Approval status"), humanizeInboxCode(approval.state))
@@ -268,7 +477,13 @@ fun InboxWorkspace(
                         "أُغلقت المراجعة القديمة في السجل، ولم تُسجّل موافقة على المقترح.", "The outdated review was closed in the record; no proposal approval was recorded."))
                     HiltechKeyValue(hiltechText("تاريخ الإغلاق", "Completed on"), hiltechDateText(recorded.completedAt.take(10)))
                 }
-                if (item.sourceType == "APPROVAL_REQUEST" && entry.approval == null && entry.purchaseReceipt == null) {
+                entry.financingReceipt?.let{recorded->
+                    HiltechStateTag(if(recorded.state=="APPROVED")hiltechText("استلام التمويل معتمد","Financing receipt approved")
+                        else hiltechText("قرار التمويل مسجل","Financing decision recorded"),HiltechStateTone.CURRENT)
+                    HiltechKeyValue(hiltechText("القرار","Decision"),humanizeInboxCode(recorded.state))
+                    HiltechKeyValue(hiltechText("تاريخ القرار","Decision date"),hiltechDateText(recorded.completedAt.take(10)))
+                }
+                if (item.sourceType == "APPROVAL_REQUEST" && entry.approval == null && entry.purchaseReceipt == null && entry.financingReceipt==null) {
                     Text(hiltechText("تفاصيل الموافقة غير متاحة في هذه الجلسة.", "The approval details are unavailable for this session."))
                 }
                 OutlinedButton(enabled = !saving && !opening, onClick = {
@@ -305,7 +520,9 @@ fun InboxWorkspace(
         TextButton(enabled = !saving && !listing && !opening, onClick = { revision += 1 }) { Text(hiltechText("تحديث", "Refresh")) }
     }
     BoxWithConstraints(Modifier.fillMaxWidth()) {
-        if (maxWidth < 720.dp) {
+        if (approvalLink != null) {
+            detailPane()
+        } else if (maxWidth < 720.dp) {
             if (selectedId == null) listPane() else detailPane()
         } else {
             Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -325,6 +542,8 @@ fun InboxWorkspace(
 @Composable
 private fun inboxTitle(item: InboxItemDto): String = when (item.safeTitleCode) {
     "APPROVAL_DECISION_REQUIRED" -> hiltechText("طلب موافقة", "Approval request")
+    "SLA_RESPONSE_ESCALATED" -> hiltechText("تصعيد تأخر الرد التعاقدي", "Contractual response escalation")
+    "SLA_RESOLUTION_ESCALATED" -> hiltechText("تصعيد تأخر الحل التعاقدي", "Contractual resolution escalation")
     else -> humanizeInboxCode(item.safeTitleCode)
 }
 

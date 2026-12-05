@@ -240,7 +240,7 @@ class KtorPendingCommandTransportTest {
     }
 
     @Test
-    fun missingAccessTokenFailsClosedBeforeNetwork() = runBlocking {
+    fun missingAccessTokenPausesReplayBeforeNetwork() = runBlocking {
         var networkCalled = false
         val engine = MockEngine {
             networkCalled = true
@@ -270,9 +270,10 @@ class KtorPendingCommandTransportTest {
         )
 
         assertEquals(
-            CommandTransportResult.Terminal(
+            CommandTransportResult.Retryable(
                 code = "REAUTH_REQUIRED",
                 correlationId = "corr-no-token",
+                retryAfterMs = 900_000L,
             ),
             result,
         )

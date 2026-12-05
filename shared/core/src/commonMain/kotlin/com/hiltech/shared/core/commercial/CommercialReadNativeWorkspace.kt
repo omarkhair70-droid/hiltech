@@ -29,6 +29,10 @@ import com.hiltech.shared.core.CommercialOpportunityTile
 import com.hiltech.shared.core.CommercialWorkbenchSection
 import com.hiltech.shared.core.CommercialWorkbenchState
 import com.hiltech.shared.core.NativeOperationalWorkspace
+import com.hiltech.shared.core.finance.FinanceProjectChoiceDto
+import com.hiltech.shared.core.finance.FinanceProjectSourceApiClient
+import com.hiltech.shared.core.finance.ProjectFinanceSources
+import com.hiltech.shared.core.network.HiltechApiException
 import kotlinx.coroutines.CancellationException
 
 /**
@@ -44,6 +48,8 @@ fun commercialReadNativeWorkspace(
     newOperationId: (() -> String)? = null,
     exportPdf: (suspend (String, ByteArray) -> Boolean)? = null,
     pickLogo: (suspend () -> ByteArray?)? = null,
+    projectFinance: FinanceProjectSourceApiClient? = null,
+    onReauthenticate: () -> Unit = {},
 ): NativeOperationalWorkspace = NativeOperationalWorkspace(
     id = "commercial-read",
     label = "المبيعات والمناقصات",
@@ -88,6 +94,26 @@ fun commercialReadNativeWorkspace(
         }
         var detail by remember(identityId, organizationId, installationId) {
             mutableStateOf<CommercialDealDetailDto?>(null)
+        }
+        var openFinance by remember(identityId, organizationId, installationId, selectedId) { mutableStateOf(false) }
+        val renewalProject = detail?.let { signedRenewalProject(it, selectedId) }
+        var financeVerified by remember(projectFinance, identityId, organizationId, installationId, renewalProject) {
+            mutableStateOf(false)
+        }
+        LaunchedEffect(projectFinance, identityId, organizationId, installationId, renewalProject) {
+            financeVerified = false
+            if (projectFinance != null && renewalProject != null) {
+                try {
+                    projectFinance.events(organizationId, renewalProject.id, 0, installationId, limit = 1)
+                    financeVerified = true
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: HiltechApiException) {
+                    // Finance authorizes its own source. Commercial remains usable when it declines.
+                } catch (_: IllegalStateException) {
+                    // A response that does not match the exact project cannot enable entry.
+                }
+            }
         }
         var refreshVersion by remember(identityId, organizationId, installationId) {
             mutableIntStateOf(0)
@@ -154,9 +180,6 @@ fun commercialReadNativeWorkspace(
                     catch (e: CancellationException) { throw e }
                     catch (_: Exception) { whatsappConnection = null }
                 } else showSettings = false
-                // An old source selection is invalid when the current list
-                // no longer authorizes/contains that opportunity.
-                if (selectedId !in items.map { it.id }) selectedId = null
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
@@ -169,7 +192,6 @@ fun commercialReadNativeWorkspace(
 
         LaunchedEffect(client, identityId, organizationId, installationId, selectedId, refreshVersion, items, capabilities) {
             val id = selectedId ?: return@LaunchedEffect
-            if (id !in items.map { it.id }) return@LaunchedEffect
             detailLoading = true
             detail = null
             customerQuote = null
@@ -371,6 +393,9 @@ fun commercialReadNativeWorkspace(
                         }
                     })
             }
+        } else if (openFinance && financeVerified && projectFinance != null && renewalProject != null) {
+            ProjectFinanceSources(projectFinance, organizationId, installationId, onReauthenticate,
+                initialProject = renewalProject, onBackToProject = { openFinance = false })
         } else if (selectedId == null) {
             Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
                 message?.let { Text(it) }
@@ -429,6 +454,9 @@ fun commercialReadNativeWorkspace(
                 OutlinedButton(enabled = !saving, onClick = { selectedId = null; detail = null }) {
                     Text(hiltechText("الرجوع إلى الفرص", "Back to opportunities"))
                 }
+                if (financeVerified && renewalProject != null) OutlinedButton(
+                    enabled = !saving && !detailLoading, onClick = { openFinance = true },
+                ) { Text(hiltechText("فتح السجل المالي لمشروع التجديد", "Open renewal project finance")) }
                 Box(Modifier.weight(1f)) {
                     CommercialDealWorkspaceSection(
                         state = CommercialDealWorkspaceState(
@@ -453,6 +481,16 @@ fun commercialReadNativeWorkspace(
                             defaultPaymentTerms = settings?.profile?.paymentTerms.orEmpty(),
                             defaultDeliveryTerms = settings?.profile?.deliveryTerms.orEmpty(),
                         ),
+                        onOpenLinkedOpportunity = { requested ->
+                            detail = null
+                            selectedId = requested
+                        },
+                        onCreateRenewal = { contract, title, date ->
+                            val opportunity = selectedId
+                            if (canWrite && opportunity != null) perform(listOf("renew", opportunity, contract, title, date)) { id ->
+                                client.createServiceRenewal(opportunity, CreateCommercialServiceRenewalDto(id, contract, title, date), installationId)
+                            }
+                        },
                         onRefresh = { refreshVersion++ },
                         onAction = { action -> perform(action) { coordinator.dispatch(action, it) } },
                         onPreviewQuote = { quoteId ->
@@ -556,3 +594,12 @@ fun commercialReadNativeWorkspace(
         }
     },
 )
+
+
+internal fun signedRenewalProject(deal: CommercialDealDetailDto, selectedId: String?): FinanceProjectChoiceDto? {
+    if (deal.opportunity.id != selectedId || deal.opportunity.state != "WON" || deal.renewedFrom.size != 1) return null
+    val handoff = deal.handoff.singleOrNull() ?: return null
+    val code = handoff.projectCode?.takeIf { it.isNotBlank() } ?: return null
+    val name = handoff.projectName?.takeIf { it.isNotBlank() } ?: return null
+    return if (handoff.contractState == "SIGNED") FinanceProjectChoiceDto(handoff.projectId, code, name) else null
+}

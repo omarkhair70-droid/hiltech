@@ -1132,6 +1132,17 @@ class OffboardingService(
 
                 val now = clock.instant()
 
+                if (command.clearanceType != OffboardingClearanceType.HR &&
+                    command.resolution != OffboardingClearanceState.EXCEPTION_ACCEPTED &&
+                    command.clearanceType in persistence.outstandingDomains(case.organizationId, case.employeeId, now)
+                ) {
+                    throw offboardingError(
+                        code = "OFFBOARDING_SOURCE_OBLIGATIONS_REMAIN",
+                        message = "Resolve the outstanding obligations in their owning workspace before confirming clearance.",
+                        status = HttpStatus.CONFLICT,
+                    )
+                }
+
                 if (
                     !persistence.resolveClearance(
                         caseId =
@@ -1269,6 +1280,9 @@ class OffboardingService(
                 employee,
                 now,
             )
+        val openDomains = if (case.state == OffboardingCaseState.OPEN) {
+            persistence.outstandingDomains(case.organizationId, employee.employeeId, now)
+        } else emptySet()
         val stored =
             persistence.clearances(
                 case.caseId,
@@ -1290,6 +1304,8 @@ class OffboardingService(
                                     .PENDING
                             },
                     )
+                } else if (clearance.type in openDomains && clearance.state != OffboardingClearanceState.EXCEPTION_ACCEPTED) {
+                    clearance.toView(state = OffboardingClearanceState.PENDING)
                 } else {
                     clearance.toView()
                 }
@@ -1304,6 +1320,7 @@ class OffboardingService(
                     LocalDate.now(clock),
                 effectiveClearances =
                     visible,
+                outstandingDomains = openDomains,
             )
 
         return OffboardingCaseView(
@@ -1355,6 +1372,7 @@ class OffboardingService(
         effectiveClearances:
             List<OffboardingClearanceView>? =
             null,
+        outstandingDomains: Set<OffboardingClearanceType>? = null,
     ): List<String> {
         if (
             case.state !=
@@ -1457,6 +1475,12 @@ class OffboardingService(
                 }
             }
 
+        val openDomains = outstandingDomains ?: persistence.outstandingDomains(case.organizationId, employee.employeeId, at)
+        openDomains.forEach { type ->
+            if (clearances.none { it.type == type && it.state == OffboardingClearanceState.EXCEPTION_ACCEPTED }) {
+                blockers += "SOURCE_${type.name}_OBLIGATIONS_REMAIN"
+            }
+        }
         return blockers.distinct()
     }
 

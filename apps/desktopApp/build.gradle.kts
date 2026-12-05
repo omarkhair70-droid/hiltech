@@ -82,7 +82,7 @@ compose.desktop {
         nativeDistributions {
             targetFormats(TargetFormat.Exe, TargetFormat.Msi)
             packageName = "HILTECH"
-            packageVersion = "0.1.1"
+            packageVersion = providers.gradleProperty("hiltech.releaseVersion").getOrElse("0.1.1")
             // DesktopIdentityRuntime binds the native browser callback on loopback.
             modules("jdk.httpserver")
             windows {
@@ -188,4 +188,28 @@ tasks.register<JavaExec>("renderPhase5WarehouseEvidence") {
     dependsOn(tasks.named("testClasses"))
     classpath = testRuntimeClasspath
     mainClass.set("com.hiltech.desktop.evidence.Phase5WarehouseRenderEvidenceKt")
+}
+
+tasks.register<JavaExec>("renderCommercialRenewalEvidence") {
+    group = "verification"
+    description = "Renders and exercises the Commercial renewal form in Arabic and English."
+    dependsOn(tasks.named("testClasses"))
+    classpath = testRuntimeClasspath
+    mainClass.set("com.hiltech.desktop.evidence.CommercialRenewalRenderEvidenceKt")
+}
+
+tasks.register<JavaExec>("renderProjectFinanceEvidence") {
+    group = "verification"
+    description = "Renders the current project finance records and opens source references in both languages."
+    dependsOn(tasks.named("testClasses"))
+    classpath = testRuntimeClasspath
+    mainClass.set("com.hiltech.desktop.evidence.ProjectFinanceRenderEvidenceKt")
+}
+
+tasks.register<JavaExec>("renderFixedAssetEvidence") {
+    group = "verification"
+    description = "Renders posted fixed asset cutover and sale treatments in both languages."
+    dependsOn(tasks.named("testClasses"))
+    classpath = testRuntimeClasspath
+    mainClass.set("com.hiltech.desktop.evidence.FixedAssetRenderEvidenceKt")
 }

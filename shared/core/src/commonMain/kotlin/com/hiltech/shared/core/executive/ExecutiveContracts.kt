@@ -10,6 +10,7 @@ data class ExecutiveSourceReferenceDto(
     val sourceId: String,
     val sourceVersion: Long? = null,
     val readPath: String,
+    val inboxItemId: String? = null,
 )
 
 @Serializable
@@ -78,6 +79,30 @@ data class ExecutivePendingDomainDto(
 )
 
 @Serializable
+data class ExecutiveFinanceObligationDto(
+    val kind: String,
+    val currency: String,
+    val knownOutstanding: String,
+    val knownOverdue: String,
+    val exceptionCount: Long,
+    val openWithoutDueDate: Long,
+)
+
+@Serializable
+data class ExecutiveServiceWorkItemDto(
+    val id: String,
+    val projectId: String,
+    val projectCode: String,
+    val title: String,
+    val state: String,
+    val observedEventAt: String,
+    val projectReference: ExecutiveSourceReferenceDto,
+)
+
+@Serializable
+data class ExecutiveStatusRowDto(val id: String, val label: String, val state: String, val date: String? = null)
+
+@Serializable
 data class ExecutiveHomeDto(
     val viewerIdentityId: String,
     val organizationId: String,
@@ -88,4 +113,18 @@ data class ExecutiveHomeDto(
     val projects: ExecutiveSectionDto<ExecutiveProjectDto>,
     val assetExceptions: ExecutiveSectionDto<ExecutiveAssetExceptionDto>,
     val pendingDomains: List<ExecutivePendingDomainDto>,
+    val recordedObligations: ExecutiveSectionDto<ExecutiveFinanceObligationDto>? = null,
+    val supportWork: ExecutiveSectionDto<ExecutiveServiceWorkItemDto>? = null,
+    val maintenanceWork: ExecutiveSectionDto<ExecutiveServiceWorkItemDto>? = null,
+    val payrollWork: ExecutiveSectionDto<ExecutiveStatusRowDto>? = null,
+    val commercialWork: ExecutiveSectionDto<ExecutiveStatusRowDto>? = null,
+    val handoverWork: ExecutiveSectionDto<ExecutiveServiceWorkItemDto>? = null,
+)
+
+@Serializable
+internal data class ExecutiveHandoverStatusDto(
+    val organizationId: String, val projectId: String, val projectName: String, val projectVersion: Long,
+    val deliveryState: String, val eventNumber: Int, val eventRecordedAt: String? = null,
+    val packageVersion: Int? = null, val packageCreatedAt: String? = null,
+    val workOrderCount: Int, val documentCount: Int, val openRequirementCount: Int,
 )

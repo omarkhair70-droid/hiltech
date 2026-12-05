@@ -41,6 +41,8 @@ object CompanyReviewCatalogPostgresScenario {
             VALUES(?,?,?,?,'ACTIVE','2026-01-01',?,?)""", employee, org, person, "E_" + employee.toString().take(12), at, at)
         jdbc.update("""INSERT INTO organization_membership(id,organization_id,user_identity_id,membership_type,state,valid_from)
             VALUES(?,?,?,'EMPLOYEE','ACTIVE',?)""", UUID.randomUUID(), org, reviewer, at.minusDays(1))
+        jdbc.update("""INSERT INTO payroll_authority_binding(id,organization_id,identity_id,capability,valid_from,active,source_approval_ref,created_at)
+            VALUES(?,?,?,'REVIEW',?,true,'SYNTHETIC-PAYROLL-REVIEW',?)""", UUID.randomUUID(), org, reviewer, at.minusDays(1), at)
         val legacyBinding = UUID.randomUUID()
         jdbc.update("""INSERT INTO approval_authority_binding(id,organization_id,authority_key,principal_type,principal_user_id,
             effective_from,active,created_by_user_id,created_at,version) VALUES(?,?,?,'USER',?,?,true,?,?,1)""",
@@ -70,8 +72,10 @@ object CompanyReviewCatalogPostgresScenario {
             JdbcApprovalPolicyMaintenancePersistence(jdbc),
             CompanyReviewPolicyMaintenanceAuthority(authority, payroll, procurement, configuration))
         val persistence = JdbcPayrollReviewPolicyPersistence(jdbc, payroll, procurement, configuration)
+        val payrollAuthority = Mockito.mock(Payroll9aAuthorityPort::class.java)
+        Mockito.`when`(payrollAuthority.canReview(reviewer, org)).thenReturn(true)
         val setup = PayrollReviewPolicyService(authority,
-            DomainCompanyReviewCandidateAuthority(Mockito.mock(Payroll9aAuthorityPort::class.java), Mockito.mock(FinancePayrollAuthorityPort::class.java),
+            DomainCompanyReviewCandidateAuthority(payrollAuthority, Mockito.mock(FinancePayrollAuthorityPort::class.java),
                 CurrentProcurementCandidateReviewEligibility(jdbc, clock), company = CurrentCompanyEmployeeReviewEligibility(jdbc, clock)),
             persistence, commands, audit, clock, engine, payroll, procurement, configuration)
         fun command(workflow: CompanyReviewWorkflow, previous: PayrollReviewSetupResponse? = null) = ConfigurePayrollReviewPolicyCommand(
@@ -119,9 +123,12 @@ object CompanyReviewCatalogPostgresScenario {
         assertEquals(true, jdbc.queryForObject("SELECT active FROM approval_authority_binding WHERE id=?", Boolean::class.java, legacyBinding))
         assertEquals(1L, jdbc.queryForObject("SELECT version FROM approval_authority_binding WHERE id=?", Long::class.java, legacyBinding))
 
-        // All 21 newly exposed source workflows can be configured by an explicit
-        // policy administrator using a named employee; no money/operating role is invented.
-        CompanyReviewWorkflow.entries.drop(6).filter { it !in setOf(first, second) }.forEach { workflow ->
+        // Specialized review roles are exercised by their domain tests. Include
+        // final pay here with the actual payroll REVIEW binding above.
+        val coveredByOtherDomains = setOf(CompanyReviewWorkflow.PAYROLL_SOURCE, CompanyReviewWorkflow.PAYROLL_RUN,
+            CompanyReviewWorkflow.FINANCE_PAYROLL_RESULT, CompanyReviewWorkflow.PROCUREMENT_PO,
+            CompanyReviewWorkflow.SERVICE_HANDOVER, CompanyReviewWorkflow.SERVICE_WARRANTY)
+        CompanyReviewWorkflow.entries.filter { it !in coveredByOtherDomains && it !in setOf(first, second) }.forEach { workflow ->
             val installed = setup.configure(command(workflow))
             assertTrue(installed.current)
             assertEquals("READY", setup.current(administrator, org, workflow).status)

@@ -185,6 +185,15 @@ hiltech:
       count-enabled: ${HILTECH_FINANCE_CASHBOX_COUNT_ENABLED:${hiltech.product.internal-operations-enabled}}
     cash-allocation:
       enabled: ${HILTECH_FINANCE_CASH_ALLOCATION_ENABLED:${hiltech.product.internal-operations-enabled}}
+    financing-receipt:
+      enabled: ${HILTECH_FINANCE_FINANCING_RECEIPT_ENABLED:false}
+    stock-cost-flow:
+      enabled: ${HILTECH_FINANCE_STOCK_COST_FLOW_ENABLED:false}
+    stock-consumption:
+      enabled: ${HILTECH_FINANCE_STOCK_CONSUMPTION_ENABLED:false}
+      policy-key: ${HILTECH_FINANCE_STOCK_CONSUMPTION_POLICY_KEY:}
+      preparer-authority-key: ${HILTECH_FINANCE_STOCK_CONSUMPTION_PREPARER_AUTHORITY_KEY:}
+      operator-authority-key: ${HILTECH_FINANCE_STOCK_CONSUMPTION_OPERATOR_AUTHORITY_KEY:}
     cash-allocation-void:
       enabled: ${HILTECH_FINANCE_CASH_ALLOCATION_VOID_ENABLED:${hiltech.product.internal-operations-enabled}}
     bank-statement-intake:
@@ -225,9 +234,9 @@ hiltech:
     finance-handoff-enabled: ${HILTECH_PAYROLL_FINANCE_HANDOFF_ENABLED:${hiltech.product.internal-operations-enabled}}
     finance-results-enabled: ${HILTECH_PAYROLL_FINANCE_RESULTS_ENABLED:${hiltech.product.internal-operations-enabled}}
     payslips-enabled: ${HILTECH_PAYROLL_PAYSLIPS_ENABLED:${hiltech.product.internal-operations-enabled}}
-    # Final-pay eligibility requires a real approved entitlement scope source.
-    final-pay-review-enabled: ${HILTECH_PAYROLL_FINAL_PAY_REVIEW_ENABLED:false}
-    separation-source-enabled: ${HILTECH_PAYROLL_SEPARATION_SOURCE_ENABLED:false}
+    # The internal product profile exposes final pay. Individual cases still require approved and verified sources.
+    final-pay-review-enabled: ${HILTECH_PAYROLL_FINAL_PAY_REVIEW_ENABLED:${hiltech.product.internal-operations-enabled}}
+    separation-source-enabled: ${HILTECH_PAYROLL_SEPARATION_SOURCE_ENABLED:${hiltech.product.internal-operations-enabled}}
 
   activity:
     cursor-signing-key: ${HILTECH_ACTIVITY_CURSOR_SIGNING_KEY:}

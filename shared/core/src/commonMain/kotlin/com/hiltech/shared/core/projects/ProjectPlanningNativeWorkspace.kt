@@ -215,6 +215,14 @@ private fun ProjectPlanningWorkspace(
                 Text(current.project.name, style = MaterialTheme.typography.headlineSmall)
                 ProjectPlanningSection(plan = current, onAction = {}, formHost = host,
                     employeeChoices = employeeChoices, teamChoices = teamChoices)
+                androidx.compose.runtime.key(key, current.project.projectId) {
+                    ProjectMeasurementSection(planning, organizationId, current.project.projectId, installationId,
+                        newOperationId = { newOperation().operationId })
+                    ProjectProgressCertificateSection(planning, organizationId, current.project.projectId, installationId,
+                        newOperationId = { newOperation().operationId })
+                    if (current.canEditPlan) ProjectVariationsSection(planning, current.project.projectId, installationId,
+                        newOperationId = { newOperation().operationId }, refreshPlan = { revision++ })
+                }
             }
         }
     }

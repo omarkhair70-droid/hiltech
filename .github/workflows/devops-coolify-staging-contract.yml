@@ -32,6 +32,8 @@ jobs:
       HILTECH_OIDC_NATIVE_CLIENT_ID: synthetic-native
       HILTECH_FGA_STORE_ID: synthetic-store
       HILTECH_FGA_MODEL_ID: synthetic-model
+      HILTECH_FGA_PRESHARED_KEY: synthetic-ci-openfga-bearer-fixture
+      HILTECH_STAGING_API_IMAGE_DIGEST: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
       HILTECH_EVIDENCE_STORAGE_ENDPOINT: https://evidence.staging.invalid
       HILTECH_EVIDENCE_STORAGE_REGION: us-east-1
       HILTECH_EVIDENCE_STORAGE_BUCKET: hiltech-staging-synthetic
@@ -45,7 +47,7 @@ jobs:
       - name: Verify static isolation and fail-closed flags
         run: python3 scripts/devops/verify_coolify_staging_template.py
       - name: Bootstrap dependency config without yet-known FGA store/model
-        run: env -u HILTECH_FGA_STORE_ID -u HILTECH_FGA_MODEL_ID -u HILTECH_OIDC_ISSUER_URI docker compose -f infrastructure/coolify/staging/compose.yaml config --quiet
+        run: env -u HILTECH_FGA_STORE_ID -u HILTECH_FGA_MODEL_ID -u HILTECH_OIDC_ISSUER_URI -u HILTECH_STAGING_API_IMAGE_DIGEST docker compose -f infrastructure/coolify/staging/compose.yaml config --quiet
       - name: Parse full API overlay with synthetic values
         run: docker compose -f infrastructure/coolify/staging/compose.yaml -f infrastructure/coolify/staging/compose.api.yaml --profile api config --quiet
       - name: Start only fresh isolated Postgres

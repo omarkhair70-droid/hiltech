@@ -36,12 +36,28 @@ jobs:
         uses: gradle/actions/setup-gradle@9c971963bec38e04b3d30dcc455b5382be2fdbfb # v6.3.0
         with:
           gradle-version: "9.5.0"
-      - name: Executive controller, default-OFF gate, session scope and architecture
+      - name: Executive controller, operation availability, session scope and architecture
+        shell: bash
         run: |
-          ./gradlew :server:application:test \
-            --tests com.hiltech.server.executive.ExecutiveHomeServiceTest \
-            --tests com.hiltech.server.executive.CurrentExecutiveSourcesTest \
-            --tests com.hiltech.server.ArchitectureTest
+          set -euo pipefail
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
+          for attempt in 1 2 3; do
+            if ./gradlew :server:application:test \
+                --tests com.hiltech.server.executive.ExecutiveHomeServiceTest \
+                --tests com.hiltech.server.executive.CurrentExecutiveSourcesTest \
+                --tests com.hiltech.server.ArchitectureTest --console=plain 2>&1 | tee "$log"; then
+              exit 0
+            fi
+            if ! grep -Eqi 'Could not (HEAD|GET).*repo\.maven\.apache\.org.*status code 429' "$log"; then
+              exit 1
+            fi
+            if [[ "$attempt" == 3 ]]; then
+              echo "Maven Central rate limit persisted across all attempts." >&2
+              exit 1
+            fi
+            sleep "$((attempt * 15))"
+          done
       - name: Restricted source DTOs, navigation allowlist, native shared render
         run: |
           ./gradlew :shared:core:desktopTest \

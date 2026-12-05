@@ -33,10 +33,8 @@ import kotlinx.coroutines.CancellationException
 
 /**
  * Internal service native workbench:
- * tickets, warranty readiness, observed internal response time and proposed
- * maintenance agenda. No ticket edits, client sends, contractual SLA decisions,
- * service billing, approved warranty claims or visit dispatch.
- * Private note recording uses the original project-scoped Support Desk API.
+ * Project-scoped support records, contractual service levels and preventive
+ * schedules. Field visits and technical review retain their Work sources.
  *
  * Each actual view is rendered by its Phase11 source-owned Compose Section;
  * the native host merely selects the scoped original API and bounded pane.
@@ -52,6 +50,7 @@ fun serviceOperationsReadNativeWorkspace(
     installationId: String,
     newOperationId: () -> String,
     onReauthenticate: () -> Unit,
+    maintenanceApi: MaintenanceApiClient? = null,
 ): NativeOperationalWorkspace = NativeOperationalWorkspace(
     id = "service-operations-read",
     label = "الدعم والصيانة",
@@ -309,6 +308,30 @@ fun serviceOperationsReadNativeWorkspace(
                 var agendaRefresh by remember(identityId, organizationId, projectId) {
                     mutableIntStateOf(0)
                 }
+                var openedVisitId by remember(identityId, organizationId, projectId, agendaWindow, agendaRefresh) {
+                    mutableStateOf<String?>(null)
+                }
+                val openedVisit = agendaData?.items?.singleOrNull { it.visitId == openedVisitId }
+                var visitStatus by remember(openedVisit, identityId, organizationId, installationId) {
+                    mutableStateOf<MaintenanceSourceStatusDto?>(null)
+                }
+                var visitUnavailable by remember(openedVisit, identityId, organizationId, installationId) {
+                    mutableStateOf(false)
+                }
+                LaunchedEffect(maintenanceApi, projectId, openedVisit, installationId, tab) {
+                    val item = openedVisit ?: return@LaunchedEffect
+                    if (tab != "AGENDA" || maintenanceApi == null) return@LaunchedEffect
+                    visitStatus = null
+                    visitUnavailable = false
+                    try {
+                        val detail = maintenanceApi.sourceStatus(projectId, item.visitId, installationId)
+                        check(detail.visitId == item.visitId && detail.workOrderId == item.workOrderId &&
+                            detail.currentWorkVersion >= item.sourceWorkVersion && detail.requiredChecklistTotal >= 0 &&
+                            detail.requiredChecklistPending in 0..detail.requiredChecklistTotal && detail.readyWorkEvidenceCount >= 0)
+                        visitStatus = detail
+                    } catch (cancelled: CancellationException) { throw cancelled }
+                    catch (_: Exception) { visitUnavailable = true }
+                }
                 LaunchedEffect(agendaApi, projectId, installationId, agendaWindow, agendaRefresh) {
                     val window = agendaWindow ?: return@LaunchedEffect
                     agendaLoading = true
@@ -355,6 +378,8 @@ fun serviceOperationsReadNativeWorkspace(
                             "TICKETS" to hiltechText("البلاغات", "Tickets"),
                             "COVERAGE" to hiltechText("استحقاق الضمان", "Warranty coverage"),
                             "TIME" to hiltechText("التوقيت الداخلي", "Internal timing"),
+                            "SLA" to hiltechText("مستويات الخدمة", "Service levels"),
+                            "PREVENTIVE" to hiltechText("الصيانة الوقائية", "Preventive maintenance"),
                             "AGENDA" to hiltechText("مقترحات الزيارات", "Visit agenda"),
                         )) {
                             OutlinedButton(
@@ -412,7 +437,35 @@ fun serviceOperationsReadNativeWorkspace(
                                     onRecord = { _, _, _ -> },
                                     readOnly = true,
                                 )
-                                "AGENDA" -> MaintenancePlanningAgendaSection(
+                                "SLA" -> androidx.compose.runtime.key(identityId,organizationId,projectId,selectedTicketId) {
+                                    ContractSlaWorkspace(timeApi,projectId,selectedTicketId,installationId,newOperationId)
+                                }
+                                "PREVENTIVE" -> androidx.compose.runtime.key(identityId, organizationId, projectId) {
+                                    PreventiveScheduleWorkspace(timeApi, maintenanceApi, projectId, installationId, newOperationId)
+                                }
+                                "AGENDA" -> {
+                                    openedVisit?.let { item ->
+                                        HiltechPanel(Modifier.fillMaxWidth()) {
+                                            Text(item.workOrderTitle, style = MaterialTheme.typography.titleMedium)
+                                            Text(item.plannedFor)
+                                            TextButton(onClick = { openedVisitId = null }) { Text(hiltechText("إغلاق الزيارة", "Close visit")) }
+                                            val status = visitStatus
+                                            when {
+                                                status != null -> {
+                                                    HiltechKeyValue(hiltechText("حالة أمر العمل", "Work order state"), status.workOrderLifecycleState)
+                                                    HiltechKeyValue(hiltechText("المتبقي من قائمة الفحص", "Pending checklist items"),
+                                                        "${status.requiredChecklistPending} / ${status.requiredChecklistTotal}")
+                                                    HiltechKeyValue(hiltechText("أدلة العمل الجاهزة", "Ready work evidence"), status.readyWorkEvidenceCount.toString())
+                                                    HiltechKeyValue(hiltechText("التغطية التعاقدية", "Contract coverage"),
+                                                        if (status.contractCoverageState == "UNVERIFIED") hiltechText("غير مؤكدة", "Unverified")
+                                                        else status.contractCoverageState)
+                                                }
+                                                visitUnavailable -> Text(hiltechText("تعذر التحقق من مصدر الزيارة. حدّث الأجندة.", "The visit source could not be verified. Refresh the agenda."))
+                                                else -> Text(hiltechText("جارٍ التحقق من الزيارة…", "Checking the visit source…"))
+                                            }
+                                        }
+                                    }
+                                    MaintenancePlanningAgendaSection(
                                     state = MaintenanceAgendaUiState(
                                         projectId = projectId,
                                         projectName = project.name,
@@ -424,9 +477,11 @@ fun serviceOperationsReadNativeWorkspace(
                                         agendaWindow = from to to
                                         agendaRefresh++
                                     },
-                                    onOpenVisit = {},
-                                    canOpenVisit = false,
-                                )
+                                    onOpenVisit = { id -> openedVisitId = id },
+                                    canOpenVisit = maintenanceApi != null,
+                                    openVisitLabel = hiltechText("افتح تفاصيل الزيارة", "Open visit details"),
+                                    )
+                                }
                             }
                         }
                     }

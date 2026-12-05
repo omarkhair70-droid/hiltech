@@ -18,6 +18,38 @@ Client responses record what was actually received: outcome, date, representativ
 
 Warranty terms record explicit scope, item, dates, agreement reference, written terms, exclusions and response obligations. An incident is opened using the existing support service and its project/version checks. Human-readable impact and internal queue priority choices do not create an SLA. Coverage proposals use the actual incident, approved terms and original incident proof. A covered result must fit the approved dates and scope and cannot contradict a recorded applicable exclusion. An insufficient-information result remains distinct from covered and not covered. Later corrections retain the earlier decision. Support ticket coverage and warranty readiness read the latest recorded source decision.
 
+Contractual response and resolution deadlines come from the independently approved policy, its signed contract evidence, and the ticket's contractual event history. The support deadline monitor applies the same business calendar and authorized pauses as the ticket view. It appends the missed deadline and detection time to the ticket once per target and routes it to the approved owner through the existing internal Inbox. The owner acknowledges follow-up using their own identity. The ticket keeps the recorded deadline and escalation history when later work or evidence changes the current target status.
+
+Acknowledging an Inbox item records the exact escalation in ticket history.
+If response and resolution both have open notices, the other notice remains
+open. Ticket-level acknowledgements continue to cover the preceding open
+notices for that ticket.
+
+## Preventive schedule cancellation
+
+A project manager proposes an effective date in the approved schedule, chooses
+a current restricted agreement or client response and records the reason. The
+proposal pins the evidence hash and uses the existing independent preventive
+schedule reviewer. The assigned reviewer opens the pinned original in the protected
+viewer before approving. Recording the approved decision rechecks the proof and
+serializes against occurrence activation and field visit attachment. The cutoff
+uses the schedule's contractual time zone, including for a rescheduled visit.
+Existing linked visits and completion evidence remain in history. Open linked
+visits affected by the cutoff remain visible for review by their owning
+workflow. The decision is about the preventive schedule. Contract amendment,
+commercial renewal, termination charges and credit notes require their own
+approved source and financial workflows.
+
+## Service renewal opportunity
+
+Commercial starts a renewal from a signed maintenance contract connected to its
+original opportunity and project. The new opportunity inherits the customer.
+Sales can move between the original and renewal opportunities. One pursuit can
+remain open, qualified or awarded at a time. Lost and withdrawn pursuits remain
+in history. A renewal opportunity enters the existing quotation, award and
+contract workflow. Service coverage and billing depend on the resulting signed
+terms and the existing service and finance approval workflows.
+
 ## Original evidence and export
 
 Service evidence uses the existing reservation, private upload and finalization lifecycle. A document slot is scoped to a project and purpose, and its creator must still manage that project when reserving or finalizing. Internal agreements and response evidence are highly restricted. The independent reviewer can access only evidence pinned to their currently assigned proposal.

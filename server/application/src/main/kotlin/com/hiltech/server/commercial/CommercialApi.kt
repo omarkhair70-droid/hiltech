@@ -40,6 +40,13 @@ class CommercialController(private val service: CommercialService, private val e
         HiltechRequestContext.current(http).correlationId,
     )
 
+    @PostMapping("/opportunities/{original}/service-renewals")
+    fun createServiceRenewal(
+        http: HttpServletRequest, @PathVariable original: UUID, @RequestHeader("Idempotency-Key") key: String,
+        @RequestBody body: CreateCommercialServiceRenewalRequest,
+    ) = service.createServiceRenewal(original, body, operation(key, body.operationId),
+        HiltechRequestContext.current(http).requireIdentityId(), HiltechRequestContext.current(http).correlationId)
+
     @GetMapping("/meta/webhook",produces=["text/plain"])
     fun verifyWebhook(@RequestParam("hub.mode",required=false) mode:String?,@RequestParam("hub.verify_token",required=false) token:String?,@RequestParam("hub.challenge",required=false) challenge:String?):org.springframework.http.ResponseEntity<String> {
         val verified=whatsappWebhook.verify(mode,token,challenge)

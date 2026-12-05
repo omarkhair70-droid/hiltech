@@ -139,6 +139,8 @@ data class ProjectSummaryResponse(
 data class ProjectListResponse(
     val items: List<ProjectSummaryResponse>,
     val correlationId: String,
+    val customerChoices: List<ProjectCustomerChoice>? = null,
+    val moreCustomerChoices: Boolean = false,
 )
 
 data class ProjectCommandResponse(
@@ -282,21 +284,15 @@ class ProjectsController(
     ): ProjectListResponse {
         val context =
             HiltechRequestContext.current(servletRequest)
+        val actor = context.requireIdentityId()
+        val org = organizationId.toUuid("INVALID_ORGANIZATION_ID")
+        val items = service.myProjects(actor, org, limit)
+        val customers = service.projectCustomerChoices(actor, org)
         return ProjectListResponse(
-            items =
-                service.myProjects(
-                    actorUserId =
-                        context.requireIdentityId(),
-                    organizationId =
-                        organizationId.toUuid(
-                            "INVALID_ORGANIZATION_ID",
-                        ),
-                    limit = limit,
-                ).map {
-                    it.toResponse()
-                },
-            correlationId =
-                context.correlationId,
+            items = items.map { it.toResponse() },
+            correlationId = context.correlationId,
+            customerChoices = customers?.take(500),
+            moreCustomerChoices = (customers?.size ?: 0) > 500,
         )
     }
 

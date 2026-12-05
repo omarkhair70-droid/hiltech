@@ -22,14 +22,19 @@ def main() -> None:
     assert "hiltech-api:" not in yaml_base, "API must not require bootstrap-time config"
     assert "hiltech-api:" in yaml_api, "missing API overlay"
     assert "HILTECH_FGA_STORE_ID:?" not in yaml_base
+    assert "HILTECH_STAGING_API_IMAGE_DIGEST:?" not in yaml_base, "dependency startup must not require an API image"
     assert not re.search(r"(?m)^\s*ports\s*:", yaml), "public port mapping prohibited"
     assert 'OPENFGA_PLAYGROUND_ENABLED: "false"' in yaml
+    assert 'OPENFGA_AUTHN_METHOD: preshared' in yaml_base
+    assert 'OPENFGA_AUTHN_PRESHARED_KEYS: ${HILTECH_FGA_PRESHARED_KEY:?' in yaml_base
+    assert 'HILTECH_FGA_AUTHN_METHOD: preshared' in yaml_api
+    assert 'HILTECH_FGA_PRESHARED_KEY: ${HILTECH_FGA_PRESHARED_KEY:?' in yaml_api
     for setting in (
         'HILTECH_OIDC_ENABLED: "true"',
         'HILTECH_FGA_ENABLED: "true"',
         'HILTECH_EVIDENCE_STORAGE_ENABLED: "true"',
         'profiles: ["api"]',
-        "ghcr.io/omarkhair70-droid/hiltech-server@sha256:",
+        "ghcr.io/omarkhair70-droid/hiltech-server@sha256:${HILTECH_STAGING_API_IMAGE_DIGEST:?",
         "/var/lib/postgresql",
         "HILTECH_APP_DB_PASSWORD:?",
         "HILTECH_KC_BOOTSTRAP_ADMIN_PASSWORD:?",

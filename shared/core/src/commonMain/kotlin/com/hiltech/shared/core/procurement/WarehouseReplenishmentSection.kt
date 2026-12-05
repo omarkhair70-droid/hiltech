@@ -11,6 +11,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -21,6 +22,8 @@ import androidx.compose.ui.unit.dp
 import com.hiltech.shared.core.warehouse.StockItemDto
 import com.hiltech.shared.core.warehouse.StorageLocationDto
 import com.hiltech.shared.core.warehouse.WarehouseApiClient
+import com.hiltech.shared.core.design.hiltechText
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 /**
@@ -52,6 +55,24 @@ fun WarehouseReplenishmentSection(
     var reason by remember(organizationId) { mutableStateOf("") }
     var itemSearch by remember(organizationId) { mutableStateOf("") }
     var createOp by remember(organizationId) { mutableStateOf<String?>(null) }
+    var stockSource by remember(organizationId, installationId, selectedLocation, selectedItem) {
+        mutableStateOf<WarehouseReplenishmentStockSourceDto?>(null)
+    }
+    var configuringMinimum by remember(organizationId, installationId, selectedLocation, selectedItem) { mutableStateOf(false) }
+    var minimumValue by remember(organizationId, installationId, selectedLocation, selectedItem) { mutableStateOf("") }
+    var minimumReason by remember(organizationId, installationId, selectedLocation, selectedItem) { mutableStateOf("") }
+    var minimumRequest by remember(organizationId, installationId, selectedLocation, selectedItem) {
+        mutableStateOf<UpdateWarehouseStockMinimumDto?>(null)
+    }
+    LaunchedEffect(api, organizationId, installationId, selectedLocation, selectedItem) {
+        val location = selectedLocation ?: return@LaunchedEffect
+        val item = selectedItem ?: return@LaunchedEffect
+        stockSource = try {
+            api.stockSource(organizationId, location.storageLocationId, item.id, installationId)
+                .takeIf { it.storageLocationVersion == location.version && it.stockItemVersion == item.version && it.unitCode == item.baseUnitCode }
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) { null }
+    }
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("Warehouse replenishment", style = MaterialTheme.typography.titleLarge)
@@ -132,7 +153,8 @@ fun WarehouseReplenishmentSection(
             }
             OutlinedTextField(value = qty, onValueChange = {
                 qty = it; createOp = null
-            }, label = { Text("Quantity (canonical unit)") })
+            }, label = { Text("Quantity (canonical unit)") },
+                isError = qty.isNotBlank() && !warehouseReplenishmentQuantityValid(qty, selectedItem?.serialized == true))
             selectedItem?.let { Text("Unit: " + it.baseUnitCode + " · source version " +
                 it.version, style = MaterialTheme.typography.bodySmall) }
             OutlinedTextField(value = reason, onValueChange = {
@@ -141,8 +163,78 @@ fun WarehouseReplenishmentSection(
             val location = selectedLocation
             val item = selectedItem
             if (location != null && item != null) {
+                val free = stockSource?.visibleFreeQuantity
+                Text(if (free != null) hiltechText("المتاح حسب المصدر الحالي · ", "Free stock according to the current source · ") +
+                    free + " " + item.baseUnitCode else hiltechText("الرصيد المتاح غير مؤكد.", "Available stock is unverified."),
+                    style = MaterialTheme.typography.bodySmall)
+                stockSource?.let { source ->
+                    Text(source.configuredMinimum?.let {
+                        hiltechText("الحد الأدنى المسجل · ", "Recorded minimum · ") + it + " " + source.unitCode
+                    } ?: hiltechText("حد المخزون الأدنى غير مسجل.", "No stock minimum is recorded."))
+                    val gap = source.shortageToMinimum
+                    if (gap != null && warehouseReplenishmentQuantityValid(gap, item.serialized)) {
+                        OutlinedButton(enabled = !busy, onClick = { qty = gap; createOp = null }) {
+                            Text(hiltechText("استخدم العجز $gap في الطلب", "Use the shortage of $gap in the request"))
+                        }
+                    }
+                    if (source.canConfigureMinimum) {
+                        OutlinedButton(enabled = !busy && minimumRequest == null, onClick = {
+                            configuringMinimum = !configuringMinimum
+                            if (configuringMinimum) {
+                                minimumValue = source.configuredMinimum.orEmpty()
+                                minimumReason = ""
+                            }
+                        }) { Text(hiltechText("إعداد الحد الأدنى", "Configure minimum")) }
+                        if (configuringMinimum) {
+                            val minimumFailure = hiltechText("تعذر تأكيد تسجيل الحد الأدنى.", "The stock minimum update could not be confirmed.")
+                            fun saveMinimum(remove: Boolean) {
+                                val request = minimumRequest ?: UpdateWarehouseStockMinimumDto(
+                                    newOperationId(), item.id, item.version, location.version, source.minimumVersion,
+                                    if (remove) null else minimumValue, minimumReason.trim(),
+                                ).also { minimumRequest = it }
+                                busy = true
+                                error = null
+                                scope.launch {
+                                    try {
+                                        stockSource = api.updateStockMinimum(organizationId, location.storageLocationId, request, installationId)
+                                        minimumRequest = null
+                                        configuringMinimum = false
+                                    } catch (cancelled: CancellationException) { throw cancelled }
+                                    catch (failure: Exception) {
+                                        error = failure.message ?: minimumFailure
+                                    } finally { busy = false }
+                                }
+                            }
+                            val editable = !busy && minimumRequest == null
+                            val reasonValid = minimumReason.trim().length in 12..500
+                            OutlinedTextField(minimumValue, { minimumValue = it }, enabled = editable,
+                                label = { Text(hiltechText("الحد الأدنى", "Minimum quantity")) },
+                                isError = minimumValue.isNotBlank() && !warehouseReplenishmentQuantityValid(minimumValue, item.serialized))
+                            OutlinedTextField(minimumReason, { minimumReason = it }, enabled = editable,
+                                label = { Text(hiltechText("سبب التغيير", "Reason for change")) })
+                            if (minimumRequest == null) {
+                                OutlinedButton(enabled = editable && reasonValid &&
+                                    warehouseReplenishmentQuantityValid(minimumValue, item.serialized),
+                                    onClick = { saveMinimum(false) }) { Text(hiltechText("سجّل الحد الأدنى", "Record minimum")) }
+                                if (source.configuredMinimum != null) {
+                                    OutlinedButton(enabled = editable && reasonValid, onClick = { saveMinimum(true) }) {
+                                        Text(hiltechText("أوقف العمل بالحد الأدنى", "Disable the minimum"))
+                                    }
+                                }
+                            } else {
+                                OutlinedButton(enabled = !busy, onClick = { saveMinimum(false) }) {
+                                    Text(hiltechText("أعد نفس الطلب", "Retry same request"))
+                                }
+                                OutlinedButton(enabled = !busy, onClick = {
+                                    minimumRequest = null
+                                    selectedItem = null
+                                }) { Text(hiltechText("أعد اختيار الصنف لتحميل المصدر", "Select the item again to reload")) }
+                            }
+                        }
+                    }
+                }
                 OutlinedButton(enabled = !busy &&
-                    qty.toDoubleOrNull()?.let { it > 0 } == true &&
+                    warehouseReplenishmentQuantityValid(qty, item.serialized) &&
                     reason.trim().length in 12..500, onClick = {
                     busy = true
                     error = null
@@ -249,12 +341,12 @@ private fun WarehouseReplenishmentRequestCard(
             if (draft.canRevise) {
                 OutlinedTextField(value = editQty, onValueChange = {
                     editQty = it; actionOp = null
-                }, label = { Text("Revised quantity") })
+                }, label = { Text("Revised quantity") }, isError = editQty.isNotBlank() && !warehouseReplenishmentQuantityValid(editQty))
                 OutlinedTextField(value = editReason, onValueChange = {
                     editReason = it; actionOp = null
                 }, label = { Text("Revised justification") })
                 OutlinedButton(enabled = !busy &&
-                    editQty.toDoubleOrNull()?.let { it > 0 } == true &&
+                    warehouseReplenishmentQuantityValid(editQty) &&
                     editReason.trim().length in 12..500, onClick = {
                     act("revise") { op ->
                         val location = warehouseApi.storageLocation(

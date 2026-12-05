@@ -26,7 +26,7 @@ jobs:
     timeout-minutes: 45
     services:
       postgres:
-        image: postgres:16
+        image: postgres:18.6
         env:
           POSTGRES_DB: hiltech
           POSTGRES_USER: hiltech
@@ -96,9 +96,11 @@ jobs:
         run: |
           ./gradlew             :server:application:test               --tests com.hiltech.server.work.WorkDocumentRevisionPostgresContractTest             --rerun-tasks --no-configuration-cache --console=plain
 
-      - name: Verify rollout default remains OFF
+      - name: Verify server availability and incident overrides
         run: |
-          grep -Fq 'enabled: ${HILTECH_FIELD_WORK_DOCUMENTS_ENABLED:false}'             server/application/src/main/resources/application.yml
+          ./gradlew :server:application:test \
+            --tests com.hiltech.server.OperationsProfileTest \
+            --no-configuration-cache --console=plain
 
       - name: Verify clean patch formatting
         run: git diff --check HEAD^ HEAD

@@ -13,6 +13,21 @@ class InboxApiClient(
             explicitNulls = false
         },
 ) {
+    internal suspend fun slaEscalation(id: String, device: String): InboxSlaEscalationDto {
+        require(inboxSlaId(id))
+        return api.request(HttpMethod.Get, "/v1/service/sla-escalations/$id",
+            options = HiltechRequestOptions(installationId = device),
+            decode = { json.decodeFromString(InboxSlaEscalationDto.serializer(), it) })
+    }
+
+    internal suspend fun acknowledgeSla(id: String, input: InboxSlaAcknowledgementDto, device: String): InboxSlaEscalationDto {
+        require(inboxSlaId(id) && inboxSlaId(input.operationId) && input.expectedVersion > 0)
+        return api.request(HttpMethod.Post, "/v1/service/sla-escalations/$id/acknowledgements",
+            options = HiltechRequestOptions(installationId = device, idempotencyKey = input.operationId),
+            requestBody = json.encodeToString(InboxSlaAcknowledgementDto.serializer(), input),
+            decode = { json.decodeFromString(InboxSlaEscalationDto.serializer(), it) })
+    }
+
     suspend fun workQueue(
         installationId: String,
         limit: Int = 50,

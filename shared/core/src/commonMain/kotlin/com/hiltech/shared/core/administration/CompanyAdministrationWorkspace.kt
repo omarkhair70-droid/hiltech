@@ -139,6 +139,7 @@ fun CompanyAdministrationWorkspace(
         }
         if (section == "OPERATIONAL_SETTINGS" && section in options) state.SaveableStateProvider("OPERATIONAL_SETTINGS") {
             CompanyOperationalSettingsWorkspace(organizationId, client.operationalSettings, installationId, newOperationId, onReauthenticate)
+            FinanceConfigurationWorkspace(organizationId, client.financeConfiguration, installationId, newOperationId, onReauthenticate)
         }
     }
 }
@@ -465,6 +466,7 @@ private fun CompanyReviewSetupWorkspace(
 
 @Composable
 private fun workflowLabel(workflow: String): String = when (workflow) {
+    "PAYROLL_FINAL_PAY_SCOPE" -> hiltechText("اعتماد نطاق مستحقات نهاية الخدمة", "Final pay scope approval")
     "PAYROLL_SOURCE" -> hiltechText("مراجعة مدخلات الرواتب", "Payroll input review")
     "PAYROLL_RUN" -> hiltechText("اعتماد كشف الرواتب", "Payroll run approval")
     "FINANCE_PAYROLL_RESULT" -> hiltechText("مراجعة نتائج صرف الرواتب", "Payroll disbursement review")
@@ -490,6 +492,22 @@ private fun workflowLabel(workflow: String): String = when (workflow) {
     "FINANCE_CASH_ALLOCATION" -> hiltechText("اعتماد تخصيص تحصيل أو سداد", "Cash allocation approval")
     "FINANCE_CASH_ALLOCATION_VOID" -> hiltechText("اعتماد إلغاء تخصيص نقدي", "Cash allocation void approval")
     "FINANCE_GL_PERIOD_CLOSE" -> hiltechText("اعتماد إغلاق الفترة المحاسبية", "Accounting period close approval")
+    "PROJECT_PROGRESS_CERTIFICATE" -> hiltechText("اعتماد مستخلص المشروع", "Project progress certificate approval")
+    "FINANCE_SUPPLIER_BANK_RETURN" -> hiltechText("اعتماد رد البنك لدفعة مورد", "Supplier bank return approval")
+    "FINANCE_ASSET_ACCOUNTING" -> hiltechText("اعتماد محاسبة الأصول الثابتة", "Fixed asset accounting review")
+    "FINANCE_CONTRACT_TERMINATION" -> hiltechText("اعتماد إنهاء العقد وتسويته", "Contract termination settlement approval")
+    "FINANCE_PROJECT_RETENTION" -> hiltechText("اعتماد الإفراج عن محتجزات المشروع", "Project retention release approval")
+    "FINANCE_RENEWAL_BILLING" -> hiltechText("اعتماد استحقاق فوترة التجديد", "Renewal billing milestone approval")
+    "FINANCE_ASSET_CERTIFICATION" -> hiltechText("اعتماد مطابقة سجل الأصول", "Fixed asset reconciliation approval")
+    "FINANCE_SUPPLIER_COMMERCIAL_CLAIM" -> hiltechText("اعتماد مستحقات الموردين وردّها", "Supplier receivable and refund review")
+    "FINANCE_SUPPLIER_CREDIT_ADJUSTMENT" -> hiltechText("اعتماد تصحيح الإشعار الدائن للمورد", "Supplier credit adjustment review")
+    "FINANCE_SUPPLIER_CREDIT_NOTE" -> hiltechText("اعتماد الإشعار الدائن للمورد", "Supplier credit note review")
+    "FINANCE_SUPPLIER_PAYMENT" -> hiltechText("تعيين مفوّض اعتماد صرف الموردين", "Supplier payment signatory")
+    "PROCUREMENT_SUPPLIER_RETURN" -> hiltechText("اعتماد مطالبة مرتجع المورد", "Supplier return claim approval")
+    "ASSET_RETIREMENT" -> hiltechText("اعتماد استبعاد الأصل", "Asset retirement approval")
+    "PROJECT_CONTRACT_VARIATION" -> hiltechText("اعتماد أمر تغيير تعاقدي", "Contract variation approval")
+    "SERVICE_PREVENTIVE_SCHEDULE" -> hiltechText("اعتماد جدول الصيانة الوقائية", "Preventive maintenance schedule approval")
+    "SERVICE_CONTRACT_SLA" -> hiltechText("اعتماد مستويات الخدمة التعاقدية", "Contractual service level approval")
     "SERVICE_HANDOVER" -> hiltechText("اعتماد التسليم", "Handover approval")
     "SERVICE_WARRANTY" -> hiltechText("اعتماد الضمان", "Warranty approval")
     else -> hiltechText("مسار المراجعة", "Review workflow")

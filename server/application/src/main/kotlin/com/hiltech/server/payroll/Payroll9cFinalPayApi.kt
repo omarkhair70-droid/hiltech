@@ -5,6 +5,8 @@ import com.hiltech.server.platform.ProductApiException
 import jakarta.servlet.http.HttpServletRequest
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import org.springframework.http.HttpStatus
+import org.springframework.http.CacheControl
+import org.springframework.http.ResponseEntity
 import org.springframework.web.bind.annotation.GetMapping
 import org.springframework.web.bind.annotation.PathVariable
 import org.springframework.web.bind.annotation.RestController
@@ -23,7 +25,7 @@ class Payroll9cFinalPayController(private val service: Payroll9cFinalPayService)
     fun readiness(
         servletRequest: HttpServletRequest,
         @PathVariable caseId: String,
-    ): PayrollFinalPayReadinessDto {
+    ): ResponseEntity<PayrollFinalPayReadinessDto> {
         val ctx = HiltechRequestContext.current(servletRequest)
         val actor = ctx.identityId?.let { runCatching { UUID.fromString(it) }.getOrNull() }
             ?: throw ProductApiException(
@@ -36,6 +38,6 @@ class Payroll9cFinalPayController(private val service: Payroll9cFinalPayService)
                 HttpStatus.BAD_REQUEST,
             )
         }
-        return service.readiness(actor, parsed)
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(service.readiness(actor, parsed))
     }
 }

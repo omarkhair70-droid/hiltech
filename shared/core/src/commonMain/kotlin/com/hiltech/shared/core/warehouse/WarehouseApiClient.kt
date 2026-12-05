@@ -244,6 +244,17 @@ class WarehouseApiClient(
     suspend fun assetPassport(id: String, installationId: String): AssetPassportDto =
         get("/v1/assets/" + uuid(id), installationId, AssetPassportDto.serializer())
 
+    internal suspend fun retirement(asset: String, installationId: String): AssetRetirementPageDto =
+        get("/v1/assets/" + uuid(asset) + "/retirement", installationId, AssetRetirementPageDto.serializer())
+
+    internal suspend fun prepareRetirement(asset: String, input: PrepareRetirementDto, installationId: String): AssetRetirementDto =
+        post("/v1/assets/" + uuid(asset) + "/retirement", input.operationId,
+            json.encodeToString(PrepareRetirementDto.serializer(), input), installationId, AssetRetirementDto.serializer())
+
+    internal suspend fun recordRetirement(asset: String, id: String, input: FinalizeRetirementDto, installationId: String): AssetRetirementDto =
+        post("/v1/assets/" + uuid(asset) + "/retirement/" + uuid(id) + "/outcome", input.operationId,
+            json.encodeToString(FinalizeRetirementDto.serializer(), input), installationId, AssetRetirementDto.serializer())
+
     suspend fun assetMovements(id: String, installationId: String): List<AssetMovementDto> =
         get("/v1/assets/" + uuid(id) + "/movements", installationId, ListSerializer(AssetMovementDto.serializer()))
 
@@ -341,6 +352,25 @@ class WarehouseApiClient(
         return get("/v1/receiving?warehouseId=" + uuid(warehouseId) + cursor,
             installationId, ReceivingDirectoryDto.serializer())
     }
+
+    internal suspend fun supplierReturnClaims(record: String, installationId: String): SupplierReturnPageDto =
+        get("/v1/receiving/" + uuid(record) + "/supplier-return-claims", installationId, SupplierReturnPageDto.serializer())
+
+    internal suspend fun prepareSupplierReturn(record: String, input: PrepareSupplierReturnDto, installationId: String): SupplierReturnClaimDto =
+        post("/v1/receiving/" + uuid(record) + "/supplier-return-claims", input.operationId,
+            json.encodeToString(PrepareSupplierReturnDto.serializer(), input), installationId, SupplierReturnClaimDto.serializer())
+
+    internal suspend fun dispatchSupplierReturn(record: String, claim: String, input: RecordSupplierReturnDispatchDto, installationId: String): SupplierReturnClaimDto =
+        post("/v1/receiving/" + uuid(record) + "/supplier-return-claims/" + uuid(claim) + "/dispatch", input.operationId,
+            json.encodeToString(RecordSupplierReturnDispatchDto.serializer(), input), installationId, SupplierReturnClaimDto.serializer())
+
+    internal suspend fun recordSupplierReturnResponse(record: String, claim: String, input: RecordSupplierReturnResponseDto, installationId: String): SupplierReturnClaimDto =
+        post("/v1/receiving/" + uuid(record) + "/supplier-return-claims/" + uuid(claim) + "/responses", input.operationId,
+            json.encodeToString(RecordSupplierReturnResponseDto.serializer(), input), installationId, SupplierReturnClaimDto.serializer())
+
+    internal suspend fun receiveSupplierReplacement(record: String, claim: String, input: RecordSupplierReplacementReceiptDto, installationId: String): SupplierReturnClaimDto =
+        post("/v1/receiving/" + uuid(record) + "/supplier-return-claims/" + uuid(claim) + "/replacement-receipts", input.operationId,
+            json.encodeToString(RecordSupplierReplacementReceiptDto.serializer(), input), installationId, SupplierReturnClaimDto.serializer())
 
     suspend fun receivingDetail(id: String, installationId: String): ReceivingDetailDto =
         get("/v1/receiving/" + uuid(id), installationId, ReceivingDetailDto.serializer())

@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
@@ -13,6 +14,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -232,8 +234,14 @@ fun payrollAdminReadNativeWorkspace(
                 }
                 if (success) Text(hiltechText("تم تسجيل العملية بنجاح وتحديث بيانات المصدر.", "The operation was recorded and source data refreshed."))
                 error?.let { Text(payrollMessage(it), color = MaterialTheme.colorScheme.error) }
-                if (selectedId != null) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf(hiltechText("الفترة", "Period"), hiltechText("المصادر", "Sources"), hiltechText("الحساب", "Calculation")).forEachIndexed { index, title ->
+                if (selectedId != null) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val tabs = buildList {
+                        add(hiltechText("الفترة", "Period"))
+                        add(hiltechText("المصادر", "Sources"))
+                        add(hiltechText("الحساب", "Calculation"))
+                        if (runClient != null && capabilities?.finalPayAvailable == true) add(hiltechText("نهاية الخدمة", "Final pay"))
+                    }
+                    tabs.forEachIndexed { index, title ->
                         FilterChip(tab == index, { tab = index }, label = { Text(title) }, enabled = !commands.locked)
                     }
                 }
@@ -318,6 +326,14 @@ fun payrollAdminReadNativeWorkspace(
                                 }
                             }
                         }
+                    }
+                }
+                val selectedPeriod = detail?.period?.periodId
+                if (tab == 3 && selectedPeriod != null && selectedPeriod == selectedId && runClient != null &&
+                    capabilities?.finalPayAvailable == true) {
+                    key(identityId, organizationId, selectedPeriod, installationId) {
+                        PayrollFinalPayScopeSection(runClient, organizationId, selectedPeriod, installationId,
+                            newOperationId, capabilities?.canReview == true)
                     }
                 }
             }

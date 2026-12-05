@@ -47,6 +47,18 @@ class ServiceDeliveryService(
             events.map { it.dto() }, repository.proposals(org, projectId).map { proposalDto(actor, it) }, repository.currentTerms(org, projectId).map { it.dto() })
     }
 
+    @Transactional(readOnly = true, isolation = org.springframework.transaction.annotation.Isolation.REPEATABLE_READ)
+    fun status(actor: UUID, projectId: UUID): ServiceDeliveryStatus {
+        val project = sources.manage(projectId, actor)
+        val org = project.organizationId
+        val latest = repository.latest(org, projectId, "HANDOVER")
+        val pack = handover.latest(projectId, actor)
+        val readiness = handover.readiness(projectId, actor)
+        return ServiceDeliveryStatus(org.toString(), projectId.toString(), project.name, project.version,
+            deliveryState(latest), latest?.number ?: 0, latest?.recordedAt?.toString(),
+            pack?.versionNumber, pack?.createdAt, readiness.workOrderCount, readiness.documentCount, readiness.missingReasons.size)
+    }
+
     @Transactional(readOnly = true)
     fun reviewQueue(actor: UUID, org: UUID): ServiceDeliveryReviewQueueDto = ServiceDeliveryReviewQueueDto(org.toString(),
         repository.assigned(org, actor).filter { subject.assignedReviewer(actor, it) }.map { proposalDto(actor, it) },

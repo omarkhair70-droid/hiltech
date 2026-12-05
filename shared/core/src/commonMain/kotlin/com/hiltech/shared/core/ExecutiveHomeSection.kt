@@ -24,6 +24,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.hiltech.shared.core.design.HiltechSectionHeading
+import com.hiltech.shared.core.design.HiltechKeyValue
+import com.hiltech.shared.core.design.hiltechText
+import com.hiltech.shared.core.executive.executiveObligationsTrusted
 import com.hiltech.shared.core.design.HiltechStateTag
 import com.hiltech.shared.core.design.HiltechStateTone
 import com.hiltech.shared.core.design.HiltechShape
@@ -32,6 +35,8 @@ import com.hiltech.shared.core.executive.ExecutivePulseItem
 import com.hiltech.shared.core.executive.ExecutiveDestination
 import com.hiltech.shared.core.executive.ExecutiveHomeDto
 import com.hiltech.shared.core.executive.ExecutiveSectionDto
+import com.hiltech.shared.core.executive.ExecutiveServiceWorkItemDto
+import com.hiltech.shared.core.executive.ExecutiveStatusRowDto
 import com.hiltech.shared.core.executive.ExecutiveSourceReferenceDto
 import com.hiltech.shared.core.executive.resolveExecutiveDestination
 import com.hiltech.shared.core.executive.resolveExecutiveProjectSignalDestination
@@ -44,6 +49,11 @@ import com.hiltech.shared.core.executive.executiveSectionTrusted
 import com.hiltech.shared.core.executive.executiveDecisionsTrusted
 import com.hiltech.shared.core.executive.EXECUTIVE_PROJECT_SOURCE
 import com.hiltech.shared.core.executive.EXECUTIVE_ASSET_SOURCE
+import com.hiltech.shared.core.executive.EXECUTIVE_SUPPORT_SOURCE
+import com.hiltech.shared.core.executive.EXECUTIVE_MAINTENANCE_SOURCE
+import com.hiltech.shared.core.executive.EXECUTIVE_HANDOVER_SOURCE
+import com.hiltech.shared.core.executive.executiveHandoverState
+import com.hiltech.shared.core.executive.executiveServiceWindowTrusted
 
 /**
  * Native Windows + Android executive surface. Stateless by design:
@@ -279,12 +289,67 @@ fun ExecutiveHomeSection(
 
             HorizontalDivider()
 
-            Text("مصادر لم يتم تفعيلها بعد", style = MaterialTheme.typography.titleMedium)
-            Text(
-                "لن تظهر مبالغ أو كشوف مرتبات أو مبيعات أو التزامات صيانة حتى يعتمد كل نظام عقد القراءة والصلاحيات.",
-                style = MaterialTheme.typography.bodyMedium,
-            )
-            home.pendingDomains.forEach { domain ->
+            home.recordedObligations?.let { finance ->
+                Text(hiltechText("الذمم المسجلة", "Recorded obligations"), style = MaterialTheme.typography.titleMedium)
+                if (executiveObligationsTrusted(finance)) {
+                    Text(hiltechText("مكتب الحسابات · ", "Accounts and ledgers · ") + finance.sourceAsOf)
+                    if (finance.items.isEmpty()) {
+                        Text(hiltechText("لا توجد ذمم مسجلة في هذا المصدر.", "The source contains no recorded obligations."))
+                    }
+                    finance.items.forEach { item ->
+                        val kind = if (item.kind == "AP") hiltechText("الموردون", "Suppliers") else hiltechText("العملاء", "Customers")
+                        HiltechKeyValue(kind + " · " + item.currency, item.knownOutstanding)
+                        HiltechKeyValue(hiltechText("المتأخر حسب الاستحقاق المسجل", "Overdue with recorded due date"), item.knownOverdue)
+                        if (item.exceptionCount > 0 || item.openWithoutDueDate > 0) {
+                            Text(hiltechText("استثناءات ${item.exceptionCount} · بلا تاريخ استحقاق ${item.openWithoutDueDate}",
+                                "Exceptions ${item.exceptionCount} · missing due dates ${item.openWithoutDueDate}"),
+                                style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                } else {
+                    Text(hiltechText("تعذّر الوصول إلى مصدر الذمم المسجلة.", "The recorded obligations source is unavailable."))
+                }
+                HorizontalDivider()
+            }
+
+            home.supportWork?.let {
+                ExecutiveServiceWindow(it, EXECUTIVE_SUPPORT_SOURCE,
+                    hiltechText("أحدث بلاغات الدعم", "Recent support tickets"),
+                    hiltechText("المشاريع التي تديرها وتسمح صلاحيتك بقراءة بلاغاتها.", "Tickets you can read in projects you manage."),
+                    onOpenSource, canOpenDestination)
+                HorizontalDivider()
+            }
+            home.maintenanceWork?.let {
+                ExecutiveServiceWindow(it, EXECUTIVE_MAINTENANCE_SOURCE,
+                    hiltechText("أجندة زيارات الصيانة", "Maintenance agenda"),
+                    hiltechText("نافذة جزئية للزيارات الداخلية المخططة خلال سبعة أيام.", "A partial view of internally planned visits for the next seven days."),
+                    onOpenSource, canOpenDestination)
+                HorizontalDivider()
+            }
+            home.handoverWork?.let {
+                ExecutiveServiceWindow(it, EXECUTIVE_HANDOVER_SOURCE,
+                    hiltechText("تسليم المشاريع", "Project handovers"),
+                    hiltechText("حالة الحزمة وإصدارها ورد العميل حسب السجل المتاح.", "Package, release and client response from authorized project records."),
+                    onOpenSource, canOpenDestination)
+                HorizontalDivider()
+            }
+            home.payrollWork?.let {
+                ExecutiveStatusWindow(it, "FINANCE_PAYROLL_BATCHES",
+                    hiltechText("حالة تجهيز دفعات الرواتب", "Payroll batch preparation"))
+                HorizontalDivider()
+            }
+            home.commercialWork?.let {
+                ExecutiveStatusWindow(it, "COMMERCIAL_OPPORTUNITIES",
+                    hiltechText("أحدث الفرص التجارية", "Recent commercial opportunities"))
+                HorizontalDivider()
+            }
+
+            Text(hiltechText("مصادر بانتظار الربط", "Pending sources"), style = MaterialTheme.typography.titleMedium)
+            home.pendingDomains.filter {
+                (it.domain != "PAYROLL" || home.payrollWork == null) &&
+                    (it.domain != "SALES" || home.commercialWork == null) &&
+                    (it.domain != "HANDOVER" || home.handoverWork == null)
+            }.forEach { domain ->
                 Text(
                     domain.domain + " · " + domain.status,
                     style = MaterialTheme.typography.bodySmall,
@@ -308,6 +373,53 @@ fun ExecutiveHomeSection(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun ExecutiveStatusWindow(section: ExecutiveSectionDto<ExecutiveStatusRowDto>, source: String, title: String) {
+    val trusted = executiveSectionTrusted(section, source) && section.status == "PARTIAL" && section.partial &&
+        section.items.size <= 12 && section.items.all { it.label.isNotBlank() && it.state.isNotBlank() }
+    ExecutiveSectionHeader(title, section, hiltechText("نافذة جزئية من السجلات المصرح لك بقراءتها.",
+        "Partial window of records you are authorized to read."), trusted)
+    if (!trusted) return
+    if (section.items.isEmpty()) EmptyExecutiveSection()
+    section.items.forEach { item ->
+        val state = when (item.state) {
+            "INSTRUCTIONS_PREPARED" -> hiltechText("تعليمات الصرف مُجهزة", "Instructions prepared")
+            "DIFFERENTIAL_REVIEW_PENDING" -> hiltechText("فرق التسوية بانتظار المراجعة", "Differential review pending")
+            "AWAITING_INSTRUCTIONS" -> hiltechText("بانتظار تجهيز تعليمات الصرف", "Waiting for payment instructions")
+            else -> item.state
+        }
+        HiltechKeyValue(item.label, state)
+        if (source == "COMMERCIAL_OPPORTUNITIES") item.date?.let {
+            Text(hiltechText("تاريخ القرار المتوقع", "Expected decision") + " · " + it,
+                style = MaterialTheme.typography.bodySmall)
+        }
+    }
+}
+
+@Composable
+private fun ExecutiveServiceWindow(
+    section: ExecutiveSectionDto<ExecutiveServiceWorkItemDto>, source: String, title: String,
+    description: String, onOpenSource: (ExecutiveDestination) -> Unit,
+    canOpenDestination: (ExecutiveDestination) -> Boolean,
+) {
+    val trusted = executiveServiceWindowTrusted(section, source)
+    ExecutiveSectionHeader(title, section, description, trusted)
+    if (!trusted) return
+    if (section.items.isEmpty()) EmptyExecutiveSection()
+    section.items.forEach { item ->
+        ExecutiveSourceCard(
+            title = item.title,
+            detail = if (source == EXECUTIVE_HANDOVER_SOURCE) executiveHandoverState(item.state) else item.state,
+            sourceLine = item.projectCode + " · " + item.observedEventAt,
+            actionLabel = if (source == EXECUTIVE_HANDOVER_SOURCE) hiltechText("تفاصيل التسليم", "Handover status")
+                else hiltechText("افتح المشروع", "Open project"),
+            reference = item.projectReference,
+            onOpenSource = onOpenSource,
+            canOpenDestination = canOpenDestination,
+        )
     }
 }
 

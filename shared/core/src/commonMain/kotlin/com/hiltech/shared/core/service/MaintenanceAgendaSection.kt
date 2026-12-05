@@ -39,6 +39,7 @@ fun MaintenancePlanningAgendaSection(
     onOpenVisit: (visitId: String) -> Unit,
     modifier: Modifier = Modifier,
     canOpenVisit: Boolean = true,
+    openVisitLabel: String = "Open source visit and technical review",
 ) {
     var from by remember(state.projectId) { mutableStateOf(state.agenda?.from ?: "") }
     var to by remember(state.projectId) { mutableStateOf(state.agenda?.to ?: "") }
@@ -90,7 +91,7 @@ fun MaintenancePlanningAgendaSection(
                         style = MaterialTheme.typography.bodySmall)
                     if (canOpenVisit) {
                         OutlinedButton(onClick = { onOpenVisit(entry.visitId) }) {
-                            Text("Open source visit and technical review")
+                            Text(openVisitLabel)
                         }
                     }
                 }

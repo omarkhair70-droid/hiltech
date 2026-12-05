@@ -73,15 +73,18 @@ class PendingCommandReplayEngineTest {
     fun conflictPreservesLocalIntentAndBlocksDependentCommand() = withDatabase { db ->
         val parentId = "00000000-0000-0000-0000-000000001003"
         val childId = "00000000-0000-0000-0000-000000001004"
+        val grandchildId = "00000000-0000-0000-0000-000000001005"
 
         db.pendingCommandDao().insert(pendingCommand(parentId, sequence = 1))
         db.pendingCommandDao().insert(pendingCommand(childId, sequence = 2))
+        db.pendingCommandDao().insert(pendingCommand(grandchildId, sequence = 3))
         db.pendingCommandDependencyDao().insert(
             PendingCommandDependencyEntity(
                 operationId = childId,
                 dependsOnOperationId = parentId,
             ),
         )
+        db.pendingCommandDependencyDao().insert(PendingCommandDependencyEntity(grandchildId, childId))
 
         val executed = mutableListOf<String>()
         val engine = PendingCommandReplayEngine(
@@ -107,15 +110,81 @@ class PendingCommandReplayEngineTest {
 
         assertEquals(listOf(parentId), executed)
         assertEquals(1, summary.conflicts)
-        assertEquals(1, summary.dependencyBlocked)
+        assertEquals(2, summary.dependencyBlocked)
         assertNotNull(parent)
         assertNotNull(child)
         assertNotNull(conflict)
         assertEquals(PendingCommandStates.CONFLICT, parent.state)
         assertEquals(PendingCommandStates.BLOCKED_BY_CONFLICT, child.state)
+        assertEquals(PendingCommandStates.BLOCKED_BY_CONFLICT, db.pendingCommandDao().get(grandchildId)?.state)
         assertEquals("""{"intent":"preserve-me"}""", parent.payloadJson)
         assertEquals("STALE_ASSIGNMENT", conflict.conflictType)
         assertEquals(12, conflict.currentServerVersion)
+    }
+
+    @Test
+    fun terminalPrerequisitePersistsFailureForPendingAndDeferredDescendants() = withDatabase { db ->
+        val parent = pendingCommand("00000000-0000-0000-0000-000000001011", sequence = 1)
+        val child = pendingCommand("00000000-0000-0000-0000-000000001012", sequence = 2)
+        val grandchild = pendingCommand("00000000-0000-0000-0000-000000001013", sequence = 3).copy(
+            state = PendingCommandStates.RETRYABLE,
+            nextRetryAtEpochMs = 1_700_001_000_000,
+        )
+        val foreign = pendingCommand("00000000-0000-0000-0000-000000001014", sequence = 4).copy(
+            actorUserIdentityId = "other-actor",
+        )
+        listOf(parent, child, grandchild, foreign).forEach { db.pendingCommandDao().insert(it) }
+        db.pendingCommandDependencyDao().insert(PendingCommandDependencyEntity(child.operationId, parent.operationId))
+        db.pendingCommandDependencyDao().insert(PendingCommandDependencyEntity(grandchild.operationId, child.operationId))
+        db.pendingCommandDependencyDao().insert(PendingCommandDependencyEntity(foreign.operationId, parent.operationId))
+
+        val engine = PendingCommandReplayEngine(
+            database = db,
+            transport = PendingCommandTransport {
+                assertEquals(parent.operationId, it.operationId)
+                CommandTransportResult.Terminal(code = "PERMISSION_REVOKED")
+            },
+            clock = FixedClock(1_700_000_030_000),
+            replayScope = CommandReplayScope(parent.actorUserIdentityId, parent.deviceId),
+        )
+
+        assertEquals(1, engine.replayOnce().terminal)
+        assertEquals(0, engine.replayOnce().attempted)
+        assertEquals("PERMISSION_REVOKED", db.pendingCommandDao().get(parent.operationId)?.lastResultCode)
+        listOf(child, grandchild).forEach { original ->
+            val restored = assertNotNull(db.pendingCommandDao().get(original.operationId))
+            assertEquals(PendingCommandStates.FAILED_TERMINAL, restored.state)
+            assertEquals("DEPENDENCY_REJECTED", restored.lastResultCode)
+            assertEquals(null, restored.nextRetryAtEpochMs)
+            assertEquals(original.payloadJson, restored.payloadJson)
+        }
+        assertEquals(foreign, db.pendingCommandDao().get(foreign.operationId))
+    }
+
+    @Test
+    fun olderQueueDetectsFailureThroughAnAncestorWithRetryScheduledLater() = withDatabase { db ->
+        val parent = pendingCommand("00000000-0000-0000-0000-000000001021", sequence = 1).copy(
+            state = PendingCommandStates.FAILED_TERMINAL,
+            lastResultCode = "PERMISSION_REVOKED",
+        )
+        val deferred = pendingCommand("00000000-0000-0000-0000-000000001022", sequence = 2).copy(
+            state = PendingCommandStates.RETRYABLE,
+            nextRetryAtEpochMs = 1_700_001_000_000,
+        )
+        val child = pendingCommand("00000000-0000-0000-0000-000000001023", sequence = 3)
+        listOf(parent, deferred, child).forEach { db.pendingCommandDao().insert(it) }
+        db.pendingCommandDependencyDao().insert(PendingCommandDependencyEntity(deferred.operationId, parent.operationId))
+        db.pendingCommandDependencyDao().insert(PendingCommandDependencyEntity(child.operationId, deferred.operationId))
+
+        val engine = PendingCommandReplayEngine(
+            database = db,
+            transport = PendingCommandTransport { error("A blocked operation reached transport") },
+            clock = FixedClock(1_700_000_030_000),
+        )
+
+        assertEquals(0, engine.replayOnce().attempted)
+        assertEquals("DEPENDENCY_REJECTED", db.pendingCommandDao().get(child.operationId)?.lastResultCode)
+        assertEquals(PendingCommandStates.FAILED_TERMINAL, db.pendingCommandDao().get(child.operationId)?.state)
     }
 
     @Test

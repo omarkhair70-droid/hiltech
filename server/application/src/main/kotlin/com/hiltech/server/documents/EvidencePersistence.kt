@@ -152,6 +152,44 @@ data class FinanceExpenseReceiptEvidenceReservationInsert(
     val createdAt: Instant,
 )
 
+data class FinanceFinancingReceiptEvidenceReservationInsert(
+    val evidenceId: UUID,
+    val uploadSessionId: UUID,
+    val operationId: UUID,
+    val objectKey: String,
+    val organizationId: UUID,
+    val financingDraftId: UUID,
+    val contentType: String,
+    val originalFileName: String?,
+    val sizeBytes: Long,
+    val sha256: String,
+    val capturedAt: Instant,
+    val clientOccurredAt: Instant?,
+    val capturedByUserId: UUID,
+    val securityScanClass: String,
+    val uploadExpiresAt: Instant,
+    val createdAt: Instant,
+)
+
+data class FinanceStocktakeValuationEvidenceReservationInsert(
+    val evidenceId: UUID,
+    val uploadSessionId: UUID,
+    val operationId: UUID,
+    val objectKey: String,
+    val organizationId: UUID,
+    val adjustmentId: UUID,
+    val contentType: String,
+    val originalFileName: String?,
+    val sizeBytes: Long,
+    val sha256: String,
+    val capturedAt: Instant,
+    val clientOccurredAt: Instant?,
+    val capturedByUserId: UUID,
+    val securityScanClass: String,
+    val uploadExpiresAt: Instant,
+    val createdAt: Instant,
+)
+
 /** Common private signed-document payload; each owning adapter validates its own exact target. */
 data class PrivateDocumentEvidenceReservationInsert(
     val evidenceId: UUID,
@@ -291,6 +329,14 @@ interface EvidencePersistencePort {
         throw UnsupportedOperationException("Finance receipt Evidence target not configured.")
     }
 
+    fun insertFinanceStocktakeValuationReservation(value:FinanceStocktakeValuationEvidenceReservationInsert) {
+        throw UnsupportedOperationException("Stocktake valuation Evidence target not configured.")
+    }
+
+    fun insertFinanceFinancingReceiptReservation(value:FinanceFinancingReceiptEvidenceReservationInsert) {
+        throw UnsupportedOperationException("Financing receipt Evidence target not configured.")
+    }
+
     fun insertCommercialReservation(
         value: CommercialEvidenceReservationInsert,
     ) {
@@ -300,6 +346,12 @@ interface EvidencePersistencePort {
     fun insertServiceDeliveryReservation(value: PrivateDocumentEvidenceReservationInsert) {
         throw UnsupportedOperationException("Service delivery Evidence requires its canonical persistence adapter.")
     }
+
+    fun insertFinanceArDocumentReservation(value: PrivateDocumentEvidenceReservationInsert, sourceSha256: String) {
+        throw UnsupportedOperationException("Finance AR Evidence requires its canonical persistence adapter.")
+    }
+
+    fun financeArDocumentSourceSha256(evidenceId: UUID): String? = null
 
     fun insertSupplierTechnicalReservation(value: PrivateDocumentEvidenceReservationInsert) {
         throw UnsupportedOperationException("Supplier technical Evidence requires its canonical persistence adapter.")

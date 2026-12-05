@@ -12,12 +12,15 @@ enum class ExecutiveDestinationKind {
     APPROVAL_DETAIL,
     PROJECT_DETAIL,
     PROJECT_HEALTH,
+    HANDOVER_PROJECT,
     ASSET_AVAILABILITY,
 }
 
 data class ExecutiveDestination(
     val kind: ExecutiveDestinationKind,
     val entityId: String,
+    val inboxItemId: String? = null,
+    val signalSourceId: String? = null,
 )
 
 fun resolveExecutiveDestination(reference: ExecutiveSourceReferenceDto): ExecutiveDestination? {
@@ -28,7 +31,9 @@ fun resolveExecutiveDestination(reference: ExecutiveSourceReferenceDto): Executi
     if (reference.module == "INBOX" && reference.sourceType == "APPROVAL_REQUEST" && expectedId != null &&
         path == "/v1/approvals/$sourceId"
     ) {
-        return ExecutiveDestination(ExecutiveDestinationKind.APPROVAL_DETAIL, sourceId)
+        val inboxItem = reference.inboxItemId
+        if (inboxItem != null && canonicalExecutiveUuid(inboxItem) == null) return null
+        return ExecutiveDestination(ExecutiveDestinationKind.APPROVAL_DETAIL, sourceId, inboxItem)
     }
 
     if (reference.module == "PROJECTS") {
@@ -46,6 +51,12 @@ fun resolveExecutiveDestination(reference: ExecutiveSourceReferenceDto): Executi
         ) {
             return ExecutiveDestination(ExecutiveDestinationKind.PROJECT_HEALTH, match.groupValues[1])
         }
+    }
+
+    if (reference.module == "SERVICE_DELIVERY" && reference.sourceType == "HANDOVER_PROJECT" && expectedId != null &&
+        path == "/v1/projects/$sourceId/service-delivery/status"
+    ) {
+        return ExecutiveDestination(ExecutiveDestinationKind.HANDOVER_PROJECT, sourceId)
     }
 
     if (reference.module == "WAREHOUSE" && reference.sourceType == "ASSET" && expectedId != null &&
@@ -74,10 +85,10 @@ fun resolveExecutiveProjectSignalDestination(
     return target.takeIf {
         it.kind == ExecutiveDestinationKind.PROJECT_HEALTH &&
             it.entityId == enclosingProjectId
-    }
+    }?.copy(signalSourceId = reference.sourceId)
 }
 
-private fun canonicalExecutiveUuid(value: String): String? {
+internal fun canonicalExecutiveUuid(value: String): String? {
     val isCanonical = Regex(
         "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
     ).matches(value)

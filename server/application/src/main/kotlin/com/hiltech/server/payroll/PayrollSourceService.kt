@@ -44,6 +44,8 @@ class PayrollSourceService @Autowired constructor(
             financeHandoffAvailable = available("finance-handoff-enabled") && financeIntake?.ifAvailable != null,
             financeStatusAvailable = available("finance-results-enabled"),
             runReviewConfigured = repository.runReviewPolicyReady(organizationId, runPolicy.key),
+            finalPayAvailable = environment.getProperty("hiltech.payroll.final-pay-review-enabled", Boolean::class.java, false) &&
+                environment.getProperty("hiltech.payroll.separation-source-enabled", Boolean::class.java, false),
         )
     }
 
@@ -62,7 +64,6 @@ class PayrollSourceService @Autowired constructor(
                     records.none { it.domain == domain && it.employeeId == employee.employeeId && it.approvalState == "APPROVED" }
                 }) add("PAYROLL_${domain}_COVERAGE_REQUIRED")
             }
-            if (period.employees.any { it.employeeState != "ACTIVE" }) add("PAYROLL_FINAL_PAY_SCOPE_REQUIRED")
             val policy = records.singleOrNull { it.domain == "POLICY" && it.approvalState == "APPROVED" }
             if (policy != null && records.any { it.domain != "POLICY" && it.currency != policy.currency }) add("PAYROLL_SOURCE_CURRENCY_MISMATCH")
             if (policy != null && policy.deductionPolicyReference == null && records.any { r -> r.components.any { it.kind == "DEDUCTION" } }) {
@@ -71,6 +72,9 @@ class PayrollSourceService @Autowired constructor(
         }
         val verifiedBlockers = blockers.toMutableList()
         val provider = approvedInputs?.ifAvailable
+        if (provider == null && period.employees.any { it.employeeState != "ACTIVE" }) {
+            verifiedBlockers += "PAYROLL_FINAL_PAY_SCOPE_REQUIRED"
+        }
         if (verifiedBlockers.isEmpty() && provider != null) {
             val policy = provider.policyFor(organizationId, periodId)
             if (policy == null) verifiedBlockers += "PAYROLL_POLICY_NOT_VERIFIED"
@@ -81,7 +85,8 @@ class PayrollSourceService @Autowired constructor(
                     Payroll9bCalculator.calculate(organizationId, periodId, id, policy, inputs.components,
                         inputs.coverageReceipts, employee.employeeState, inputs.separation)
                 } catch (failure: ProductApiException) {
-                    verifiedBlockers += failure.code
+                    verifiedBlockers += if (failure.code == "PAYROLL_FINAL_ELIGIBILITY_NOT_VERIFIED")
+                        "PAYROLL_FINAL_PAY_SCOPE_REQUIRED" else failure.code
                 }
             }
         }

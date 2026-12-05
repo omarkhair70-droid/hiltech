@@ -17,9 +17,14 @@ import com.hiltech.shared.core.identity.auth.NativeOidcSessionManager
 import io.ktor.client.HttpClient
 import java.util.UUID
 
+internal class AndroidVerifiedSyncSession(
+    val actorId: String,
+    val currentAccessToken: suspend () -> String?,
+)
+
 class AndroidIdentityRuntime(
     private val context: Context,
-    httpClient: HttpClient,
+    private val httpClient: HttpClient,
     private val apiBaseUrl: String,
     oidcIssuer: String,
     oidcClientId: String,
@@ -47,28 +52,40 @@ class AndroidIdentityRuntime(
             null
         }
 
-    private val identityApi = IdentityApiClient(
+    private fun identityApi(tokenProvider: suspend () -> String?) = IdentityApiClient(
         client = httpClient,
         baseUrl = apiBaseUrl,
-        accessTokenProvider = {
-            session?.currentAccessToken()
-        },
+        accessTokenProvider = tokenProvider,
         correlationIdProvider = {
             UUID.randomUUID().toString()
         },
     )
 
+    private val identityApi = identityApi { currentAccessToken() }
+
     suspend fun currentAccessToken(): String? =
         session?.currentAccessToken()
 
-    suspend fun restoreIdentity(): IdentityBootstrapDto? {
+    suspend fun restoreIdentity(): IdentityBootstrapDto? =
+        bootstrapStoredSession()?.first
+
+    internal suspend fun verifySyncSession(): AndroidVerifiedSyncSession? {
+        val (identity, token) = bootstrapStoredSession() ?: return null
+        return AndroidVerifiedSyncSession(identity.identityId, boundAccessToken(token))
+    }
+
+    private suspend fun bootstrapStoredSession(): Pair<IdentityBootstrapDto, String>? {
         ensureConfigured()
-        val activeSession = session
-            ?: return null
-        if (activeSession.currentAccessToken() == null) return null
-        val identity = bootstrapCurrentIdentity()
-        store.saveVerifiedFieldIdentity(identity, installationId)
-        return identity
+        val token = currentAccessToken() ?: return null
+        val tokenProvider = boundAccessToken(token)
+        val identity = bootstrapCurrentIdentity(identityApi(tokenProvider))
+        if (tokenProvider() == null || identity.identityId.isBlank()) return null
+        store.saveVerifiedFieldIdentity(identity, installationId, token)
+        return identity to token
+    }
+
+    private fun boundAccessToken(token: String): suspend () -> String? = {
+        token.takeIf { store.load()?.accessToken == it }
     }
 
     /** Only a previously server-verified, same-token/same-installation identity may see stale field reads. */
@@ -113,7 +130,9 @@ class AndroidIdentityRuntime(
             store.clearPendingAttempt()
         }
 
-        val identity = bootstrapCurrentIdentity()
+        val tokenProvider = boundAccessToken(tokens.accessToken)
+        val signInApi = identityApi(tokenProvider)
+        val identity = bootstrapCurrentIdentity(signInApi)
 
         if (attempt.forceReauthentication) {
             val idToken = tokens.idToken
@@ -123,13 +142,16 @@ class AndroidIdentityRuntime(
                     message =
                         "Fresh authentication did not return an ID token.",
                 )
-            identityApi.completeReauthentication(
+            signInApi.completeReauthentication(
                 idToken = idToken,
                 installationId = installationId,
             )
         }
 
-        store.saveVerifiedFieldIdentity(identity, installationId)
+        if (tokenProvider() == null) {
+            throw NativeOidcException("OIDC_SESSION_CHANGED", "The HILTECH sign-in session changed.")
+        }
+        store.saveVerifiedFieldIdentity(identity, installationId, tokens.accessToken)
         return identity
     }
 
@@ -181,9 +203,9 @@ class AndroidIdentityRuntime(
             addCategory(Intent.CATEGORY_BROWSABLE)
         }
 
-    private suspend fun bootstrapCurrentIdentity():
+    private suspend fun bootstrapCurrentIdentity(api: IdentityApiClient):
         IdentityBootstrapDto {
-        identityApi.registerDevice(
+        api.registerDevice(
             DeviceRegistrationDto(
                 installationId = installationId,
                 platform = "ANDROID",
@@ -192,7 +214,7 @@ class AndroidIdentityRuntime(
                 osVersion = Build.VERSION.RELEASE,
             ),
         )
-        return identityApi.bootstrap(installationId)
+        return api.bootstrap(installationId)
     }
 
     private fun ensureConfigured() {

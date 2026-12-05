@@ -38,6 +38,9 @@ class ProductionGateTest(unittest.TestCase):
             "https://localhost",
             "https://foo.158.101.254.30.sslip.io",
             "https://auth.internal",
+            "https://api.hiltech.invalid",
+            "https://api.hiltech.example.com?token=example",
+            "https://@api.hiltech.example.com",
         ):
             with self.subTest(host=host):
                 with self.assertRaises(ValueError):

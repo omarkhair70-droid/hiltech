@@ -58,5 +58,4 @@ jobs:
             :shared:core:desktopTest \
             --tests com.hiltech.shared.core.work.FieldAssignedAssetLookupApiClientTest \
             :apps:androidApp:compileDebugKotlin \
-            -Philtech.assignedAssetLookupEnabled=true \
             --no-configuration-cache --console=plain

@@ -10,6 +10,7 @@ import com.hiltech.server.approval.ApprovalRequestState
 import com.hiltech.server.approval.ApprovalSubjectRef
 import com.hiltech.server.audit.AuditEventRecord
 import com.hiltech.server.audit.AuditEventWriter
+import com.hiltech.server.documents.FinanceArDocumentSource
 import com.hiltech.server.platform.HiltechRequestContext
 import com.hiltech.server.platform.IdempotencyKeyContract
 import com.hiltech.server.platform.IdempotentCommandExecutor
@@ -224,6 +225,7 @@ class FinanceArInvoiceIssuanceService @org.springframework.beans.factory.annotat
             ).singleOrNull() ?: stale()
             if(locked!=snap.candidateId || subject.current(org,proposal)!=snap)
                 stale()
+            requireCurrentContractInvoice(jdbc,org,snap.candidateId,clock.instant().atOffset(ZoneOffset.UTC))
             val original=FinanceArIssuanceSnapshot(
                 org,snap.candidateId,snap.customerOrganizationId,
                 snap.invoiceNumber,snap.documentEvidenceId,snap.commercialSourceHash,
@@ -321,6 +323,18 @@ class FinanceArInvoiceIssuanceService @org.springframework.beans.factory.annotat
         approvalRequestId=approval,issuedInvoiceId=invoice,replayed=replayed,
         recordedInternally=invoice!=null,
     )
+    internal fun invoiceDocumentSource(actor: UUID, candidate: UUID): FinanceArDocumentSource? {
+        val source = jdbc.query(
+            """SELECT organization_id, commercial_source_sha256
+              FROM finance_ar_invoice_candidate
+              WHERE id=? AND created_by_user_id=? AND state='DRAFT'""",
+            { row, _ -> FinanceArDocumentSource(row.getObject(1, UUID::class.java), row.getString(2)) },
+            candidate, actor,
+        ).singleOrNull() ?: return null
+        authority(actor, source.organizationId, "hiltech.finance.receivables.invoice-issuance.preparer-authority-key")
+        return source
+    }
+
     private fun authority(actor: UUID, org: UUID, property: String) {
         if (!subject.enabled()) unavailable()
         currentOperationalAuthority(operationalAuthority, approvals, actor, org, property,
