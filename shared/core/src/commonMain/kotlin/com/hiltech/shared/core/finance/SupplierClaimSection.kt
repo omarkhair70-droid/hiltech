@@ -247,7 +247,7 @@ private fun RefundCorrectionForm(
 }
 
 @Composable
-private fun ClaimTerms(row: SupplierClaimRowDto) {
+internal fun ClaimTerms(row: SupplierClaimRowDto) {
     HiltechKeyValue(hiltechText("الإجراء", "Action"), claimActionLabel(row.action))
     HiltechKeyValue(hiltechText("الإشعار الأصلي", "Original credit"), "${row.supplier} · ${row.creditReference}")
     HiltechKeyValue(hiltechText("المستند المؤيد", "Supporting document"), "${row.documentReference} · ${row.documentOn}")

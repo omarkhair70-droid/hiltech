@@ -3231,6 +3231,7 @@ fun main() {
                                 onReauthenticate = { signIn(true) },
                                 valuationEvidence = serviceEvidence,
                                 pickValuationDocument = { serviceDocuments.pickDocument() },
+                                supplierClaims = runtime.financeEvidenceReadApis.paymentReadiness,
                             ))
                         }
                         if (operationAvailable(ProductOperation.FINANCE_PROJECT_SOURCES)) {

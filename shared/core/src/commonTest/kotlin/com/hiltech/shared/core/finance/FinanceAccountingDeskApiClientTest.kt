@@ -35,6 +35,31 @@ class FinanceAccountingDeskApiClientTest {
         assertFalse(financeDeskLedgerMatches(report.copy(journals = listOf(posted.copy(sourceId = "unverified"))), org, period, 0))
     }
 
+    @Test
+    fun postedSupplierClaimNavigationAcceptsOnlyTheExactSource() = runBlocking {
+        val posted = SupplierClaimRowDto(
+            id = account, reversalId = period, action = "REFUND", supplier = "Test supplier",
+            creditReference = "CN-001", currency = "EGP", amount = "55",
+            debitAccount = "Bank", creditAccount = "Supplier receivable", bankReference = "BANK-55",
+            period = "2026-11-01 – 2026-11-30", documentReference = "Refund confirmation", documentOn = "2026-11-26",
+            reason = "Refund matched to supplier confirmation", state = "POSTED", canPost = false, journalId = journal,
+        )
+        var supplied = posted
+        val http = HttpClient(MockEngine { request ->
+            assertEquals(HttpMethod.Get,request.method)
+            assertEquals("/v1/finance/organizations/$org/supplier-commercial-claims/$account",request.url.encodedPath)
+            respond(Json.encodeToString(SupplierClaimRowDto.serializer(),supplied),HttpStatusCode.OK,
+                headersOf(HttpHeaders.ContentType,"application/json"))
+        })
+        try {
+            val api = FinancePaymentPreflightApiClient(HiltechApiClient(http,"https://finance.test",
+                {"synthetic-token"},{"synthetic-correlation"}))
+            assertEquals(posted,api.postedSupplierClaim(org,account,"synthetic-install"))
+            supplied=posted.copy(id=period)
+            assertFailsWith<IllegalStateException> { api.postedSupplierClaim(org,account,"synthetic-install") }
+        } finally { http.close() }
+    }
+
     private val selectedPeriod = FinanceDeskPeriodDto(period, "2026-10-01", "2026-10-31", "OPEN")
     private val restricted = FinancePeriodReadinessDto(
         org, period, selectedPeriod.dateStart, selectedPeriod.dateEnd, "OPEN", "2026-11-03T12:00:00Z",

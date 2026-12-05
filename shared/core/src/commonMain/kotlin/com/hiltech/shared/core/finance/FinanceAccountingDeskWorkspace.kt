@@ -42,14 +42,54 @@ fun financeAccountingDeskWorkspace(client:FinanceAccountingDeskApiClient,identit
     organizationId:String,installationId:String,ledgerEnabled:Boolean,stockFlowOperator:Boolean=false,
     newOperationId:(()->String)?=null,onReauthenticate:()->Unit={},
     valuationEvidence:com.hiltech.shared.core.evidence.EvidenceApiClient?=null,
-    pickValuationDocument:(suspend()->com.hiltech.shared.core.procurement.ServiceSelectedFile?)?=null):NativeOperationalWorkspace =
+    pickValuationDocument:(suspend()->com.hiltech.shared.core.procurement.ServiceSelectedFile?)?=null,
+    supplierClaims:FinancePaymentPreflightApiClient?=null):NativeOperationalWorkspace =
     NativeOperationalWorkspace(id="finance-accounting-desk",label="الحسابات والدفتر",
         canReadSource={
             deskAvailable { client.exposure(organizationId,"AP",0,installationId) }!=null
         },
         content={ _ -> key(client,identityId,organizationId,installationId,ledgerEnabled) {
-            FinanceAccountingDesk(client,organizationId,installationId,ledgerEnabled,stockFlowOperator,newOperationId,onReauthenticate,valuationEvidence,pickValuationDocument)
+            FinanceAccountingDesk(client,organizationId,installationId,ledgerEnabled,stockFlowOperator,newOperationId,onReauthenticate,valuationEvidence,pickValuationDocument,supplierClaims)
         }})
+
+private val supplierClaimDeskKinds = setOf(
+    "SUPPLIER_CLAIM_RECOGNITION","SUPPLIER_COMMERCIAL_REFUND","SUPPLIER_CLAIM_WRITE_OFF","SUPPLIER_COMMERCIAL_REFUND_VOID",
+)
+
+@Composable
+private fun SupplierClaimJournalSource(
+    api: FinancePaymentPreflightApiClient, org: String, device: String, proposal: String, journal: String,
+) {
+    var open by remember { mutableStateOf(false) }
+    var revision by remember { mutableIntStateOf(0) }
+    var source by remember { mutableStateOf<SupplierClaimRowDto?>(null) }
+    var unavailable by remember { mutableStateOf(false) }
+    LaunchedEffect(open,revision,proposal) {
+        if (!open) return@LaunchedEffect
+        source=null
+        unavailable=false
+        try {
+            source=api.postedSupplierClaim(org,proposal,device).also { check(it.journalId==journal) }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            unavailable=true
+        }
+    }
+    OutlinedButton(onClick={open=!open}) {
+        Text(if(open) hiltechText("إخفاء سجل المطالبة","Hide supplier claim") else hiltechText("فتح سجل المطالبة","Open supplier claim"))
+    }
+    if (open) {
+        source?.let { ClaimTerms(it) }
+        if (unavailable) {
+            Text(hiltechText("سجل المطالبة غير متاح لهذا الحساب حالياً.","Supplier claim source is currently unavailable."),
+                color=MaterialTheme.colorScheme.error)
+            TextButton(onClick={revision++}) { Text(hiltechText("إعادة المحاولة","Retry")) }
+        } else if (source==null) {
+            Text(hiltechText("جارٍ تحميل المطالبة…","Loading supplier claim…"))
+        }
+    }
+}
 
 @Composable
 private fun deskKind(kind:String):String=when(kind) {
@@ -79,7 +119,8 @@ private fun deskKind(kind:String):String=when(kind) {
 private fun FinanceAccountingDesk(client:FinanceAccountingDeskApiClient,org:String,installation:String,ledgerEnabled:Boolean,
     stockFlowOperator:Boolean,newOperationId:(()->String)?,onReauthenticate:()->Unit,
     valuationEvidence:com.hiltech.shared.core.evidence.EvidenceApiClient?,
-    pickValuationDocument:(suspend()->com.hiltech.shared.core.procurement.ServiceSelectedFile?)?) {
+    pickValuationDocument:(suspend()->com.hiltech.shared.core.procurement.ServiceSelectedFile?)?,
+    supplierClaims:FinancePaymentPreflightApiClient?) {
     var tab by remember { mutableStateOf("AP") }
     var periods by remember { mutableStateOf<FinanceDeskPeriodsDto?>(null) }
     var periodId by remember { mutableStateOf("") }
@@ -212,6 +253,9 @@ private fun FinanceAccountingDesk(client:FinanceAccountingDeskApiClient,org:Stri
                             journal.sourceId?.let { HiltechKeyValue(hiltechText("مرجع سجل المصدر", "Source record ID"), it) }
                             journal.relatedAccountingRecordId?.let { HiltechKeyValue(hiltechText("معرّف السجل المحاسبي المرتبط", "Linked accounting record ID"), it) }
                             journal.approvalId?.let { HiltechKeyValue(hiltechText("مرجع الاعتماد", "Approval ID"), it) }
+                            if (supplierClaims!=null && journal.sourceId!=null && journal.kind in supplierClaimDeskKinds) {
+                                key(journal.id) { SupplierClaimJournalSource(supplierClaims,org,installation,journal.sourceId,journal.id) }
+                            }
                         }
                     }
                 }

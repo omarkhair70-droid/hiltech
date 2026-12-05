@@ -189,6 +189,12 @@ class FinanceSupplierClaim(
         return SupplierClaimPage(org,canPrepare,sources,accounts,bank,periods,ids.map { detail(actor,org,it,operator,periods.isNotEmpty()) })
     }
     @Transactional(readOnly = true)
+    fun postedSource(actor: UUID, org: UUID, proposal: UUID): SupplierClaimRow {
+        if (!roles.authorized(actor,org,"preparer") && !canPost(actor,org)) claimHidden()
+        return detail(actor,org,proposal,false).takeIf { it.state=="POSTED" } ?: claimHidden()
+    }
+
+    @Transactional(readOnly = true)
     fun review(actor: UUID, approval: UUID): SupplierClaimRow {
         val request = approvals.loadPendingAssignedRequest(approval)?.takeIf {
             it.subjectType == SUPPLIER_COMMERCIAL_CLAIM && it.state == ApprovalRequestState.PENDING && it.requesterUserId != actor
@@ -328,6 +334,10 @@ class FinanceSupplierClaim(
 class FinanceSupplierClaimController(private val service: FinanceSupplierClaim) {
     @GetMapping("/v1/finance/organizations/{org}/supplier-commercial-claims")
     fun page(http: HttpServletRequest, @PathVariable org: UUID) = noStore(service.page(actor(http), org))
+
+    @GetMapping("/v1/finance/organizations/{org}/supplier-commercial-claims/{proposal}")
+    fun postedSource(http: HttpServletRequest, @PathVariable org: UUID, @PathVariable proposal: UUID) =
+        noStore(service.postedSource(actor(http),org,proposal))
 
     @GetMapping("/v1/finance/supplier-commercial-claim-reviews/{approval}")
     fun review(http: HttpServletRequest, @PathVariable approval: UUID) = noStore(service.review(actor(http), approval))

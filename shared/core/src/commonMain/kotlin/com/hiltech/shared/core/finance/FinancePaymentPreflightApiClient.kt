@@ -145,6 +145,12 @@ class FinancePaymentPreflightApiClient(
             decode = { json.decodeFromString(SupplierClaimPageDto.serializer(), it) })
             .also { check(it.organizationId == org) }
 
+    internal suspend fun postedSupplierClaim(org: String, proposal: String, device: String): SupplierClaimRowDto =
+        api.request(HttpMethod.Get, "/v1/finance/organizations/${uuid(org)}/supplier-commercial-claims/${uuid(proposal)}",
+            options = HiltechRequestOptions(installationId = device),
+            decode = { json.decodeFromString(SupplierClaimRowDto.serializer(), it) })
+            .also { check(it.id == proposal && it.state == "POSTED" && it.journalId != null) }
+
     internal suspend fun prepareSupplierClaim(org: String, input: SupplierClaimDraftDto, device: String): SupplierClaimRowDto =
         claimCommand(org, "", input.operationId, json.encodeToString(SupplierClaimDraftDto.serializer(), input), device)
             .also { check(it.reversalId == input.reversalId && it.action == input.action) }

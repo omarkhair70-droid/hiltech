@@ -663,6 +663,7 @@ class MainActivity : ComponentActivity() {
                                 onReauthenticate = ::startReauthentication,
                                 valuationEvidence = serviceEvidence,
                                 pickValuationDocument = { serviceDocuments.pickDocument() },
+                                supplierClaims = hiltechApplication.financeEvidenceReadApis.paymentReadiness,
                             ))
                         }
                         if (operationAvailable(ProductOperation.FINANCE_PROJECT_SOURCES)) {
