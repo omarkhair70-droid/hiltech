@@ -46,7 +46,10 @@ fun main() = runBlocking {
             "status":"GL_STOCK_COST_POSTED","journalId":"$journal","sourceRecordId":"$movement",
             "fiscalPeriodStart":"2026-12-01","fiscalPeriodEnd":"2026-12-31"}],
             "hasMore":false,"offset":0,"observedAt":"2026-12-04T11:00:00Z",
-            "isAProfitAndLossStatement":false,"isBankReconciliation":false,"mixesDifferentCurrencies":false}""".encodeToByteArray()
+            "isAProfitAndLossStatement":false,"isBankReconciliation":false,"mixesDifferentCurrencies":false,
+            "postedContribution":[{"periodId":"55555555-5555-4555-8555-555555555555",
+               "periodStart":"2026-12-01","periodEnd":"2026-12-31","currency":"EGP",
+               "revenue":"12000.00","directCost":"4825.00","contribution":"7175.00","journalCount":2,"journalsNeedingReview":0}]}""".encodeToByteArray()
         call.responseHeaders.set("Content-Type", "application/json")
         call.sendResponseHeaders(200, body.size.toLong())
         call.responseBody.use { it.write(body) }
@@ -61,7 +64,7 @@ fun main() = runBlocking {
             check(workspace.canReadSource())
             for (width in listOf(420, 1080)) {
                 for (language in HiltechLanguage.entries) {
-                    val scene = ImageComposeScene(width, 950, coroutineContext = coroutineContext) {
+                    val scene = ImageComposeScene(width, 1280, coroutineContext = coroutineContext) {
                         HiltechLanguageProvider(language) {
                             HiltechOperationalTheme(dark = false) { workspace.content {} }
                         }
@@ -69,6 +72,8 @@ fun main() = runBlocking {
                     try {
                         scene.awaitNode("Site north / الموقع الشمالي", clickable = true)
                             .config[SemanticsActions.OnClick].action!!.invoke()
+                        scene.awaitNode(language.text("مساهمة المشروع المرحّلة", "Posted project contribution"))
+                        scene.awaitNode("7175.00")
                         val action = language.text("عرض المراجع", "View references")
                         scene.awaitNode(action, clickable = true).config[SemanticsActions.OnClick].action!!.invoke()
                         scene.awaitNode(journal)
