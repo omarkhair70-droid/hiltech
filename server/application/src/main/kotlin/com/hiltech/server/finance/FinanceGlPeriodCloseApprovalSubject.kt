@@ -45,7 +45,7 @@ class FinanceGlPeriodCloseApprovalSubject(
     private val approvals: ApprovalPersistencePort,
     private val environment: Environment,
     private val clock: Clock,
-    private val companyCertification: ObjectProvider<FinanceCompanyPeriodCertificationSource>? = null,
+    private val companyCertification: ObjectProvider<FinanceCompanyPeriodCertificationSource>,
 ) : ApprovalSubjectVersionSource {
     override fun supports(subjectType: String): Boolean =
         subjectType == FINANCE_GL_PERIOD_CLOSE_SUBJECT
@@ -120,7 +120,7 @@ class FinanceGlPeriodCloseApprovalSubject(
             """.trimIndent(), String::class.java, periodId, org,
         ) ?: return null
         val checklist = financeCloseChecklistDigest(readiness, priorDigest)
-        val certification=companyCertification?.getIfAvailable()
+        val certification=companyCertification.getIfAvailable()
             ?.currentRecorded(org,periodId,actual.sha256) ?: return null
 
         val input = listOf(

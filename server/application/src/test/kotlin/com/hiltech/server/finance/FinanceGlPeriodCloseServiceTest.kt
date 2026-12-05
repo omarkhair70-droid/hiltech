@@ -11,11 +11,14 @@ import com.hiltech.server.audit.AuditEventWriter
 import com.hiltech.server.platform.IdempotentCommandExecutor
 import com.hiltech.server.platform.ProductApiException
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.mockito.Mockito
+import org.springframework.beans.factory.support.StaticListableBeanFactory
+import org.springframework.context.annotation.AnnotationConfigApplicationContext
 import org.springframework.core.env.MapPropertySource
 import org.springframework.core.env.StandardEnvironment
 import org.springframework.jdbc.core.JdbcTemplate
@@ -23,6 +26,7 @@ import java.time.Clock
 import java.time.Instant
 import java.time.ZoneOffset
 import java.util.UUID
+import java.util.function.Supplier
 
 class FinanceGlPeriodCloseServiceTest {
     private val jdbc=Mockito.mock(JdbcTemplate::class.java)
@@ -154,8 +158,19 @@ class FinanceGlPeriodCloseApprovalSubjectTest {
             "hiltech.finance.gl-period-close.policy-key" to policyKey,
         )))
         return FinanceGlPeriodCloseApprovalSubject(
-            jdbc,approvals,env,clock,
+            jdbc,approvals,env,clock,StaticListableBeanFactory().getBeanProvider(FinanceCompanyPeriodCertificationSource::class.java),
         )
+    }
+
+    @Test fun springInstantiatesThePeriodCloseApprovalSubjectWithItsCertificationProvider() {
+        AnnotationConfigApplicationContext().use { context ->
+            context.registerBean(JdbcTemplate::class.java,Supplier {jdbc})
+            context.registerBean(ApprovalPersistencePort::class.java,Supplier {approvals})
+            context.registerBean(Clock::class.java,Supplier {clock})
+            context.register(FinanceGlPeriodCloseApprovalSubject::class.java)
+            context.refresh()
+            assertNotNull(context.getBean(FinanceGlPeriodCloseApprovalSubject::class.java))
+        }
     }
 
     @Test fun featureOffEvenWhenCompanyPolicyKeyProvided() {
