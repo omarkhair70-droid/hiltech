@@ -166,7 +166,9 @@ private suspend fun verifyProjectFinanceHandoff(output: Path) {
                             if (condition()) return
                             delay(20)
                         }
-                        error("Missing ${language.code} $description")
+                        val text = scene.nodes().flatMap { it.config.getOrNull(SemanticsProperties.Text).orEmpty().asSequence() }
+                            .map { it.text }.take(16).joinToString()
+                        error("Missing ${language.code} $description (commercial=${parentReads.get()}, finance=${financeReads.get()}, visible=$text)")
                     }
                     fun has(value: String) = scene.nodes().any { node ->
                         node.config.getOrNull(SemanticsProperties.Text)?.any { it.text == value } == true
@@ -229,7 +231,8 @@ private suspend fun verifyProjectFinanceHandoff(output: Path) {
 private fun ImageComposeScene.node(label: String): SemanticsNode =
     nodes().first { node ->
         node.config.getOrNull(SemanticsProperties.Text)?.any { it.text == label } == true &&
-            node.config.getOrNull(SemanticsActions.OnClick) != null
+            node.config.getOrNull(SemanticsActions.OnClick) != null &&
+            !node.config.contains(SemanticsProperties.Disabled)
     }
 
 @OptIn(ExperimentalComposeUiApi::class)
