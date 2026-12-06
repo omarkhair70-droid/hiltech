@@ -84,18 +84,29 @@ private fun ServicePayableRegister(
     var form by remember { mutableStateOf<String?>(null) }
     var confirmation by remember { mutableStateOf<String?>(null) }
     var failure by remember { mutableStateOf<String?>(null) }
+    var registerUnavailable by remember { mutableStateOf(false) }
+    var registerDenied by remember { mutableStateOf(false) }
+    var wasAuthorized by remember { mutableStateOf(false) }
     val busy = session.busy
     var offset by remember { mutableIntStateOf(0) }
     var revision by remember { mutableIntStateOf(0) }
     val pending = session.pending
     val scope = rememberCoroutineScope()
     LaunchedEffect(revision, offset) {
+        registerUnavailable = false
         try {
             page = api.servicePayables(org, device, offset)
+            wasAuthorized = true
+            registerDenied = false
         } catch (e: CancellationException) {
             throw e
+        } catch (e: HiltechApiException) {
+            page = null
+            if (e.httpStatus in setOf(401, 403, 404) || e.code == "REAUTH_REQUIRED") registerDenied = true
+            registerUnavailable = true
         } catch (_: Exception) {
             page = null
+            registerUnavailable = true
         }
     }
 
@@ -119,7 +130,13 @@ private fun ServicePayableRegister(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: HiltechApiException) {
-                failure = if (e.httpStatus in setOf(400, 403, 404, 409, 422)) "REJECTED" else "RETRY"
+                if (e.httpStatus in setOf(401, 403) || e.code == "REAUTH_REQUIRED") {
+                    page = null
+                    registerDenied = true
+                    registerUnavailable = true
+                    return@launch
+                }
+                failure = if (e.httpStatus in setOf(400, 404, 409, 422)) "REJECTED" else "RETRY"
                 if (failure == "REJECTED") {
                     session.pending = null
                     confirmation = null
@@ -133,7 +150,27 @@ private fun ServicePayableRegister(
         }
     }
 
-    val data = page ?: return
+    val data = page
+    if (data == null) {
+        if (pending != null || (wasAuthorized && registerUnavailable && !registerDenied)) {
+            HiltechPanel(Modifier.fillMaxWidth()) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(when {
+                        !registerUnavailable -> hiltechText("جارٍ قراءة سجل الخدمات المشتراة…", "Reading the purchased service register…")
+                        registerDenied -> hiltechText("تعذّر تأكيد صلاحية حسابات الخدمات. أعد التحقق من الوصول.",
+                            "Purchased service accounting access could not be verified. Recheck access.")
+                        else -> hiltechText("تعذّر قراءة سجل الخدمات المشتراة.", "The purchased service register could not be read.")
+                    },
+                        color = MaterialTheme.colorScheme.error)
+                    if (pending != null && !registerDenied) ServicePayableRetry(!busy) { submit(pending) }
+                    if (registerUnavailable) OutlinedButton(enabled = !busy, onClick = { revision++ }) {
+                        Text(hiltechText("تحديث سجل الخدمات", "Refresh service register"))
+                    }
+                }
+            }
+        }
+        return
+    }
     val editable = !busy && pending == null
     OutlinedButton(enabled = editable, onClick = { expanded = !expanded }) {
         Text(hiltechText("حسابات الخدمات المشتراة", "Purchased service accounting"))
@@ -146,7 +183,7 @@ private fun ServicePayableRegister(
                 color = MaterialTheme.colorScheme.error,
             )
             pending?.let { command ->
-                OutlinedButton(enabled = !busy, onClick = { submit(command) }) { Text(hiltechText("إعادة نفس الطلب", "Retry same request")) }
+                ServicePayableRetry(!busy) { submit(command) }
             }
             HiltechRecordPicker(hiltechText("طلبات الترحيل والعكس", "Posting and reversal requests"), selected,
                 data.records.map { HiltechRecordChoice(it.id, it.document.invoiceNumber, it.document.supplier) },
@@ -191,6 +228,11 @@ private fun ServicePayableRegister(
             if (editable) OutlinedButton(onClick = { failure = null; revision++ }) { Text(hiltechText("تحديث السجل", "Refresh register")) }
         }
     }
+}
+
+@Composable
+private fun ServicePayableRetry(enabled: Boolean, retry: () -> Unit) {
+    OutlinedButton(enabled = enabled, onClick = retry) { Text(hiltechText("إعادة نفس الطلب", "Retry same request")) }
 }
 
 @Composable
