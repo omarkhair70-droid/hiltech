@@ -213,3 +213,11 @@ tasks.register<JavaExec>("renderFixedAssetEvidence") {
     classpath = testRuntimeClasspath
     mainClass.set("com.hiltech.desktop.evidence.FixedAssetRenderEvidenceKt")
 }
+
+tasks.register<JavaExec>("verifyServicePayableRecovery") {
+    group = "verification"
+    description = "Exercises purchased-service command recovery and denied access in the Desktop Compose UI."
+    dependsOn(tasks.named("testClasses"))
+    classpath = testRuntimeClasspath
+    mainClass.set("com.hiltech.desktop.evidence.ServicePayableRecoveryEvidenceKt")
+}
