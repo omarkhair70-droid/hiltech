@@ -97,6 +97,12 @@ class FinancePaymentPreflightApiClient(
         servicePayableCommand(org, "/${uuid(id)}/post", operation, json.encodeToString(PostSupplierClaimDto.serializer(), PostSupplierClaimDto(operation)), device)
             .also { check(it.id == id && it.state == "POSTED" && it.journalId != null) }
 
+    internal suspend fun postedServicePayable(org: String, journal: String, device: String): ServicePayableRecordDto =
+        api.request(HttpMethod.Get, "/v1/finance/organizations/${uuid(org)}/service-payables/journals/${uuid(journal)}",
+            options = HiltechRequestOptions(installationId = device),
+            decode = { json.decodeFromString(ServicePayableRecordDto.serializer(), it) })
+            .also { check(it.organizationId == org && it.state == "POSTED" && it.journalId == journal && !it.canPost) }
+
     private suspend fun servicePayableCommand(org: String, path: String, operation: String, body: String, device: String): ServicePayableRecordDto =
         api.request(HttpMethod.Post, "/v1/finance/organizations/${uuid(org)}/service-payables$path",
             options = HiltechRequestOptions(installationId = device, idempotencyKey = uuid(operation)), requestBody = body,

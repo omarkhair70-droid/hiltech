@@ -56,7 +56,7 @@ fun financeAccountingDeskWorkspace(client:FinanceAccountingDeskApiClient,identit
 
 private val supplierClaimDeskKinds = setOf(
     "SUPPLIER_CLAIM_RECOGNITION","SUPPLIER_COMMERCIAL_REFUND","SUPPLIER_CLAIM_WRITE_OFF","SUPPLIER_COMMERCIAL_REFUND_VOID",
-    "SUPPLIER_DISPATCH_LOSS","SUPPLIER_DISPATCH_LOSS_REVERSAL","SERVICE_AP","SERVICE_AP_REVERSAL",
+    "SUPPLIER_DISPATCH_LOSS","SUPPLIER_DISPATCH_LOSS_REVERSAL",
 )
 
 @Composable
@@ -283,6 +283,12 @@ private fun FinanceAccountingDesk(client:FinanceAccountingDeskApiClient,org:Stri
                             journal.approvalId?.let { HiltechKeyValue(hiltechText("مرجع الاعتماد", "Approval ID"), it) }
                             if (supplierClaims!=null && journal.sourceId!=null && journal.kind in supplierClaimDeskKinds) {
                                 key(journal.id) { SupplierClaimJournalSource(supplierClaims,org,installation,journal.sourceId,journal.id) }
+                            }
+                            if (supplierClaims != null && journal.sourceId != null && journal.kind in setOf("SERVICE_AP", "SERVICE_AP_REVERSAL")) {
+                                key(journal.id) {
+                                    ServicePayableJournalSource(supplierClaims, org, installation, journal.id,
+                                        journal.sourceId, reversal = journal.kind == "SERVICE_AP_REVERSAL")
+                                }
                             }
                             if (supplierClaims!=null && journal.sourceId!=null &&
                                 journal.kind in setOf("FIXED_ASSET_DEPRECIATION","FIXED_ASSET_DERECOGNITION","FIXED_ASSET_DEPRECIATION_REVERSAL")) {

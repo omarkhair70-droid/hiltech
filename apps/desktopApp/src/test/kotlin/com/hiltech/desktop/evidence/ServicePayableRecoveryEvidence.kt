@@ -15,9 +15,11 @@ import androidx.compose.ui.semantics.getOrNull
 import com.hiltech.shared.core.design.HiltechLanguage
 import com.hiltech.shared.core.design.HiltechLanguageProvider
 import com.hiltech.shared.core.design.HiltechOperationalTheme
+import com.hiltech.shared.core.finance.FinanceAccountingDeskApiClient
 import com.hiltech.shared.core.finance.FinancePaymentPreflightApiClient
 import com.hiltech.shared.core.finance.FinancePaymentPreflightSection
 import com.hiltech.shared.core.finance.ServicePayableCommandSession
+import com.hiltech.shared.core.finance.financeAccountingDeskWorkspace
 import com.hiltech.shared.core.network.HiltechApiClient
 import com.sun.net.httpserver.HttpServer
 import io.ktor.client.HttpClient
@@ -31,11 +33,13 @@ private const val organization = "11111111-1111-4111-8111-111111111111"
 private const val proposal = "22222222-2222-4222-8222-222222222222"
 private const val operation = "33333333-3333-4333-8333-333333333333"
 private const val journal = "44444444-4444-4444-8444-444444444444"
+private const val period = "55555555-5555-4555-8555-555555555555"
+private const val invoiceId = "66666666-6666-4666-8666-666666666666"
 private const val invoice = "SRV-2026-018"
 
 private fun record(posted: Boolean) = """{
     "id":"$proposal", "organizationId":"$organization", "action":"RECOGNIZE",
-    "document":{"id":"$proposal","supplier":"Workshop service","invoiceNumber":"$invoice",
+    "document":{"id":"$invoiceId","supplier":"Workshop service","invoiceNumber":"$invoice",
         "invoiceDate":"2026-12-06","currency":"EGP","gross":"114.00","tax":"14.00"},
     "period":"December 2026","expenseAccount":"6100","payableAccount":"2100","taxAccount":"1420",
     "taxTreatment":"RECOVERABLE","expenseAmount":"100.00","recoverableTax":"14.00",
@@ -51,11 +55,19 @@ private fun page(posted: Boolean) = """{
 @OptIn(ExperimentalComposeUiApi::class)
 fun main() = runBlocking {
     val registerStatus = AtomicInteger(200)
+    val sourceStatus = AtomicInteger(404)
     val writes = CopyOnWriteArrayList<Pair<String?, String>>()
     val path = "/v1/finance/organizations/$organization/service-payables"
+    val deskPath = "/v1/finance/organizations/$organization/accounting-desk"
+    val seenSources = AtomicInteger(0)
     val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
     server.createContext(path) { exchange ->
         val (status, response) = when {
+            exchange.requestMethod == "GET" && exchange.requestURI.path == "$path/journals/$journal" -> {
+                seenSources.incrementAndGet()
+                val status = sourceStatus.get()
+                status to if (status == 200) record(posted = true) else "{}"
+            }
             exchange.requestMethod == "GET" && exchange.requestURI.path == path -> {
                 val status = registerStatus.get()
                 status to if (status == 200) page(writes.size == 2) else "{}"
@@ -69,6 +81,26 @@ fun main() = runBlocking {
         val body = response.encodeToByteArray()
         exchange.responseHeaders.set("Content-Type", "application/json")
         exchange.sendResponseHeaders(status, body.size.toLong())
+        exchange.responseBody.use { it.write(body) }
+    }
+    server.createContext(deskPath) { exchange ->
+        val payload = when (exchange.requestURI.path) {
+            "$deskPath/periods" -> """{"organizationId":"$organization","records":[
+                {"id":"$period","dateStart":"2026-12-01","dateEnd":"2026-12-31","state":"OPEN"}],"hasMore":false}"""
+            "$deskPath/exposure/AP" -> """{"organizationId":"$organization","kind":"AP","asOfDate":"2026-12-06",
+                "offset":0,"hasMore":false,"totals":[],"records":[],"isBankBalance":false}"""
+            "$deskPath/ledger" -> """{"organizationId":"$organization","periodId":"$period","offset":0,"hasMore":false,
+                "movements":[],"currencyTotals":[],"isCompanyWideTrialBalance":false,
+                "includedSources":["AP","AR","AP_REVERSAL","SERVICE_AP"],"journals":[{"id":"$journal","kind":"SERVICE_AP",
+                "postedAt":"2026-12-06T12:00:00Z","currency":"EGP","sourceId":"$invoiceId","lines":[
+                {"number":1,"accountCode":"6100","accountName":"Service expense","side":"DEBIT","amount":"100.00"},
+                {"number":2,"accountCode":"1420","accountName":"Recoverable tax","side":"DEBIT","amount":"14.00"},
+                {"number":3,"accountCode":"2100","accountName":"Service payable","side":"CREDIT","amount":"114.00"}]}]}"""
+            else -> null
+        }
+        val body = (payload ?: "{}").encodeToByteArray()
+        exchange.responseHeaders.set("Content-Type", "application/json")
+        exchange.sendResponseHeaders(if (payload != null) 200 else 404, body.size.toLong())
         exchange.responseBody.use { it.write(body) }
     }
     server.start()
@@ -131,6 +163,33 @@ fun main() = runBlocking {
                     println("HILTECH_SERVICE_PAYABLE_RECOVERY_PASS language=${language.code} width=$width")
                 } finally {
                     scene.close()
+                }
+                sourceStatus.set(404)
+                val requestsBefore = seenSources.get()
+                val ledger = financeAccountingDeskWorkspace(FinanceAccountingDeskApiClient(transport), "synthetic-reader", organization,
+                    "synthetic", ledgerEnabled = true, supplierClaims = api)
+                check(ledger.canReadSource())
+                val sourceScene = ImageComposeScene(width, 1100, coroutineContext = coroutineContext) {
+                    HiltechLanguageProvider(language) {
+                        HiltechOperationalTheme(dark = false) { ledger.content {} }
+                    }
+                }
+                try {
+                    sourceScene.activate(label("القيود", "Journal entries"))
+                    sourceScene.activate(label("عرض تفاصيل القيد", "View journal"))
+                    sourceScene.activate(label("فتح مصدر قيد الخدمة", "Open service journal source"))
+                    sourceScene.awaitRecoveryNode(label("تعذّر فتح مصدر قيد الخدمة لهذا الحساب.", "The service journal source is unavailable for this account."))
+                    check(sourceScene.findRecoveryNode("TEST-SVC-01") == null)
+                    sourceStatus.set(200)
+                    sourceScene.activate(label("إعادة المحاولة", "Retry"))
+                    sourceScene.awaitRecoveryNode("TEST-SVC-01")
+                    sourceScene.activate(label("إخفاء مصدر الخدمة", "Hide service source"))
+                    sourceScene.awaitRecoveryNode(label("إخفاء القيد", "Hide journal"), action = true)
+                    check(sourceScene.findRecoveryNode(journal) != null && sourceScene.findRecoveryNode("TEST-SVC-01") == null)
+                    check(seenSources.get() - requestsBefore == 2)
+                    println("HILTECH_SERVICE_PAYABLE_SOURCE_PASS language=${language.code} width=$width")
+                } finally {
+                    sourceScene.close()
                 }
             }
         }

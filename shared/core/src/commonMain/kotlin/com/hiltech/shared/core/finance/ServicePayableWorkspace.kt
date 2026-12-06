@@ -8,6 +8,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -302,6 +303,43 @@ internal fun ServicePayableApproval(
     hiltechText("اعتماد قيد خدمة مشتراة", "Review purchased service journal"),
     load = { api.servicePayableReview(approval.approvalRequestId, device).also { check(it.id == approval.subjectId) } },
     facts = { ServicePayableFacts(it) })
+
+@Composable
+internal fun ServicePayableJournalSource(
+    api: FinancePaymentPreflightApiClient, org: String, device: String, journal: String, invoice: String, reversal: Boolean,
+) {
+    var open by remember { mutableStateOf(false) }
+    var revision by remember { mutableIntStateOf(0) }
+    var source by remember { mutableStateOf<ServicePayableRecordDto?>(null) }
+    var unavailable by remember { mutableStateOf(false) }
+    LaunchedEffect(open, revision) {
+        if (!open) return@LaunchedEffect
+        source = null
+        unavailable = false
+        try {
+            val result = api.postedServicePayable(org, journal, device)
+            check(result.document.id == invoice && result.action == if (reversal) "REVERSE" else "RECOGNIZE")
+            source = result
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            unavailable = true
+        }
+    }
+    OutlinedButton(onClick = { open = !open }) {
+        Text(if (open) hiltechText("إخفاء مصدر الخدمة", "Hide service source")
+            else hiltechText("فتح مصدر قيد الخدمة", "Open service journal source"))
+    }
+    if (open) when {
+        unavailable -> {
+            Text(hiltechText("تعذّر فتح مصدر قيد الخدمة لهذا الحساب.", "The service journal source is unavailable for this account."),
+                color = MaterialTheme.colorScheme.error)
+            TextButton(onClick = { revision++ }) { Text(hiltechText("إعادة المحاولة", "Retry")) }
+        }
+        source == null -> Text(hiltechText("جارٍ قراءة مصدر الخدمة…", "Reading service source…"))
+        else -> source?.let { ServicePayableFacts(it) }
+    }
+}
 
 @Composable
 private fun ServicePayableDocumentFacts(document: ServicePayableDocumentDto) {

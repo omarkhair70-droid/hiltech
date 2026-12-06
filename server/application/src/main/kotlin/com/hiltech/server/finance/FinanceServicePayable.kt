@@ -153,6 +153,7 @@ class FinanceServicePayable(
     private val clock: Clock,
     private val environment: Environment,
     private val authority: OperationalAuthorityPort,
+    private val desk: FinanceAccountingDeskService,
 ) {
     @Transactional(readOnly = true)
     fun page(actor: UUID, org: UUID, offset: Int): ServicePayablePage {
@@ -248,6 +249,17 @@ class FinanceServicePayable(
         return row.view.copy(state = "PENDING")
     }
 
+    @Transactional(readOnly = true)
+    fun postedSource(actor: UUID, org: UUID, journal: UUID): ServicePayableRecord {
+        desk.authorize(actor, org, ledger = true)
+        val proposal = jdbc.query(
+            "SELECT proposal_id FROM finance_service_payable_posted WHERE organization_id=? AND id=?",
+            { row, _ -> row.serviceUuid("proposal_id") }, org, journal,
+        ).singleOrNull() ?: servicePayableHidden()
+        return subject.load(org, proposal)?.view?.takeIf { it.state == "POSTED" && it.journalId == journal }
+            ?: servicePayableHidden()
+    }
+
     private fun view(row: ServicePayableSubject, actor: UUID, operator: Boolean): ServicePayableRecord {
         if (row.view.state == "POSTED") return row.view
         val state = engine.subjectStatus(row.ref, POLICY)?.state ?: return row.view
@@ -324,6 +336,10 @@ class FinanceServicePayableController(private val service: FinanceServicePayable
     @PostMapping("/v1/finance/organizations/{org}/service-payables/{id}/post")
     fun post(http: HttpServletRequest, @PathVariable org: UUID, @PathVariable id: UUID, @RequestBody input: ServicePayableOperation) =
         privateResponse(service.post(actor(http), org, id, input.operationId, correlation(http, input.operationId)))
+
+    @GetMapping("/v1/finance/organizations/{org}/service-payables/journals/{journal}")
+    fun postedSource(http: HttpServletRequest, @PathVariable org: UUID, @PathVariable journal: UUID) =
+        privateResponse(service.postedSource(actor(http), org, journal))
 
     @GetMapping("/v1/finance/service-payable-reviews/{id}")
     fun review(http: HttpServletRequest, @PathVariable id: UUID) = privateResponse(service.review(actor(http), id))
