@@ -248,6 +248,12 @@ internal class FinanceAccountingDeskReadStore(private val jdbc: JdbcTemplate) {
                 ON j.organization_id=s.org AND j.fiscal_period_id=s.period
             JOIN finance_ar_posted_journal_line l ON l.journal_id=j.id AND l.organization_id=s.org
             UNION ALL
+            SELECT CASE WHEN j.original_id IS NULL THEN 'SERVICE_AP' ELSE 'SERVICE_AP_REVERSAL' END,
+                j.id,j.posted_at,j.currency,l.line_number,l.account_id,l.side,l.amount,s.current_period,
+                j.invoice_id,j.original_id,j.approval_id
+            FROM period_scope s JOIN finance_service_payable_posted j ON j.organization_id=s.org AND j.period_id=s.period
+            JOIN finance_service_payable_line l ON l.organization_id=s.org AND l.journal_id=j.id
+            UNION ALL
             SELECT 'AP_REVERSAL',j.id,j.posted_at,j.currency,l.line_number,l.gl_account_id,l.side,l.amount,s.current_period,
                 j.proposal_id,j.original_journal_id,j.approval_request_id
             FROM period_scope s JOIN finance_ap_journal_reversal j
@@ -361,7 +367,7 @@ internal class FinanceAccountingDeskReadStore(private val jdbc: JdbcTemplate) {
             includedSources=listOf("AP","AR","AP_REVERSAL","SUPPLIER_CREDIT","SUPPLIER_PAYMENT_RETURN","SUPPLIER_PAYMENT_RETURN_CORRECTION",
                 "SUPPLIER_CREDIT_REVERSAL","SUPPLIER_DISPATCH_CLEAR_EXPENSE",
                 "SUPPLIER_CLAIM_RECOGNITION","SUPPLIER_COMMERCIAL_REFUND","SUPPLIER_CLAIM_WRITE_OFF", "SUPPLIER_COMMERCIAL_REFUND_VOID",
-                "SUPPLIER_DISPATCH_LOSS","SUPPLIER_DISPATCH_LOSS_REVERSAL",
+                "SUPPLIER_DISPATCH_LOSS","SUPPLIER_DISPATCH_LOSS_REVERSAL","SERVICE_AP","SERVICE_AP_REVERSAL",
                 "FIXED_ASSET_DEPRECIATION","FIXED_ASSET_DERECOGNITION","FIXED_ASSET_DEPRECIATION_REVERSAL")+
                 (if(includeSettlements) listOf("BANK_ALLOCATION","CASH_VOUCHER","BANK_VOID","FINANCING_RECEIPT","FINANCING_REPAYMENT","STOCK_CONSUMPTION","STOCKTAKE_ADJUSTMENT") else emptyList())+
                 (if(includeSettlements && includeEmployee) listOf("EMPLOYEE_FUNDING","EMPLOYEE_RETURN","IMPREST_EXPENSE","EXPENSE_REIMBURSEMENT","PAYROLL_RECOVERY","PAYROLL_OPENING_PAYMENT") else emptyList())+
@@ -445,6 +451,8 @@ internal class FinanceAccountingDeskReadStore(private val jdbc: JdbcTemplate) {
                     WHEN l.kind IN('FINANCING_RECEIPT','FINANCING_REPAYMENT') THEN 'FINANCING'
                     WHEN l.kind IN('PAYROLL_PAYMENT','PAYROLL_RETURN','PAYROLL_RECOVERY','PAYROLL_OPENING_PAYMENT') THEN 'OPERATING'
                     WHEN l.kind IN('BANK_ALLOCATION','CASH_VOUCHER') AND settlement.source_kind='AR' THEN 'OPERATING'
+                    WHEN l.kind IN('BANK_ALLOCATION','CASH_VOUCHER') AND settlement.source_kind='AP'
+                         AND service_payable.id IS NOT NULL THEN 'OPERATING'
                     WHEN l.kind='SUPPLIER_PAYMENT_RETURN' OR (l.kind IN('BANK_ALLOCATION','CASH_VOUCHER') AND settlement.source_kind='AP') THEN
                       COALESCE(ap.category,'UNCLASSIFIED')
                     WHEN l.kind='EXPENSE_REIMBURSEMENT' AND cost.account_kind IN('EXPENSE','INVENTORY_ASSET') THEN 'OPERATING'
@@ -455,6 +463,8 @@ internal class FinanceAccountingDeskReadStore(private val jdbc: JdbcTemplate) {
                 JOIN finance_gl_account a ON a.organization_id=s.org AND a.id=l.gl_account_id
                 LEFT JOIN finance_settlement_gl_journal settlement ON settlement.organization_id=s.org
                     AND settlement.id=l.journal_id AND settlement.source_type=l.kind
+                LEFT JOIN finance_service_payable_posted service_payable ON service_payable.organization_id=s.org
+                    AND service_payable.id=settlement.source_journal_id AND service_payable.original_id IS NULL
                 LEFT JOIN finance_supplier_payment_return_posted bank_return ON bank_return.organization_id=s.org
                     AND bank_return.id=l.journal_id AND l.kind='SUPPLIER_PAYMENT_RETURN'
                 LEFT JOIN finance_gl_account cost ON cost.organization_id=s.org AND cost.id=settlement.debit_account_id
@@ -491,7 +501,7 @@ internal class FinanceAccountingDeskReadStore(private val jdbc: JdbcTemplate) {
             listOf("AP","AR","AP_REVERSAL","SUPPLIER_CREDIT","SUPPLIER_PAYMENT_RETURN","SUPPLIER_PAYMENT_RETURN_CORRECTION",
                 "SUPPLIER_CREDIT_REVERSAL","SUPPLIER_DISPATCH_CLEAR_EXPENSE",
                 "SUPPLIER_CLAIM_RECOGNITION","SUPPLIER_COMMERCIAL_REFUND","SUPPLIER_CLAIM_WRITE_OFF", "SUPPLIER_COMMERCIAL_REFUND_VOID",
-                "SUPPLIER_DISPATCH_LOSS","SUPPLIER_DISPATCH_LOSS_REVERSAL",
+                "SUPPLIER_DISPATCH_LOSS","SUPPLIER_DISPATCH_LOSS_REVERSAL","SERVICE_AP","SERVICE_AP_REVERSAL",
                 "FIXED_ASSET_DEPRECIATION","FIXED_ASSET_DERECOGNITION","FIXED_ASSET_DEPRECIATION_REVERSAL")+
                 (if(includeSettlements)listOf("BANK_ALLOCATION","CASH_VOUCHER","BANK_VOID","FINANCING_RECEIPT","FINANCING_REPAYMENT","STOCK_CONSUMPTION","STOCKTAKE_ADJUSTMENT")else emptyList())+
                 (if(includeSettlements&&includeEmployee)listOf("EMPLOYEE_FUNDING","EMPLOYEE_RETURN","IMPREST_EXPENSE","EXPENSE_REIMBURSEMENT","PAYROLL_RECOVERY","PAYROLL_OPENING_PAYMENT")else emptyList())+
@@ -537,11 +547,14 @@ internal class FinanceAccountingDeskReadStore(private val jdbc: JdbcTemplate) {
         val rows = jdbc.query("""
             SELECT b.journal_id,o.display_name,b.currency,b.gross_amount,b.allocated_amount,
                 b.outstanding_amount,b.contractual_due_date,b.accounting_state,b.reversed,
-                legacy.document_reference,legacy.document_date
+                coalesce(legacy.document_reference,svc.invoice_number) AS document_reference,
+                coalesce(legacy.document_date,svc.invoice_date) AS document_date
             FROM finance_ap_ar_source_balance b
             JOIN organization o ON o.id=b.counterparty_id
             LEFT JOIN finance_gl_opening_obligation legacy ON legacy.organization_id=b.organization_id
                 AND legacy.source_kind=b.source_kind AND legacy.id=b.journal_id
+            LEFT JOIN finance_service_payable_posted svc ON svc.organization_id=b.organization_id
+                AND b.source_kind='AP' AND svc.id=b.journal_id AND svc.original_id IS NULL
             WHERE b.organization_id=? AND b.source_kind=?
             ORDER BY b.recognized_at DESC,b.journal_id LIMIT ? OFFSET ?
         """.trimIndent(), { r,_ -> FinanceDeskExposureRow(r.getObject("journal_id",UUID::class.java),

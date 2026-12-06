@@ -81,6 +81,28 @@ class FinancePaymentPreflightApiClient(
     private val api: HiltechApiClient,
     private val json: Json = Json { ignoreUnknownKeys = true; explicitNulls = false },
 ) {
+    internal suspend fun servicePayables(org: String, device: String, offset: Int): ServicePayablePageDto {
+        require(offset in 0..100_000)
+        return api.request(HttpMethod.Get, "/v1/finance/organizations/${uuid(org)}/service-payables?offset=$offset",
+            options = HiltechRequestOptions(installationId = device),
+            decode = { json.decodeFromString(ServicePayablePageDto.serializer(), it) })
+            .also { check(it.organizationId == org && it.records.size <= 25 && it.records.all { row -> row.organizationId == org }) }
+    }
+
+    internal suspend fun requestServicePayable(org: String, input: ServicePayableRequestDto, device: String): ServicePayableRecordDto =
+        servicePayableCommand(org, "", input.operationId, json.encodeToString(ServicePayableRequestDto.serializer(), input), device)
+            .also { check(it.originalId == input.originalId && it.action == (if (input.originalId == null) "RECOGNIZE" else "REVERSE")) }
+
+    internal suspend fun postServicePayable(org: String, id: String, operation: String, device: String): ServicePayableRecordDto =
+        servicePayableCommand(org, "/${uuid(id)}/post", operation, json.encodeToString(PostSupplierClaimDto.serializer(), PostSupplierClaimDto(operation)), device)
+            .also { check(it.id == id && it.state == "POSTED" && it.journalId != null) }
+
+    private suspend fun servicePayableCommand(org: String, path: String, operation: String, body: String, device: String): ServicePayableRecordDto =
+        api.request(HttpMethod.Post, "/v1/finance/organizations/${uuid(org)}/service-payables$path",
+            options = HiltechRequestOptions(installationId = device, idempotencyKey = uuid(operation)), requestBody = body,
+            decode = { json.decodeFromString(ServicePayableRecordDto.serializer(), it) })
+            .also { check(it.organizationId == org) }
+
     internal suspend fun instructions(org: String, device: String): SupplierPaymentPageDto =
         api.request(HttpMethod.Get, "/v1/finance/organizations/${uuid(org)}/supplier-payment-instructions",
             options = HiltechRequestOptions(installationId = device),

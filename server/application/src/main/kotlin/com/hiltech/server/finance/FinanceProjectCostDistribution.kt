@@ -141,7 +141,9 @@ class FinanceProjectCostDistribution(
             LEFT JOIN finance_project_cost_distribution_current cur ON
                 (cur.organization_id,cur.period_id,cur.source_family,cur.journal_id,cur.line_number)=
                 (l.organization_id,l.period_id,l.family,l.journal_id,l.line_number)
-            WHERE l.organization_id=? AND l.direct_attributions=0 AND f.state='OPEN'
+            WHERE l.organization_id=? AND l.direct_attributions=0 AND f.state='OPEN' AND l.family<>'SERVICE_AP_REVERSAL'
+              AND (l.family<>'SERVICE_AP' OR NOT EXISTS(SELECT FROM finance_service_payable_posted r
+                  WHERE r.organization_id=l.organization_id AND r.original_id=l.journal_id))
               AND NOT EXISTS (SELECT FROM finance_gl_period_close c WHERE c.organization_id=f.organization_id AND c.period_id=f.id)
             ORDER BY f.date_end DESC,l.family,l.journal_id,l.line_number LIMIT 26 OFFSET ?
         """.trimIndent(),{r,_->costLine(r)},org,offset)

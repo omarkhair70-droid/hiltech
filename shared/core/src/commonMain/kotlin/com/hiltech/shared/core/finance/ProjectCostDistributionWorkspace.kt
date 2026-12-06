@@ -263,6 +263,7 @@ internal fun ProjectCostDistributionApproval(
 private fun ProjectCostLineDetails(line: ProjectCostLineDto) {
     Text(when(line.key.family) {
         "AP" -> hiltechText("مصروف من قيد مورد","Expense from supplier journal")
+        "SERVICE_AP" -> hiltechText("مصروف خدمة مشتراة","Purchased service expense")
         "AP_REVERSAL" -> hiltechText("عكس قيد مورد","Supplier journal reversal")
         "PAYROLL" -> hiltechText("تكلفة رواتب معترف بها","Posted payroll expense")
         "FIXED_ASSET" -> hiltechText("تكلفة أصول ثابتة","Fixed asset expense")

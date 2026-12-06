@@ -2759,6 +2759,12 @@ fun main() {
             val projectFinance = remember(workspaceApi) {
                 com.hiltech.shared.core.finance.FinanceProjectSourceApiClient(workspaceApi)
             }
+            val servicePayableSession = remember(workspaceApi) {
+                com.hiltech.shared.core.finance.ServicePayableCommandSession()
+            }
+            val sessionFinanceEvidence = remember(workspaceApi) {
+                com.hiltech.shared.core.finance.FinanceEvidenceReadApis(workspaceApi)
+            }
             val projectCostDistributionSession = remember(projectFinance) {
                 com.hiltech.shared.core.finance.ProjectCostDistributionSession()
             }
@@ -3254,10 +3260,11 @@ fun main() {
                                 identityId = signed.identity.identityId,
                                 organizationId = org.organizationId,
                                 installationId = runtime.physicalWarehouseInstallationId,
-                                apis = runtime.financeEvidenceReadApis,
+                                apis = sessionFinanceEvidence,
                                 reviewPreparationEnabled = financeOperationsAvailable(),
                                 newOperationId = { java.util.UUID.randomUUID().toString() },
                                 financingEvidence = serviceEvidence,
+                                servicePayableSession = servicePayableSession,
                                 pickFinancingDocument = { serviceDocuments.pickDocument() },
                             ))
                         }

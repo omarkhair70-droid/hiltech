@@ -301,6 +301,7 @@ fun financeEvidenceReadNativeWorkspace(
     newOperationId: () -> String = { error("Finance review preparation disabled") },
     financingEvidence: com.hiltech.shared.core.evidence.EvidenceApiClient? = null,
     pickFinancingDocument: (suspend () -> com.hiltech.shared.core.procurement.ServiceSelectedFile?)? = null,
+    servicePayableSession: ServicePayableCommandSession = ServicePayableCommandSession(),
 ): NativeOperationalWorkspace = NativeOperationalWorkspace(
     id = "finance-evidence-read",
     label = "المراجعة المالية",
@@ -315,7 +316,15 @@ fun financeEvidenceReadNativeWorkspace(
         } catch (_: Exception) {
             false
         }
-        if (apAllowed) true else {
+        val servicePayableAllowed = !apAllowed && reviewPreparationEnabled && try {
+            apis.paymentReadiness.servicePayables(organizationId, installationId, 0)
+            true
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            false
+        }
+        if (apAllowed || servicePayableAllowed) true else {
             val supplierAllowed = try {
                 apis.supplierInvoices.list(organizationId, installationId)
                 true // an empty authorized GET is still source proof
@@ -467,7 +476,8 @@ fun financeEvidenceReadNativeWorkspace(
             }
             if (area == FinanceReviewArea.SupplierPayments) {
                 androidx.compose.runtime.key(identityId, organizationId, installationId) {
-                    FinancePaymentPreflightSection(apis.paymentReadiness, organizationId, installationId, newOperationId, financingEvidence, pickFinancingDocument)
+                    FinancePaymentPreflightSection(apis.paymentReadiness, organizationId, installationId, newOperationId, financingEvidence,
+                        pickFinancingDocument, servicePayableSession)
                 }
             }
             if (reviewPreparationEnabled && area == FinanceReviewArea.Prepare) {

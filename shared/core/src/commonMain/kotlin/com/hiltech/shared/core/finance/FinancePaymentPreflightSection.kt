@@ -28,6 +28,7 @@ fun FinancePaymentPreflightSection(
     newOperationId: (() -> String)? = null,
     evidenceApi: com.hiltech.shared.core.evidence.EvidenceApiClient? = null,
     pickDocument: (suspend () -> com.hiltech.shared.core.procurement.ServiceSelectedFile?)? = null,
+    servicePayableSession: ServicePayableCommandSession = remember(organizationId, installationId) { ServicePayableCommandSession() },
 ) {
     var revision by remember(organizationId, installationId) { mutableIntStateOf(0) }
     var loading by remember(organizationId, installationId) { mutableStateOf(true) }
@@ -62,6 +63,7 @@ fun FinancePaymentPreflightSection(
             color = MaterialTheme.colorScheme.error)
         if (newOperationId != null) SupplierPaymentSection(api, organizationId, installationId,
             result?.rows.orEmpty(), newOperationId, refreshPreflight = { revision++ })
+        if (newOperationId != null) ServicePayableSection(api, organizationId, installationId, newOperationId, servicePayableSession)
         if (newOperationId != null) SupplierClaimSection(api, organizationId, installationId, newOperationId)
         if (newOperationId != null) SupplierCreditAdjustmentSection(api, organizationId, installationId, newOperationId)
         if (newOperationId != null) SupplierBankReturnSection(api,organizationId,installationId,newOperationId)

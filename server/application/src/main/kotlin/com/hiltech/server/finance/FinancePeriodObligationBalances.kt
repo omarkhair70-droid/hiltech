@@ -86,6 +86,10 @@ private val obligationBalancesSql = """
         ) control ON true
         WHERE j.posted_at <= p.observed_at
         UNION ALL
+        SELECT 'AP',j.id,j.currency,j.payable_account_id,j.gross
+        FROM finance_service_payable_posted j JOIN periods p ON p.organization_id=j.organization_id AND p.id=j.period_id
+        WHERE j.original_id IS NULL AND j.posted_at<=p.observed_at
+        UNION ALL
         SELECT 'AR', j.id, j.currency, control.account_id, j.gross_amount
         FROM finance_ar_posted_journal j JOIN periods p ON p.organization_id = j.organization_id AND p.id = j.fiscal_period_id
         LEFT JOIN LATERAL (
@@ -106,6 +110,10 @@ private val obligationBalancesSql = """
         SELECT 'AP' AS kind, j.original_journal_id AS source_id, j.currency, -j.gross_amount AS amount
         FROM finance_ap_journal_reversal j JOIN periods p ON p.organization_id = j.organization_id AND p.id = j.target_period_id
         WHERE j.posted_at <= p.observed_at
+        UNION ALL
+        SELECT 'AP',j.original_id,j.currency,-j.gross
+        FROM finance_service_payable_posted j JOIN periods p ON p.organization_id=j.organization_id AND p.id=j.period_id
+        WHERE j.original_id IS NOT NULL AND j.posted_at<=p.observed_at
         UNION ALL
         SELECT j.source_kind, j.source_journal_id, j.currency,
             CASE j.source_type WHEN 'BANK_VOID' THEN j.amount ELSE -j.amount END

@@ -9,6 +9,7 @@ import com.hiltech.shared.core.service.PreventiveScheduleDto
 import com.hiltech.shared.core.service.ServiceDeliveryEvidencePageDto
 import com.hiltech.shared.core.warehouse.AssetRetirementDto
 import com.hiltech.shared.core.warehouse.SupplierReturnClaimDto
+import com.hiltech.shared.core.finance.ServicePayableRecordDto
 import com.hiltech.shared.core.finance.SupplierPaymentDto
 import com.hiltech.shared.core.finance.SupplierCreditReviewDto
 import com.hiltech.shared.core.finance.SupplierBankReturnDto
@@ -45,6 +46,14 @@ class ApprovalApiClient(
         return api.request(HttpMethod.Get, "/v1/finance/project-cost-distribution-reviews/$id",
             options=HiltechRequestOptions(installationId=installation),
             decode={ json.decodeFromString(ProjectCostDistributionDto.serializer(),it) })
+    }
+
+    internal suspend fun servicePayableReview(id: String, installation: String): ServicePayableRecordDto {
+        require(APPROVAL_ID_PATTERN.matches(id))
+        return api.request(HttpMethod.Get, "/v1/finance/service-payable-reviews/$id",
+            options = HiltechRequestOptions(installationId = installation),
+            decode = { json.decodeFromString(ServicePayableRecordDto.serializer(), it) })
+            .also { check(it.state == "PENDING" && !it.canPost && it.journalId == null) }
     }
 
     internal suspend fun companyPeriodCertificationReview(id: String,installation: String): CompanyPeriodCertificationDto {

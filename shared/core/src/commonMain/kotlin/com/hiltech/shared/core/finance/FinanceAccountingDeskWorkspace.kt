@@ -56,7 +56,7 @@ fun financeAccountingDeskWorkspace(client:FinanceAccountingDeskApiClient,identit
 
 private val supplierClaimDeskKinds = setOf(
     "SUPPLIER_CLAIM_RECOGNITION","SUPPLIER_COMMERCIAL_REFUND","SUPPLIER_CLAIM_WRITE_OFF","SUPPLIER_COMMERCIAL_REFUND_VOID",
-    "SUPPLIER_DISPATCH_LOSS","SUPPLIER_DISPATCH_LOSS_REVERSAL",
+    "SUPPLIER_DISPATCH_LOSS","SUPPLIER_DISPATCH_LOSS_REVERSAL","SERVICE_AP","SERVICE_AP_REVERSAL",
 )
 
 @Composable
@@ -106,6 +106,8 @@ private fun deskKind(kind:String):String=when(kind) {
     "SUPPLIER_CLAIM_RECOGNITION" -> hiltechText("إثبات مستحق من مورد", "Supplier receivable recognition")
     "SUPPLIER_COMMERCIAL_REFUND_VOID" -> hiltechText("تصحيح مطابقة رد المورد", "Supplier refund match correction")
     "SUPPLIER_COMMERCIAL_REFUND" -> hiltechText("رد مبلغ من مورد", "Commercial supplier refund")
+    "SERVICE_AP" -> hiltechText("إثبات فاتورة خدمة مشتراة", "Purchased service payable")
+    "SERVICE_AP_REVERSAL" -> hiltechText("عكس قيد خدمة مشتراة", "Purchased service payable reversal")
     "SUPPLIER_DISPATCH_LOSS" -> hiltechText("خسارة مرتجع مورد", "Supplier dispatch loss")
     "SUPPLIER_DISPATCH_LOSS_REVERSAL" -> hiltechText("عكس خسارة مرتجع مورد", "Supplier dispatch loss reversal")
     "SUPPLIER_CLAIM_WRITE_OFF" -> hiltechText("شطب مبلغ مستحق من مورد", "Supplier receivable write-off")
