@@ -22,6 +22,7 @@ import org.flywaydb.core.Flyway
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
 import org.mockito.Mockito
@@ -91,6 +92,16 @@ class FinanceProjectCostDistributionPostgresContractTest {
             TransactionTemplate(transactions).executeWithoutResult { tx->
                 tx.setRollbackOnly()
                 jdbc.execute("CREATE TEMP TABLE finance_project_cost_ledger_line (LIKE public.finance_project_cost_ledger_line)")
+                // Synthetic input ledgers. Approval decisions and distribution posting use the real tables and guards.
+                jdbc.execute("""
+                    CREATE TEMP TABLE finance_ap_posted_journal (id uuid PRIMARY KEY, organization_id uuid);
+                    CREATE TEMP TABLE finance_ap_journal_reversal
+                        (id uuid PRIMARY KEY, organization_id uuid, original_journal_id uuid, target_period_id uuid, currency char(3));
+                    CREATE TEMP TABLE finance_ap_journal_reversal_line
+                        (reversal_id uuid, organization_id uuid, line_number integer, gl_account_id uuid, amount numeric);
+                    CREATE TEMP TABLE finance_ap_project_reversal_attribution
+                        (organization_id uuid, reversal_id uuid, PRIMARY KEY (organization_id,reversal_id));
+                """.trimIndent())
                 for(view in listOf("finance_project_distributed_cost_line","finance_project_cost_distribution_reconciliation")) {
                     val sql=jdbc.queryForObject("SELECT pg_get_viewdef('public.$view'::regclass)",String::class.java)!!
                     jdbc.execute("CREATE TEMP VIEW $view AS "+sql.replace("public.",""))
@@ -162,6 +173,41 @@ class FinanceProjectCostDistributionPostgresContractTest {
                     Int::class.java,org))
                 assertEquals(1,jdbc.queryForObject("""SELECT lines_needing_attribution FROM finance_project_cost_distribution_reconciliation
                     WHERE organization_id=? AND period_id=? AND currency='EGP'""",Int::class.java,org,period))
+
+                val original = UUID.randomUUID()
+                val reversal = UUID.randomUUID()
+                val legacyReversal = UUID.randomUUID()
+                val reversalPeriod = UUID.randomUUID()
+                jdbc.update("INSERT INTO finance_ap_posted_journal VALUES (?,?)", original, org)
+                jdbc.update("""INSERT INTO finance_gl_period(id,organization_id,date_start,date_end,state,approved_company_period_reference,created_at)
+                    VALUES (?,?,'2027-01-01','2027-01-31','OPEN','SYNTHETIC-REVERSAL-PERIOD',?)""", reversalPeriod, org, now)
+                jdbc.update("INSERT INTO finance_ap_journal_reversal VALUES (?,?,?,?,'EGP')", legacyReversal, org, UUID.randomUUID(), reversalPeriod)
+                jdbc.execute("""CREATE TRIGGER register_fixture_ap_reversal AFTER INSERT ON finance_ap_journal_reversal
+                    FOR EACH ROW EXECUTE FUNCTION register_ap_project_reversal_attribution()""")
+                jdbc.update("""INSERT INTO finance_project_cost_ledger_line VALUES
+                    (?,?,'AP',?,'EGP',1,?,'EXPENSE','OPS-EXP',100,1,0),
+                    (?,?,'AP_REVERSAL',?,'EGP',1,?,'EXPENSE','OPS-EXP',100,-1,0),
+                    (?,?,'AP_REVERSAL',?,'EGP',1,?,'EXPENSE','OPS-EXP',100,-1,0)""",
+                    org, period, original, account, org, reversalPeriod, reversal, account, org, reversalPeriod, legacyReversal, account)
+                val originalInput = first.copy(operationId = UUID.randomUUID(), line = ProjectCostLineKey(period, "AP", original, 1))
+                val originalDistribution = service.request(maker, org, originalInput, "project-cost-proof")
+                approve(originalDistribution)
+                service.post(recorder, org, originalDistribution.id, UUID.randomUUID(), "project-cost-proof")
+                val pendingReplacement = service.request(maker, org, originalInput.copy(operationId = UUID.randomUUID(),
+                    replaces = originalDistribution.id, splits = listOf(ProjectCostSplitInput(firstProject, "100"))), "project-cost-proof")
+                approve(pendingReplacement)
+                jdbc.update("INSERT INTO finance_ap_journal_reversal VALUES (?,?,?,?,'EGP')", reversal, org, original, reversalPeriod)
+                jdbc.update("INSERT INTO finance_ap_journal_reversal_line VALUES (?,?,1,?,100)", reversal, org, account)
+                assertEquals(listOf(BigDecimal("-70.000000"), BigDecimal("-30.000000")), jdbc.query(
+                    "SELECT allocated_cost FROM finance_project_distributed_cost_line WHERE organization_id=? AND journal_id=? ORDER BY allocated_cost",
+                    { rs, _ -> rs.getBigDecimal(1) }, org, reversal))
+                val available = service.page(maker, org, 0).lines.map { it.key.journalId }
+                assertFalse(original in available)
+                assertFalse(reversal in available)
+                assertTrue(legacyReversal in available)
+                assertThrows(ProductApiException::class.java) {
+                    service.post(recorder, org, pendingReplacement.id, UUID.randomUUID(), "project-cost-proof")
+                }
             }
         }
     }

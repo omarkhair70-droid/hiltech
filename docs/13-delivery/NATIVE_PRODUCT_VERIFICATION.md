@@ -96,6 +96,17 @@ recorded allocations and corrections. A reversed or overallocated item does
 not present an amount as collectible or payable. Overallocations and
 reversed items with unmatched allocations surface a review state.
 
+Finance readers who can also prepare or review payroll can reconcile posted
+period expenses to project attribution from Account balances. The report reads
+the same expense lines as the company ledger, groups amounts by account and
+currency, and exposes unassigned debits and credits separately. It does not
+grant project allocation authority or certify complete profit and loss.
+
+New exact AP reversals carry the original approved project shares with the
+opposite sign in the reversal period. Reversed lines and their source shares
+are then unavailable for a second distribution. Previously posted reversals
+and existing approved allocations retain their historical treatment.
+
 ### Signed contract billing actions
 
 The Finance invoice preparation workspace uses the same approved award,

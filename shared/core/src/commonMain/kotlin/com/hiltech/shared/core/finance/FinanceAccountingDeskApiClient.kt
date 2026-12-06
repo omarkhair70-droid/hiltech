@@ -592,6 +592,24 @@ class FinanceAccountingDeskApiClient(internal val api:HiltechApiClient,
             }
     }
 
+    internal suspend fun projectExpenseCoverage(org: String, period: String, offset: Int, installation: String): FinanceProjectExpenseCoverageDto {
+        require(financeLookupIdIsUuid(period) && offset in 0..1_000_000)
+        return api.request(HttpMethod.Get, path(org) + "/project-expense-coverage?periodId=$period&offset=$offset",
+            options = HiltechRequestOptions(installationId = installation),
+            decode = { json.decodeFromString(FinanceProjectExpenseCoverageDto.serializer(), it) }).also { result ->
+            check(result.organizationId.equals(org, true) && result.periodId.equals(period, true) && result.offset == offset &&
+                result.rows.size <= PROJECT_EXPENSE_COVERAGE_PAGE_SIZE &&
+                result.rows.map { it.accountId.lowercase() to it.currency }.distinct().size == result.rows.size &&
+                result.rows.all { row ->
+                    financeLookupIdIsUuid(row.accountId) && row.accountCode.isNotBlank() && row.accountName.isNotBlank() &&
+                        currency(row.currency) && row.linesNeedingAttribution >= 0 &&
+                        row.attributionExceptions in 0..row.linesNeedingAttribution &&
+                        listOf(row.postedDebit, row.postedCredit, row.unassignedDebit, row.unassignedCredit).all(::amount) &&
+                        signedAmount(row.directCost) && signedAmount(row.distributedCost)
+                }) { "FINANCE_PROJECT_EXPENSE_COVERAGE_SCOPE_MISMATCH" }
+        }
+    }
+
     suspend fun periodReadiness(
         org: String,
         period: FinanceDeskPeriodDto,

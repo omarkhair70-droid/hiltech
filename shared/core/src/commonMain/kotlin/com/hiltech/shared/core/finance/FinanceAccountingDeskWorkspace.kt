@@ -229,7 +229,11 @@ private fun FinanceAccountingDesk(client:FinanceAccountingDeskApiClient,org:Stri
                     newOperationId,onReauthenticate) {companyCertificationWriteLocked=it}
                 FinancePeriodReadinessPanel(report)
             }
-            balances?.takeIf{tab=="BALANCES"&&it.periodId==periodId&&!loading}?.let{DeskBalances(it)}
+            balances?.takeIf { tab == "BALANCES" && it.periodId == periodId && !loading }?.let { data ->
+                DeskBalances(data)
+                if (data.includedSources.containsAll(payrollDeskSources))
+                    FinanceProjectExpenseCoveragePanel(client, org, periodId, installation)
+            }
             ledger?.takeIf { tab=="LEDGER"&&it.periodId==periodId && it.offset==offset && !loading }?.let { data ->
                 HiltechPanel(Modifier.fillMaxWidth()) {
                     Text(hiltechText("حركة الحسابات خلال الفترة","Account movements for the period"),style=MaterialTheme.typography.titleLarge)

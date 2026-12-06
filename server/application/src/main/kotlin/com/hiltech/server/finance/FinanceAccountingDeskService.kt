@@ -318,6 +318,11 @@ internal class FinanceAccountingDeskReadStore(private val jdbc: JdbcTemplate) {
         )
     """.trimIndent()
 
+    fun projectExpenseCoverage(org: UUID, period: UUID, offset: Int): FinanceProjectExpenseCoverage? {
+        val posted = lines(includeSettlements = true, includeEmployee = true, includePayroll = true)
+        return readFinanceProjectExpenseCoverage(jdbc, posted, org, period, offset)
+    }
+
     fun ledger(org: UUID, period: UUID, offset: Int,includeSettlements:Boolean=false,includeEmployee:Boolean=false,includePayroll:Boolean=false,includeOpening:Boolean=false): FinanceDeskLedger {
         val exists = jdbc.queryForObject(
             "SELECT EXISTS(SELECT 1 FROM finance_gl_period WHERE organization_id=? AND id=?)",
@@ -643,6 +648,15 @@ class FinanceAccountingDeskService @org.springframework.beans.factory.annotation
         return store.balances(org,period,true,true,payrollAllowed)
     }
 
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    fun projectExpenseCoverage(actor: UUID, org: UUID, period: UUID, offset: Int): FinanceProjectExpenseCoverage {
+        authorize(actor, org, ledger = true)
+        if (offset !in 0..1_000_000 ||
+            (payrollAuthority?.canPrepare(actor, org) != true && payrollAuthority?.canReview(actor, org) != true)
+        ) financeDeskUnavailable()
+        return store.projectExpenseCoverage(org, period, offset) ?: financeDeskUnavailable()
+    }
+
     @Transactional(readOnly=true, isolation=Isolation.REPEATABLE_READ)
     fun exposure(actor: UUID,org: UUID,kind: String,offset: Int): FinanceDeskExposure {
         if (offset !in 0..1_000_000 || kind !in setOf("AP","AR")) financeDeskUnavailable()
@@ -690,6 +704,10 @@ class FinanceAccountingDeskController(private val desk: FinanceAccountingDeskSer
         @RequestParam(defaultValue="false") includePayroll:Boolean) =
         org.springframework.http.ResponseEntity.ok().cacheControl(org.springframework.http.CacheControl.noStore())
             .body(desk.balances(actor(http),orgId,periodId,includePayroll))
+
+    @GetMapping("/v1/finance/organizations/{orgId}/accounting-desk/project-expense-coverage")
+    fun projectExpenseCoverage(http: HttpServletRequest, @PathVariable orgId: UUID, @RequestParam periodId: UUID,
+        @RequestParam(defaultValue = "0") offset: Int) = noStore(desk.projectExpenseCoverage(actor(http), orgId, periodId, offset))
 
     @GetMapping("/v1/finance/organizations/{orgId}/accounting-desk/exposure/{kind}")
     fun exposure(http: HttpServletRequest,@PathVariable orgId: UUID,@PathVariable kind: String,

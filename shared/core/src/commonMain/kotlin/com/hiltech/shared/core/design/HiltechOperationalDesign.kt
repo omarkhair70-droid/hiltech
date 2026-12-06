@@ -35,6 +35,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -44,6 +45,7 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -376,6 +378,10 @@ fun HiltechRecordPicker(
     var expanded by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
     var referenceMode by remember { mutableStateOf(false) }
+    var openerPlaced by remember { mutableStateOf(false) }
+    var searchPlaced by remember(expanded) { mutableStateOf(false) }
+    var returnFocus by remember { mutableStateOf(false) }
+    val keyboard = inputMode.inputMode == InputMode.Keyboard
     val records = choices.distinctBy { it.id }.filter { it.id.isNotBlank() }
     val selected = records.firstOrNull { it.id == value }
     val pickerState = if (expanded) hiltechText("مفتوح", "Expanded") else hiltechText("مغلق", "Collapsed")
@@ -383,11 +389,20 @@ fun HiltechRecordPicker(
     fun dismiss() {
         expanded = false
         referenceMode = false
-        if (enabled && inputMode.inputMode == InputMode.Keyboard) opener.requestFocus()
+        returnFocus = enabled && keyboard
     }
 
-    LaunchedEffect(expanded, enabled) {
-        if (expanded && enabled && inputMode.inputMode == InputMode.Keyboard) search.requestFocus()
+    LaunchedEffect(expanded, enabled, keyboard, openerPlaced, searchPlaced, returnFocus) {
+        if (enabled && keyboard) {
+            if (expanded && searchPlaced) {
+                withFrameNanos { }
+                search.requestFocus()
+            } else if (!expanded && returnFocus && openerPlaced) {
+                withFrameNanos { }
+                opener.requestFocus()
+                returnFocus = false
+            }
+        }
     }
     Column(Modifier.fillMaxWidth().onPreviewKeyEvent { event ->
         if (!expanded || event.key != Key.Escape || event.type != KeyEventType.KeyDown) false
@@ -398,11 +413,12 @@ fun HiltechRecordPicker(
     }, verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(label, style = MaterialTheme.typography.labelLarge, color = palette.secondaryText)
         Surface(
-            onClick = { if (expanded) dismiss() else { query = ""; expanded = true } },
+            onClick = { if (expanded) dismiss() else { query = ""; returnFocus = false; expanded = true } },
             enabled = enabled,
             color = palette.surfaceElevated,
             shape = HiltechShape.small,
-            modifier = Modifier.fillMaxWidth().focusRequester(opener).semantics { stateDescription = pickerState },
+            modifier = Modifier.fillMaxWidth().focusRequester(opener)
+                .onGloballyPositioned { openerPlaced = it.isAttached }.semantics { stateDescription = pickerState },
         ) {
             Row(Modifier.heightIn(min = 48.dp).padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
@@ -415,7 +431,8 @@ fun HiltechRecordPicker(
         }
         if (expanded) {
             HiltechPanel(Modifier.fillMaxWidth().then(hiltechRevealModifier(Unit))) {
-                OutlinedTextField(query, { query = it }, modifier = Modifier.fillMaxWidth().focusRequester(search), singleLine = true, enabled = enabled,
+                OutlinedTextField(query, { query = it }, modifier = Modifier.fillMaxWidth().focusRequester(search)
+                    .onGloballyPositioned { searchPlaced = it.isAttached }, singleLine = true, enabled = enabled,
                     label = { Text(hiltechText("بحث في السجلات المتاحة", "Search available records")) })
                 val matching = records.filter { query.isBlank() || it.title.contains(query.trim(), true) || it.context.contains(query.trim(), true) || it.id.contains(query.trim(), true) }
                 if (matching.isEmpty()) Text(hiltechText("لا توجد نتائج في السجلات المحمّلة.", "No matches in loaded records."))

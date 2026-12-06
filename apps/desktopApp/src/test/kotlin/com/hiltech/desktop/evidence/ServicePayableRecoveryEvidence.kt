@@ -56,6 +56,7 @@ private fun page(posted: Boolean) = """{
 fun main() = runBlocking {
     val registerStatus = AtomicInteger(200)
     val sourceStatus = AtomicInteger(404)
+    val expenseCoverageStatus = AtomicInteger(404)
     val writes = CopyOnWriteArrayList<Pair<String?, String>>()
     val path = "/v1/finance/organizations/$organization/service-payables"
     val deskPath = "/v1/finance/organizations/$organization/accounting-desk"
@@ -89,6 +90,19 @@ fun main() = runBlocking {
                 {"id":"$period","dateStart":"2026-12-01","dateEnd":"2026-12-31","state":"OPEN"}],"hasMore":false}"""
             "$deskPath/exposure/AP" -> """{"organizationId":"$organization","kind":"AP","asOfDate":"2026-12-06",
                 "offset":0,"hasMore":false,"totals":[],"records":[],"isBankBalance":false}"""
+            "$deskPath/balances" -> """{"organizationId":"$organization","periodId":"$period","dateStart":"2026-12-01",
+                "dateEnd":"2026-12-31","includedSources":["AP","AR","AP_REVERSAL","BANK_ALLOCATION","CASH_VOUCHER",
+                "BANK_VOID","FINANCING_RECEIPT","FINANCING_REPAYMENT","STOCK_CONSUMPTION","STOCKTAKE_ADJUSTMENT",
+                "EMPLOYEE_FUNDING","EMPLOYEE_RETURN","IMPREST_EXPENSE","EXPENSE_REIMBURSEMENT","PAYROLL_RECOVERY",
+                "PAYROLL_OPENING_PAYMENT","PAYROLL_ACCRUAL","PAYROLL_PAYMENT","PAYROLL_RETURN","PAYROLL_VOID"],
+                "priorPeriodCount":0,"firstIncludedDate":"2026-12-01","priorCoverageHasGaps":false,
+                "openingBasis":"PRIOR_POSTED_MOVEMENTS_ONLY","isCompanyWideTrialBalance":false,"isCompleteIncomeStatement":false,
+                "rows":[],"totals":[]}"""
+            "$deskPath/project-expense-coverage" -> if (expenseCoverageStatus.get() == 200) """{
+                "organizationId":"$organization","periodId":"$period","offset":0,"hasMore":false,"rows":[{
+                "accountId":"$invoiceId","accountCode":"6100","accountName":"Synthetic operating expenses","currency":"EGP",
+                "postedDebit":"100.00","postedCredit":"100.00","directCost":"0.00","distributedCost":"0.00",
+                "unassignedDebit":"30.00","unassignedCredit":"30.00","linesNeedingAttribution":2,"attributionExceptions":0}]}""" else null
             "$deskPath/ledger" -> """{"organizationId":"$organization","periodId":"$period","offset":0,"hasMore":false,
                 "movements":[],"currencyTotals":[],"isCompanyWideTrialBalance":false,
                 "includedSources":["AP","AR","AP_REVERSAL","SERVICE_AP"],"journals":[{"id":"$journal","kind":"SERVICE_AP",
@@ -165,6 +179,7 @@ fun main() = runBlocking {
                     scene.close()
                 }
                 sourceStatus.set(404)
+                expenseCoverageStatus.set(404)
                 val requestsBefore = seenSources.get()
                 val ledger = financeAccountingDeskWorkspace(FinanceAccountingDeskApiClient(transport), "synthetic-reader", organization,
                     "synthetic", ledgerEnabled = true, supplierClaims = api)
@@ -188,6 +203,17 @@ fun main() = runBlocking {
                     check(sourceScene.findRecoveryNode(journal) != null && sourceScene.findRecoveryNode("TEST-SVC-01") == null)
                     check(seenSources.get() - requestsBefore == 2)
                     println("HILTECH_SERVICE_PAYABLE_SOURCE_PASS language=${language.code} width=$width")
+                    sourceScene.activate(label("أرصدة الحسابات", "Account balances"))
+                    sourceScene.activate(label("مطابقة مصروفات المشاريع", "Reconcile project expenses"))
+                    sourceScene.awaitRecoveryNode(label("تعذّر تحميل المطابقة لهذه الفترة.", "Reconciliation could not be loaded for this period."))
+                    check(sourceScene.findRecoveryNode("6100 · Synthetic operating expenses · EGP") == null)
+                    expenseCoverageStatus.set(200)
+                    sourceScene.activate(label("إعادة المحاولة", "Retry"))
+                    sourceScene.awaitRecoveryNode("6100 · Synthetic operating expenses · EGP")
+                    sourceScene.awaitRecoveryNode(label("مدين غير مسند", "Unassigned debit"))
+                    sourceScene.awaitRecoveryNode(label("دائن غير مسند", "Unassigned credit"))
+                    sourceScene.awaitRecoveryNode(label("سطور تحتاج إسنادًا: ", "Lines needing attribution: ") + 2)
+                    println("HILTECH_PROJECT_EXPENSE_COVERAGE_PASS language=${language.code} width=$width")
                 } finally {
                     sourceScene.close()
                 }

@@ -21,6 +21,7 @@ import org.springframework.http.HttpStatus
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.jdbc.datasource.SingleConnectionDataSource
 import org.springframework.mock.env.MockEnvironment
+import java.math.BigDecimal
 import java.nio.file.Path
 import java.sql.DriverManager
 import java.time.Clock
@@ -76,6 +77,23 @@ class FinanceServicePayablePostgresContractTest {
                 else null
         }
         val desk = FinanceAccountingDeskService(jdbc, approvals, environment, clock, authority)
+        val period = jdbc.queryForObject("SELECT id FROM finance_gl_period WHERE organization_id=?", UUID::class.java, seed.organization)!!
+        assertEquals(HttpStatus.NOT_FOUND, assertThrows(ProductApiException::class.java) {
+            desk.projectExpenseCoverage(seed.reader, seed.organization, period, 0)
+        }.status)
+        val payroll = Mockito.mock(FinancePayrollAuthorityPort::class.java)
+        Mockito.`when`(payroll.canReview(seed.reader, seed.organization)).thenReturn(true)
+        val fullDesk = FinanceAccountingDeskService(jdbc, approvals, environment, clock, authority, payroll)
+        val coverage = fullDesk.projectExpenseCoverage(seed.reader, seed.organization, period, 0).rows.single()
+        assertEquals(listOf("100", "100", "0", "0", "30", "30").map { BigDecimal(it).stripTrailingZeros() }, listOf(
+            coverage.postedDebit, coverage.postedCredit, coverage.directCost, coverage.distributedCost,
+            coverage.unassignedDebit, coverage.unassignedCredit,
+        ).map { BigDecimal(it).stripTrailingZeros() })
+        assertEquals(2L, coverage.linesNeedingAttribution)
+        assertEquals(0L, coverage.attributionExceptions)
+        assertEquals(HttpStatus.NOT_FOUND, assertThrows(ProductApiException::class.java) {
+            fullDesk.projectExpenseCoverage(seed.reader, seed.organization, UUID.randomUUID(), 0)
+        }.status)
         val service = FinanceServicePayable(jdbc, FinanceServicePayableSubject(jdbc, approvals, clock), approvals,
             Mockito.mock(ApprovalReadService::class.java), Mockito.mock(ApprovalEngineService::class.java),
             Mockito.mock(IdempotentCommandExecutor::class.java), AuditEventWriter.NOOP, clock, environment, authority, desk)
