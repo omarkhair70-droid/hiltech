@@ -24,11 +24,15 @@ CREATE TRIGGER finance_ap_register_project_reversal_attribution
     AFTER INSERT ON finance_ap_journal_reversal
     FOR EACH ROW EXECUTE FUNCTION register_ap_project_reversal_attribution();
 
--- Share the same original-journal lock as AP reversals, before either posting
--- takes its period lock. The existing posting guard checks eligibility again
--- under this lock, which also freezes previously approved project shares.
+-- Keep the AP reversal lock order. The reversal guards first lock the target
+-- period and later the original AP journal. A distribution locks its own
+-- period and the same journal before it rechecks the approval and source.
 CREATE FUNCTION lock_ap_project_distribution() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
+    PERFORM 1 FROM finance_gl_period f
+    JOIN finance_project_cost_distribution_proposal p ON p.organization_id=f.organization_id AND p.period_id=f.id
+    WHERE p.organization_id=NEW.organization_id AND p.id=NEW.proposal_id AND p.source_family='AP'
+    FOR UPDATE OF f;
     PERFORM 1 FROM finance_ap_posted_journal j
     JOIN finance_project_cost_distribution_proposal p ON p.organization_id=j.organization_id AND p.journal_id=j.id
     WHERE p.organization_id=NEW.organization_id AND p.id=NEW.proposal_id AND p.source_family='AP'
@@ -39,17 +43,6 @@ $$;
 CREATE TRIGGER finance_a_ap_project_distribution_lock
     BEFORE INSERT ON finance_project_cost_distribution_posted
     FOR EACH ROW EXECUTE FUNCTION lock_ap_project_distribution();
-
-CREATE FUNCTION lock_ap_project_reversal_original() RETURNS trigger LANGUAGE plpgsql AS $$
-BEGIN
-    PERFORM 1 FROM finance_ap_posted_journal j
-    WHERE j.organization_id=NEW.organization_id AND j.id=NEW.original_journal_id FOR UPDATE;
-    RETURN NEW;
-END;
-$$;
-CREATE TRIGGER finance_a_ap_project_reversal_original_lock
-    BEFORE INSERT ON finance_ap_journal_reversal
-    FOR EACH ROW EXECUTE FUNCTION lock_ap_project_reversal_original();
 
 CREATE FUNCTION finance_project_cost_distribution_source_available(org uuid, family text, journal uuid)
 RETURNS boolean LANGUAGE sql STABLE STRICT AS $$

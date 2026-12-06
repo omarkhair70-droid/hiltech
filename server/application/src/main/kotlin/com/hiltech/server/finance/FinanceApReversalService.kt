@@ -280,11 +280,6 @@ class FinanceApReversalService @org.springframework.beans.factory.annotation.Aut
             operation,actor,"FINANCE_AP_JOURNAL_REVERSED",
             "FINANCE_AP_JOURNAL_REVERSAL",reversalId,fingerprint,correlation,
         )) {
-            if (jdbc.query(
-                    "SELECT id FROM finance_ap_posted_journal WHERE organization_id=? AND id=? FOR UPDATE",
-                    { row, _ -> row.getObject("id", UUID::class.java) }, org, snapshot.originalJournalId,
-                ).singleOrNull() == null
-            ) stale()
             val locked=jdbc.query(
                 """SELECT id FROM finance_gl_period WHERE id=?
                    AND organization_id=? AND state='OPEN' FOR UPDATE""",
