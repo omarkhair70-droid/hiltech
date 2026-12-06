@@ -2,13 +2,18 @@ package com.hiltech.server.commercial
 
 import com.hiltech.server.platform.ProductApiException
 import org.junit.jupiter.api.Assertions.assertDoesNotThrow
+import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
+import org.springframework.beans.factory.support.StaticListableBeanFactory
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.jdbc.datasource.SingleConnectionDataSource
+import org.springframework.mail.javamail.JavaMailSender
+import org.springframework.mail.javamail.JavaMailSenderImpl
 import java.sql.DriverManager
 import java.time.Clock
 import java.util.UUID
@@ -18,6 +23,76 @@ import java.util.UUID
  * applied to a disposable database by the Phase10 isolation CI.
  */
 class CommercialPostgresAuthorizationContractTest {
+    @Test
+    fun deploymentSmtpStatusUsesTheActualCompanyFallbackAndCurrentReleaseAuthority() {
+        assumeTrue(System.getenv("HILTECH_COMMERCIAL_DB_TEST") == "1")
+        database { jdbc ->
+            val company = UUID.randomUUID()
+            val otherCompany = UUID.randomUUID()
+            val actor = UUID.randomUUID()
+            jdbc.update(
+                """INSERT INTO user_identity (id,auth_provider,auth_subject,status,created_at)
+                   VALUES (?,'phase10-mail-settings',?,'ACTIVE',now())""",
+                actor, actor.toString(),
+            )
+            for (organization in listOf(company, otherCompany)) {
+                jdbc.update(
+                    """INSERT INTO organization (id,organization_code,legal_name,display_name,organization_type,status,created_at)
+                       VALUES (?,?,'Synthetic company','Synthetic company','HILTECH','ACTIVE',now())""",
+                    organization, "P10_MAIL_$organization",
+                )
+                jdbc.update(
+                    """INSERT INTO organization_membership (id,organization_id,user_identity_id,membership_type,state,valid_from)
+                       VALUES (?,?,?,'EMPLOYEE','ACTIVE',now()-interval '1 day')""",
+                    UUID.randomUUID(), organization, actor,
+                )
+            }
+            val sender = JavaMailSenderImpl()
+            val senderAddress = "deployment@example.org"
+            val beans = StaticListableBeanFactory(mapOf("deploymentSmtp" to sender))
+            val deployment = CommercialDeploymentSmtp(beans.getBeanProvider(JavaMailSender::class.java), company.toString(), senderAddress)
+            val access = CommercialAccess(jdbc, Clock.systemUTC(), true)
+            val connection = CommercialMailConnection(jdbc, access, deployment, "", "smtp.example.org")
+            assertThrows(ProductApiException::class.java) { connection.status(company, actor) }
+            for (organization in listOf(company, otherCompany)) {
+                jdbc.update(
+                    """INSERT INTO commercial_authority_binding
+                       (id,organization_id,authority_key,principal_type,principal_user_id,active,effective_from,created_by,created_at)
+                       VALUES (?,?,'SALES_RELEASE','USER',?,true,now()-interval '1 day',?,now())""",
+                    UUID.randomUUID(), organization, actor, actor,
+                )
+            }
+            assertEquals(sender to senderAddress, deployment.forSending(company))
+            assertNull(deployment.forSending(otherCompany))
+            assertFalse(connection.status(otherCompany, actor).deploymentFallbackAvailable)
+            val mapped = connection.status(company, actor)
+            assertTrue(mapped.deploymentFallbackAvailable)
+            assertFalse(mapped.configured)
+            assertFalse(mapped.setupAvailable)
+            assertNull(mapped.username)
+            assertNull(mapped.host)
+
+            jdbc.update(
+                """INSERT INTO commercial_company_mail_connection
+                   (organization_id,host,username,encrypted_password,version,updated_by,updated_at)
+                   VALUES (?,'smtp.example.org','saved@example.org',?,1,?,now())""",
+                company, byteArrayOf(1), actor,
+            )
+            assertTrue(connection.status(company, actor).configured)
+            val disconnected = connection.disconnect(DisconnectCommercialMailRequest(company.toString(), 1), actor)
+            assertTrue(disconnected.deploymentFallbackAvailable)
+            assertFalse(disconnected.configured)
+
+            val missingTransport = CommercialDeploymentSmtp(
+                StaticListableBeanFactory().getBeanProvider(JavaMailSender::class.java), company.toString(), senderAddress,
+            )
+            assertNull(missingTransport.forSending(company))
+            assertNull(CommercialDeploymentSmtp(beans.getBeanProvider(JavaMailSender::class.java), company.toString(), "").forSending(company))
+            val disabled = CommercialMailConnection(jdbc, CommercialAccess(jdbc, Clock.systemUTC(), false), deployment, "", "smtp.example.org")
+            assertThrows(ProductApiException::class.java) { disabled.status(company, actor) }
+        }
+    }
+
     @Test
     fun liveMembershipAndAuthorityAreRecheckedOnEveryCommand() {
         assumeTrue(System.getenv("HILTECH_COMMERCIAL_DB_TEST") == "1")

@@ -24,6 +24,18 @@ import kotlin.test.assertTrue
 
 class CommercialNativeContractTest {
     @Test
+    fun mailSettingsDistinguishDeploymentSmtpFromACompanyAccountAndReadOlderResponses() {
+        val legacyServer = """{"configured":false,"setupAvailable":true,"allowedHosts":["smtp.example.org"]}"""
+        val mappedServer = """{"configured":false,"setupAvailable":true,"allowedHosts":[],"deploymentFallbackAvailable":true}"""
+        val old = Json.decodeFromString<CommercialMailConnectionDto>(legacyServer)
+        val mapped = Json.decodeFromString<CommercialMailConnectionDto>(mappedServer)
+        assertFalse(old.deploymentFallbackAvailable)
+        assertTrue(mapped.deploymentFallbackAvailable)
+        assertFalse(mapped.configured)
+        assertEquals(null, mapped.username)
+    }
+
+    @Test
     fun financeNavigationKeepsTheSelectedSignedRenewalHandoff() {
         val id = "33333333-3333-4333-8333-333333333333"
         val project = "44444444-4444-4444-8444-444444444444"

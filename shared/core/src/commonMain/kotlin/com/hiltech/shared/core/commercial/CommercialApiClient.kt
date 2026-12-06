@@ -41,7 +41,15 @@ data class CommercialOAuthFinishRequestDto(val organizationId: String,val pendin
 data class CommercialOAuthDisconnectRequestDto(val organizationId: String,val version: Long)
 
 @Serializable
-data class CommercialMailConnectionDto(val configured: Boolean, val setupAvailable: Boolean, val allowedHosts: List<String>, val host: String? = null, val username: String? = null, val version: Long = 0)
+data class CommercialMailConnectionDto(
+    val configured: Boolean,
+    val setupAvailable: Boolean,
+    val allowedHosts: List<String>,
+    val host: String? = null,
+    val username: String? = null,
+    val version: Long = 0,
+    val deploymentFallbackAvailable: Boolean = false,
+)
 @Serializable
 class ConnectCommercialMailDto(val organizationId: String, val host: String, val username: String, val appPassword: String, val baseVersion: Long)
 @Serializable

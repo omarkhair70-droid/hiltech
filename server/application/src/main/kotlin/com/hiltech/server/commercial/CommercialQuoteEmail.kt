@@ -1,12 +1,9 @@
 package com.hiltech.server.commercial
 
 import jakarta.mail.internet.InternetAddress
-import org.springframework.beans.factory.ObjectProvider
-import org.springframework.beans.factory.annotation.Value
 import org.springframework.core.io.ByteArrayResource
 import org.springframework.http.HttpStatus
 import org.springframework.jdbc.core.JdbcTemplate
-import org.springframework.mail.javamail.JavaMailSender
 import org.springframework.mail.javamail.MimeMessageHelper
 import org.springframework.stereotype.Component
 import java.util.Base64
@@ -20,17 +17,14 @@ data class CommercialQuoteEmailStatus(val id: String, val recipient: String, val
 class CommercialQuoteEmail(
     private val commercial: CommercialService,
     private val jdbc: JdbcTemplate,
-    private val mail: ObjectProvider<JavaMailSender>,
     private val connections: CommercialMailConnection,
     private val oauth: CommercialMailOAuth,
-    @Value("\${hiltech.commercial.legacy-mail-company:}") private val legacyCompany: String,
-    @Value("\${hiltech.commercial.email-from:}") private val from: String,
+    private val deploymentSmtp: CommercialDeploymentSmtp,
 ) {
-    fun available(): Boolean = from.isNotBlank() && mail.ifAvailable != null
     fun available(id: UUID, actor: UUID): Boolean {
         val company = commercial.quoteCompanyForDispatch(id,actor)
         if(oauth.hasConnection(company)) return oauth.sender(company)!=null
-        return connections.forSending(company) != null || (legacyCompany == company.toString() && available())
+        return connections.forSending(company) != null || deploymentSmtp.forSending(company) != null
     }
 
     private fun email(raw: String): String {
@@ -62,12 +56,13 @@ class CommercialQuoteEmail(
         val company = commercial.quoteCompanyForDispatch(quote,actor)
         val oauthSender = oauth.sender(company)
         if(oauthSender==null && oauth.hasConnection(company)) throw commercialError("COMMERCIAL_EMAIL_NOT_CONFIGURED","Connected OAuth provider is unavailable; reconnect before sending.",HttpStatus.SERVICE_UNAVAILABLE)
-        val connected = if(oauthSender == null) connections.forSending(company) else null
-        val sender = if(oauthSender == null) connected?.first ?: mail.ifAvailable?.takeIf { legacyCompany == company.toString() && available() } else null
-        if(sender == null && oauthSender == null) throw commercialError("COMMERCIAL_EMAIL_NOT_CONFIGURED","Company email service is not configured.",HttpStatus.SERVICE_UNAVAILABLE)
-        val senderAddress = email(oauthSender?.email ?: connected?.second ?: from)
+        val smtp = if (oauthSender == null) {
+            connections.forSending(company) ?: deploymentSmtp.forSending(company)
+                ?: throw commercialError("COMMERCIAL_EMAIL_NOT_CONFIGURED", "Company email service is not configured.", HttpStatus.SERVICE_UNAVAILABLE)
+        } else null
+        val senderAddress = email(oauthSender?.email ?: requireNotNull(smtp).second)
         val pdf = commercial.customerPdf(quote, actor)
-        val message = sender?.createMimeMessage() ?: jakarta.mail.internet.MimeMessage(jakarta.mail.Session.getInstance(java.util.Properties()))
+        val message = smtp?.first?.createMimeMessage() ?: jakarta.mail.internet.MimeMessage(jakarta.mail.Session.getInstance(java.util.Properties()))
         val helper = MimeMessageHelper(message, true, "UTF-8")
         helper.setFrom(senderAddress)
         helper.setTo(to)
@@ -90,7 +85,7 @@ class CommercialQuoteEmail(
             if(oauthSender != null) {
                 val mime = java.io.ByteArrayOutputStream().use { out -> message.saveChanges(); message.writeTo(out); out.toByteArray() }
                 oauth.send(oauthSender,mime)
-            } else requireNotNull(sender).send(message)
+            } else requireNotNull(smtp).first.send(message)
             if (oauthSender != null) "API_ACCEPTED" else "SMTP_ACCEPTED"
         } catch (_: Exception) {
             "UNKNOWN"
