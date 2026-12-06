@@ -17,13 +17,17 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.unit.dp
 import com.hiltech.shared.core.design.HiltechKeyValue
 import com.hiltech.shared.core.design.HiltechPanel
 import com.hiltech.shared.core.design.hiltechDateText
 import com.hiltech.shared.core.design.hiltechText
+import com.hiltech.shared.core.OperationalWorkspaceBack
 import com.hiltech.shared.core.finance.FinanceProjectChoiceDto
 import com.hiltech.shared.core.finance.FinanceProjectSourceApiClient
+import com.hiltech.shared.core.finance.ProjectFinanceEntry
+import com.hiltech.shared.core.finance.ProjectFinancePane
 import com.hiltech.shared.core.finance.ProjectFinanceSources
 import com.hiltech.shared.core.projects.ProjectSummaryDto
 import com.hiltech.shared.core.projects.ProjectsApiClient
@@ -44,13 +48,14 @@ internal fun ExecutiveProjectSourceDetail(
     projectFinance: FinanceProjectSourceApiClient? = null,
     onReauthenticate: () -> Unit = {},
     onOpenOperationalProject: (() -> Unit)? = null,
+    actorScope: String? = null,
 ) {
+    val focus = LocalFocusManager.current
     var project by remember(target, organization, device) { mutableStateOf<ProjectSummaryDto?>(null) }
     var health by remember(target, organization, device) { mutableStateOf<ProjectHealthDto?>(null) }
     var retry by remember(target, organization, device) { mutableIntStateOf(0) }
     var unavailable by remember(target, organization, device) { mutableStateOf(false) }
-    var financeAvailable by remember(target, organization, device, projectFinance) { mutableStateOf(false) }
-    var showFinance by remember(target, organization, device, projectFinance) { mutableStateOf(false) }
+    var showFinance by remember(target, organization, device, projectFinance, actorScope) { mutableStateOf(false) }
     LaunchedEffect(projects, healths, target, organization, device, retry) {
         project = null
         health = null
@@ -69,72 +74,67 @@ internal fun ExecutiveProjectSourceDetail(
         }
     }
     val source = project
-    LaunchedEffect(source, projectFinance, organization, device) {
-        financeAvailable = false
-        if (source != null && projectFinance != null) {
-            try {
-                projectFinance.events(organization, source.projectId, 0, device, limit = 1)
-                financeAvailable = true
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: Exception) {
-                showFinance = false
-            }
+    val destination: (@Composable () -> Unit)? = if (showFinance && source != null && projectFinance != null) {
+        {
+            ProjectFinanceSources(
+                projectFinance, organization, device, onReauthenticate,
+                initialProject = FinanceProjectChoiceDto(source.projectId, source.projectCode, source.name),
+                onBackToProject = { showFinance = false },
+                linkedBackLabel = hiltechText("الرجوع إلى سجل المشروع", "Back to project overview"),
+            )
         }
-    }
-    if (showFinance && financeAvailable && source != null && projectFinance != null) {
-        ProjectFinanceSources(
-            projectFinance, organization, device, onReauthenticate,
-            initialProject = FinanceProjectChoiceDto(source.projectId, source.projectCode, source.name),
-            onBackToProject = { showFinance = false },
-        )
-        return
-    }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        OutlinedButton(onClick = back) { Text(hiltechText("الرجوع للإدارة", "Back to executive home")) }
-        val current = project
-        if (current != null) {
-            Text(current.name, style = MaterialTheme.typography.headlineSmall)
-            if (financeAvailable) {
-                OutlinedButton(onClick = { showFinance = true }) {
-                    Text(hiltechText("السجلات المالية للمشروع", "Project finance records"))
+    } else null
+    if (destination == null) OperationalWorkspaceBack(back)
+    ProjectFinancePane(destination) {
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            OutlinedButton(onClick = back) { Text(hiltechText("الرجوع للإدارة", "Back to executive home")) }
+            val current = project
+            if (current != null) {
+                Text(current.name, style = MaterialTheme.typography.headlineSmall)
+                if (projectFinance != null) {
+                    ProjectFinanceEntry(
+                        projectFinance, organization, device, current.projectId, actorScope,
+                        label = hiltechText("السجلات المالية للمشروع", "Project finance records"),
+                        enabled = true, signIn = onReauthenticate,
+                        open = { focus.clearFocus(force = true); showFinance = true },
+                    )
                 }
-            }
-            onOpenOperationalProject?.let { open ->
-                OutlinedButton(onClick = open) {
-                    Text(hiltechText("فتح مساحة المشروع", "Open project workspace"))
-                }
-            }
-            HiltechKeyValue(hiltechText("رمز المشروع", "Project code"), current.projectCode)
-            HiltechKeyValue(hiltechText("العميل", "Client"), current.clientDisplayName)
-            HiltechKeyValue(hiltechText("الحالة", "Lifecycle state"), executiveProjectState(current.lifecycleState))
-            HiltechKeyValue(hiltechText("المسؤول", "Responsible person"),
-                current.currentResponsibility.principalLabel ?: hiltechText("غير محدد", "Unassigned"))
-            HiltechKeyValue(hiltechText("المواقع", "Sites"), current.siteCount.toString())
-            current.startDatePlanned?.let { HiltechKeyValue(hiltechText("البداية المخططة", "Planned start"), hiltechDateText(it)) }
-            current.endDatePlanned?.let { HiltechKeyValue(hiltechText("النهاية المخططة", "Planned finish"), hiltechDateText(it)) }
-            val status = health
-            if (status != null) {
-                HiltechKeyValue(hiltechText("حالة التنفيذ", "Project health"), executiveProjectState(status.state))
-                HiltechKeyValue(hiltechText("وقت التقييم", "Assessed at"), status.asOf)
-                val signals = status.signals.filter { target.signalSourceId == null || it.sourceId == target.signalSourceId }
-                if (target.signalSourceId != null && signals.isEmpty()) {
-                    Text(hiltechText("الإشارة المحددة لم تعد موجودة في التقييم الحالي.", "The selected signal is absent from the current assessment."))
-                }
-                signals.forEach { signal ->
-                    HiltechPanel {
-                        Text(signal.summary)
-                        HiltechKeyValue(hiltechText("درجة الخطورة", "Severity"), executiveProjectState(signal.severity))
-                        HiltechKeyValue(hiltechText("آخر رصد", "Last observed"), signal.lastObservedAt)
+                onOpenOperationalProject?.let { open ->
+                    OutlinedButton(onClick = open) {
+                        Text(hiltechText("فتح مساحة المشروع", "Open project workspace"))
                     }
                 }
+                HiltechKeyValue(hiltechText("رمز المشروع", "Project code"), current.projectCode)
+                HiltechKeyValue(hiltechText("العميل", "Client"), current.clientDisplayName)
+                HiltechKeyValue(hiltechText("الحالة", "Lifecycle state"), executiveProjectState(current.lifecycleState))
+                HiltechKeyValue(hiltechText("المسؤول", "Responsible person"),
+                    current.currentResponsibility.principalLabel ?: hiltechText("غير محدد", "Unassigned"))
+                HiltechKeyValue(hiltechText("المواقع", "Sites"), current.siteCount.toString())
+                current.startDatePlanned?.let { HiltechKeyValue(hiltechText("البداية المخططة", "Planned start"), hiltechDateText(it)) }
+                current.endDatePlanned?.let { HiltechKeyValue(hiltechText("النهاية المخططة", "Planned finish"), hiltechDateText(it)) }
+                val status = health
+                if (status != null) {
+                    HiltechKeyValue(hiltechText("حالة التنفيذ", "Project health"), executiveProjectState(status.state))
+                    HiltechKeyValue(hiltechText("وقت التقييم", "Assessed at"), status.asOf)
+                    val signals = status.signals.filter { target.signalSourceId == null || it.sourceId == target.signalSourceId }
+                    if (target.signalSourceId != null && signals.isEmpty()) {
+                        Text(hiltechText("الإشارة المحددة لم تعد موجودة في التقييم الحالي.", "The selected signal is absent from the current assessment."))
+                    }
+                    signals.forEach { signal ->
+                        HiltechPanel {
+                            Text(signal.summary)
+                            HiltechKeyValue(hiltechText("درجة الخطورة", "Severity"), executiveProjectState(signal.severity))
+                            HiltechKeyValue(hiltechText("آخر رصد", "Last observed"), signal.lastObservedAt)
+                        }
+                    }
+                }
+            } else if (unavailable) {
+                Text(hiltechText("تعذّر قراءة سجل المشروع الحالي.", "The current project record is unavailable."))
+                OutlinedButton(onClick = { retry++ }) { Text(hiltechText("إعادة المحاولة", "Retry")) }
+            } else {
+                Text(hiltechText("جارٍ قراءة سجل المشروع…", "Reading project record…"))
             }
-        } else if (unavailable) {
-            Text(hiltechText("تعذّر قراءة سجل المشروع الحالي.", "The current project record is unavailable."))
-            OutlinedButton(onClick = { retry++ }) { Text(hiltechText("إعادة المحاولة", "Retry")) }
-        } else {
-            Text(hiltechText("جارٍ قراءة سجل المشروع…", "Reading project record…"))
         }
     }
 }

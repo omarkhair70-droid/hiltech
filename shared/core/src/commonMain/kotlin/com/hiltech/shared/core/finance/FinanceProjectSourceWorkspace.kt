@@ -31,6 +31,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.hiltech.shared.core.NativeOperationalWorkspace
+import com.hiltech.shared.core.OperationalWorkspaceBack
 import com.hiltech.shared.core.design.HiltechKeyValue
 import com.hiltech.shared.core.design.HiltechPanel
 import com.hiltech.shared.core.design.HiltechStateTag
@@ -73,6 +74,7 @@ internal fun ProjectFinanceSources(
     onReauthenticate: () -> Unit,
     initialProject: FinanceProjectChoiceDto? = null,
     onBackToProject: (() -> Unit)? = null,
+    linkedBackLabel: String? = null,
     newAllocationOperation: (() -> String)? = null,
     costDistributionSession: ProjectCostDistributionSession? = null,
 ) {
@@ -104,7 +106,17 @@ internal fun ProjectFinanceSources(
         loading = false
     }
 
-    if (billingOpen && project!=null && report?.projectId==project.id && report?.canReadBilling==true) {
+    val showBilling = billingOpen && project != null && report?.projectId == project.id && report?.canReadBilling == true
+    if (showBilling || project != null) {
+        OperationalWorkspaceBack {
+            when {
+                showBilling -> billingOpen = false
+                onBackToProject != null -> onBackToProject()
+                else -> { selected = null; eventOffset = 0 }
+            }
+        }
+    }
+    if (showBilling && project != null) {
         ProjectBillingWorkspace(client,org,project,installation,onReauthenticate) { billingOpen=false }
         return
     }
@@ -139,23 +151,20 @@ internal fun ProjectFinanceSources(
                         }
                     } else {
                         item {
-                            TextButton(onClick = onBackToProject ?: { selected = null }) {
+                            TextButton(onClick = onBackToProject ?: { selected = null; eventOffset = 0 }) {
                                 val label = if (onBackToProject == null) {
                                     hiltechText("كل المشاريع", "All projects")
                                 } else {
-                                    hiltechText("الرجوع إلى المشروع", "Back to project")
+                                    linkedBackLabel ?: hiltechText("الرجوع إلى المشروع", "Back to project")
                                 }
                                 Text(label)
                             }
-                            Text(project.name, style = MaterialTheme.typography.titleLarge)
-                            Text(project.code, style = MaterialTheme.typography.bodyMedium)
-                            Text(
-                                hiltechText(
-                                    "المستندات والقيود المرتبطة بالمشروع ومساهمته من الإيراد والتكلفة المباشرة المرحّلة.",
-                                    "Project documents, posted entries, and contribution from posted revenue and direct costs.",
-                                ),
-                                style = MaterialTheme.typography.bodySmall,
-                            )
+                            HiltechPanel(Modifier.fillMaxWidth()) {
+                                Text(hiltechText("مالية المشروع", "Project finance"), style = MaterialTheme.typography.labelLarge,
+                                    color = colors.accent)
+                                Text(project.name, style = MaterialTheme.typography.headlineSmall)
+                                Text(project.code, style = MaterialTheme.typography.bodyMedium, color = colors.secondaryText)
+                            }
                         }
                     }
                     if (loading) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }

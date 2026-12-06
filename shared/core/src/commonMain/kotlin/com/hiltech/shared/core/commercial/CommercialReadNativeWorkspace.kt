@@ -8,6 +8,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -22,6 +23,7 @@ import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.unit.dp
 import com.hiltech.shared.core.CommercialDealWorkspaceSection
 import com.hiltech.shared.core.CommercialDealWorkspaceState
@@ -31,8 +33,9 @@ import com.hiltech.shared.core.CommercialWorkbenchState
 import com.hiltech.shared.core.NativeOperationalWorkspace
 import com.hiltech.shared.core.finance.FinanceProjectChoiceDto
 import com.hiltech.shared.core.finance.FinanceProjectSourceApiClient
+import com.hiltech.shared.core.finance.ProjectFinanceEntry
+import com.hiltech.shared.core.finance.ProjectFinancePane
 import com.hiltech.shared.core.finance.ProjectFinanceSources
-import com.hiltech.shared.core.network.HiltechApiException
 import kotlinx.coroutines.CancellationException
 
 /**
@@ -60,6 +63,7 @@ fun commercialReadNativeWorkspace(
     hostOwnsScroll = false,
     content = { _ ->
         val jobs = rememberCoroutineScope()
+        val focus = LocalFocusManager.current
         val uriHandler = androidx.compose.ui.platform.LocalUriHandler.current
         val coordinator = remember(client, installationId) { CommercialDealCoordinator(client, installationId) }
         var capabilities by remember(identityId, organizationId, installationId) { mutableStateOf<CommercialCapabilitiesDto?>(null) }
@@ -95,25 +99,9 @@ fun commercialReadNativeWorkspace(
         var detail by remember(identityId, organizationId, installationId) {
             mutableStateOf<CommercialDealDetailDto?>(null)
         }
-        var openFinance by remember(identityId, organizationId, installationId, selectedId) { mutableStateOf(false) }
         val renewalProject = detail?.let { signedRenewalProject(it, selectedId) }
-        var financeVerified by remember(projectFinance, identityId, organizationId, installationId, renewalProject) {
+        var openFinance by remember(projectFinance, identityId, organizationId, installationId, selectedId, renewalProject?.id) {
             mutableStateOf(false)
-        }
-        LaunchedEffect(projectFinance, identityId, organizationId, installationId, renewalProject) {
-            financeVerified = false
-            if (projectFinance != null && renewalProject != null) {
-                try {
-                    projectFinance.events(organizationId, renewalProject.id, 0, installationId, limit = 1)
-                    financeVerified = true
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (_: HiltechApiException) {
-                    // Finance authorizes its own source. Commercial remains usable when it declines.
-                } catch (_: IllegalStateException) {
-                    // A response that does not match the exact project cannot enable entry.
-                }
-            }
         }
         var refreshVersion by remember(identityId, organizationId, installationId) {
             mutableIntStateOf(0)
@@ -393,9 +381,6 @@ fun commercialReadNativeWorkspace(
                         }
                     })
             }
-        } else if (openFinance && financeVerified && projectFinance != null && renewalProject != null) {
-            ProjectFinanceSources(projectFinance, organizationId, installationId, onReauthenticate,
-                initialProject = renewalProject, onBackToProject = { openFinance = false })
         } else if (selectedId == null) {
             Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
                 message?.let { Text(it) }
@@ -446,149 +431,165 @@ fun commercialReadNativeWorkspace(
                 )
             }
         } else {
-            Column(
-                modifier = Modifier.fillMaxSize(),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                message?.let { Text(it) }
-                OutlinedButton(enabled = !saving, onClick = { selectedId = null; detail = null }) {
-                    Text(hiltechText("الرجوع إلى الفرص", "Back to opportunities"))
-                }
-                if (financeVerified && renewalProject != null) OutlinedButton(
-                    enabled = !saving && !detailLoading, onClick = { openFinance = true },
-                ) { Text(hiltechText("فتح السجل المالي لمشروع التجديد", "Open renewal project finance")) }
-                Box(Modifier.weight(1f)) {
-                    CommercialDealWorkspaceSection(
-                        state = CommercialDealWorkspaceState(
-                            enabled = true,
-                            loading = detailLoading || saving,
-                            canWrite = canWrite,
-                            canCost = capabilities?.canCost == true,
-                            canRelease = canRelease,
-                            canAward = canAward,
-                            canCreateProject = canAward,
-                            privateCostLines = costs,
-                            privateCostSummaries = summaries,
-                            deal = detail,
-                            errorCode = error,
-                            customerQuote = customerQuote,
-                            quoteBusy = quoteBusy,
-                            deliveryCapabilities = deliveryCapabilities,
-                            historyUnavailable = historyUnavailable,
-                            dispatchHistory = dispatchHistory,
-                            emailHistory = emailHistory,
-                            whatsappHistory = whatsappHistory,
-                            defaultPaymentTerms = settings?.profile?.paymentTerms.orEmpty(),
-                            defaultDeliveryTerms = settings?.profile?.deliveryTerms.orEmpty(),
-                        ),
-                        onOpenLinkedOpportunity = { requested ->
-                            detail = null
-                            selectedId = requested
-                        },
-                        onCreateRenewal = { contract, title, date ->
-                            val opportunity = selectedId
-                            if (canWrite && opportunity != null) perform(listOf("renew", opportunity, contract, title, date)) { id ->
-                                client.createServiceRenewal(opportunity, CreateCommercialServiceRenewalDto(id, contract, title, date), installationId)
-                            }
-                        },
-                        onRefresh = { refreshVersion++ },
-                        onAction = { action -> perform(action) { coordinator.dispatch(action, it) } },
-                        onPreviewQuote = { quoteId ->
-                            if (!quoteBusy && detail?.quotes?.any { it.id == quoteId && it.state == "RELEASED" } == true) {
-                                quoteBusy = true
-                                customerQuote = null
-                                deliveryCapabilities = null
-                                historyUnavailable = false
-                                dispatchHistory = emptyList()
-                                emailHistory = emptyList()
-                                whatsappHistory = emptyList()
-                                jobs.launch {
-                                    try {
-                                        val loaded = client.customerQuote(quoteId, installationId)
-                                        suspend fun <T> optionalHistory(load: suspend () -> List<T>): List<T> = try { load() }
-                                        catch (e: CancellationException) { throw e }
-                                        catch (_: Exception) { historyUnavailable = true; emptyList() }
-                                        val history = optionalHistory { client.dispatchHistory(quoteId, installationId) }
-                                        val emails = optionalHistory { client.emailHistory(quoteId, installationId) }
-                                        val whatsapp = optionalHistory { client.whatsappHistory(quoteId, installationId) }
-                                        val channels = try { client.deliveryCapabilities(quoteId,installationId) } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
-                                        if (loaded.quoteId == quoteId && detail?.quotes?.any { it.id == quoteId && it.state == "RELEASED" } == true) {
-                                            deliveryCapabilities = channels
-                                            customerQuote = loaded
-                                            dispatchHistory = history
-                                            emailHistory = emails
-                                            whatsappHistory = whatsapp
-                                        }
-                                    } catch (cancelled: CancellationException) { throw cancelled }
-                                    catch (_: Exception) { error = "QUOTE_PREVIEW_UNAVAILABLE" }
-                                    finally { quoteBusy = false }
-                                }
-                            }
-                        },
-                        onSendWhatsapp = { quoteId, recipient ->
-                            if (deliveryCapabilities?.whatsapp == true && (canWrite || canRelease) && !quoteBusy && customerQuote?.quoteId == quoteId && newOperationId != null) {
-                                quoteBusy = true
-                                jobs.launch {
-                                    try {
-                                        val key = listOf("whatsapp", quoteId, recipient.removePrefix("+"))
-                                        val id = retryIds.getOrPut(key) { newOperationId() }
-                                        val status = client.sendWhatsapp(quoteId,CommercialWhatsappDto(id,recipient,true),installationId)
-                                        if (customerQuote?.quoteId == quoteId) {
-                                            whatsappHistory = client.whatsappHistory(quoteId,installationId)
-                                            feedback = status.state
-                                        }
-                                    } catch (e: CancellationException) { throw e }
-                                    catch (_: Exception) { error = "WHATSAPP_UNAVAILABLE_OR_UNCONFIRMED" }
-                                    finally { quoteBusy = false }
-                                }
-                            }
-                        },
-                        onSendEmail = { quoteId, recipient ->
-                            if (deliveryCapabilities?.email == true && (canWrite || canRelease) && !quoteBusy && customerQuote?.quoteId == quoteId && newOperationId != null) {
-                                quoteBusy = true
-                                jobs.launch {
-                                    try {
-                                        val key = listOf("email", quoteId, recipient)
-                                        val id = retryIds.getOrPut(key) { newOperationId() }
-                                        val status = client.sendEmail(quoteId, CommercialQuoteEmailDto(id, recipient), installationId)
-                                        if (customerQuote?.quoteId == quoteId) {
-                                            emailHistory = client.emailHistory(quoteId, installationId)
-                                            feedback = status.state
-                                        }
-                                        // Retain the operation ID after ambiguous results to prevent blind repeats.
-                                        if (status.state == "SMTP_ACCEPTED") retryIds.remove(key)
-                                    } catch (cancelled: CancellationException) { throw cancelled }
-                                    catch (_: Exception) { error = "QUOTE_EMAIL_UNAVAILABLE_OR_UNCONFIRMED" }
-                                    finally { quoteBusy = false }
-                                }
-                            }
-                        },
-                        onRecordDispatch = { quoteId, channel, recipient ->
-                            if ((canWrite || canRelease) && customerQuote?.quoteId == quoteId) {
-                                perform(listOf("dispatch", quoteId, channel, recipient)) { operation ->
-                                    client.recordDispatch(quoteId, RecordCommercialQuoteDispatchDto(operation, channel, recipient), installationId)
-                                }
-                            }
-                        },
-                        onExportQuote = exportPdf?.let { exporter -> { quoteId: String ->
-                            if (!quoteBusy && customerQuote?.quoteId == quoteId &&
-                                detail?.quotes?.any { it.id == quoteId && it.state == "RELEASED" } == true) {
-                                quoteBusy = true
-                                jobs.launch {
-                                    try {
-                                        val pdf = client.customerPdf(quoteId, installationId)
-                                        val bytes = Base64.decode(pdf.base64)
-                                        require(bytes.size > 5 && bytes.copyOfRange(0, 5).decodeToString() == "%PDF-")
-                                        if (customerQuote?.quoteId == quoteId && detail?.quotes?.any { it.id == quoteId && it.state == "RELEASED" } == true) {
-                                            if (exporter(pdf.filename, bytes)) feedback = "PDF_EXPORT_HANDOFF"
-                                        }
-                                    } catch (cancelled: CancellationException) { throw cancelled }
-                                    catch (_: Exception) { error = "QUOTE_EXPORT_UNAVAILABLE" }
-                                    finally { quoteBusy = false }
-                                }
-                            }
-                        } },
+            val destination: (@Composable () -> Unit)? = if (openFinance && projectFinance != null && renewalProject != null) {
+                {
+                    ProjectFinanceSources(
+                        projectFinance, organizationId, installationId, onReauthenticate,
+                        initialProject = renewalProject, onBackToProject = { openFinance = false },
+                        linkedBackLabel = hiltechText("الرجوع إلى فرصة التجديد", "Back to renewal opportunity"),
                     )
+                }
+            } else null
+            ProjectFinancePane(destination) {
+                Column(
+                    modifier = Modifier.fillMaxSize(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    message?.let { Text(it) }
+                    OutlinedButton(enabled = !saving, onClick = { selectedId = null; detail = null }) {
+                        Text(hiltechText("الرجوع إلى الفرص", "Back to opportunities"))
+                    }
+                    if (projectFinance != null && renewalProject != null) {
+                        ProjectFinanceEntry(
+                            projectFinance, organizationId, installationId, renewalProject.id, identityId,
+                            label = hiltechText("فتح السجل المالي لمشروع التجديد", "Open renewal project finance"),
+                            enabled = !saving && !detailLoading && !quoteBusy, signIn = onReauthenticate,
+                            open = { focus.clearFocus(force = true); openFinance = true },
+                        )
+                    }
+                    Box(Modifier.weight(1f)) {
+                        CommercialDealWorkspaceSection(
+                            state = CommercialDealWorkspaceState(
+                                enabled = true,
+                                loading = detailLoading || saving,
+                                canWrite = canWrite,
+                                canCost = capabilities?.canCost == true,
+                                canRelease = canRelease,
+                                canAward = canAward,
+                                canCreateProject = canAward,
+                                privateCostLines = costs,
+                                privateCostSummaries = summaries,
+                                deal = detail,
+                                errorCode = error,
+                                customerQuote = customerQuote,
+                                quoteBusy = quoteBusy,
+                                deliveryCapabilities = deliveryCapabilities,
+                                historyUnavailable = historyUnavailable,
+                                dispatchHistory = dispatchHistory,
+                                emailHistory = emailHistory,
+                                whatsappHistory = whatsappHistory,
+                                defaultPaymentTerms = settings?.profile?.paymentTerms.orEmpty(),
+                                defaultDeliveryTerms = settings?.profile?.deliveryTerms.orEmpty(),
+                            ),
+                            onOpenLinkedOpportunity = { requested ->
+                                detail = null
+                                selectedId = requested
+                            },
+                            onCreateRenewal = { contract, title, date ->
+                                val opportunity = selectedId
+                                if (canWrite && opportunity != null) perform(listOf("renew", opportunity, contract, title, date)) { id ->
+                                    client.createServiceRenewal(opportunity, CreateCommercialServiceRenewalDto(id, contract, title, date), installationId)
+                                }
+                            },
+                            onRefresh = { refreshVersion++ },
+                            onAction = { action -> perform(action) { coordinator.dispatch(action, it) } },
+                            onPreviewQuote = { quoteId ->
+                                if (!quoteBusy && detail?.quotes?.any { it.id == quoteId && it.state == "RELEASED" } == true) {
+                                    quoteBusy = true
+                                    customerQuote = null
+                                    deliveryCapabilities = null
+                                    historyUnavailable = false
+                                    dispatchHistory = emptyList()
+                                    emailHistory = emptyList()
+                                    whatsappHistory = emptyList()
+                                    jobs.launch {
+                                        try {
+                                            val loaded = client.customerQuote(quoteId, installationId)
+                                            suspend fun <T> optionalHistory(load: suspend () -> List<T>): List<T> = try { load() }
+                                            catch (e: CancellationException) { throw e }
+                                            catch (_: Exception) { historyUnavailable = true; emptyList() }
+                                            val history = optionalHistory { client.dispatchHistory(quoteId, installationId) }
+                                            val emails = optionalHistory { client.emailHistory(quoteId, installationId) }
+                                            val whatsapp = optionalHistory { client.whatsappHistory(quoteId, installationId) }
+                                            val channels = try { client.deliveryCapabilities(quoteId,installationId) } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
+                                            if (loaded.quoteId == quoteId && detail?.quotes?.any { it.id == quoteId && it.state == "RELEASED" } == true) {
+                                                deliveryCapabilities = channels
+                                                customerQuote = loaded
+                                                dispatchHistory = history
+                                                emailHistory = emails
+                                                whatsappHistory = whatsapp
+                                            }
+                                        } catch (cancelled: CancellationException) { throw cancelled }
+                                        catch (_: Exception) { error = "QUOTE_PREVIEW_UNAVAILABLE" }
+                                        finally { quoteBusy = false }
+                                    }
+                                }
+                            },
+                            onSendWhatsapp = { quoteId, recipient ->
+                                if (deliveryCapabilities?.whatsapp == true && (canWrite || canRelease) && !quoteBusy && customerQuote?.quoteId == quoteId && newOperationId != null) {
+                                    quoteBusy = true
+                                    jobs.launch {
+                                        try {
+                                            val key = listOf("whatsapp", quoteId, recipient.removePrefix("+"))
+                                            val id = retryIds.getOrPut(key) { newOperationId() }
+                                            val status = client.sendWhatsapp(quoteId,CommercialWhatsappDto(id,recipient,true),installationId)
+                                            if (customerQuote?.quoteId == quoteId) {
+                                                whatsappHistory = client.whatsappHistory(quoteId,installationId)
+                                                feedback = status.state
+                                            }
+                                        } catch (e: CancellationException) { throw e }
+                                        catch (_: Exception) { error = "WHATSAPP_UNAVAILABLE_OR_UNCONFIRMED" }
+                                        finally { quoteBusy = false }
+                                    }
+                                }
+                            },
+                            onSendEmail = { quoteId, recipient ->
+                                if (deliveryCapabilities?.email == true && (canWrite || canRelease) && !quoteBusy && customerQuote?.quoteId == quoteId && newOperationId != null) {
+                                    quoteBusy = true
+                                    jobs.launch {
+                                        try {
+                                            val key = listOf("email", quoteId, recipient)
+                                            val id = retryIds.getOrPut(key) { newOperationId() }
+                                            val status = client.sendEmail(quoteId, CommercialQuoteEmailDto(id, recipient), installationId)
+                                            if (customerQuote?.quoteId == quoteId) {
+                                                emailHistory = client.emailHistory(quoteId, installationId)
+                                                feedback = status.state
+                                            }
+                                            // Retain the operation ID after ambiguous results to prevent blind repeats.
+                                            if (status.state == "SMTP_ACCEPTED") retryIds.remove(key)
+                                        } catch (cancelled: CancellationException) { throw cancelled }
+                                        catch (_: Exception) { error = "QUOTE_EMAIL_UNAVAILABLE_OR_UNCONFIRMED" }
+                                        finally { quoteBusy = false }
+                                    }
+                                }
+                            },
+                            onRecordDispatch = { quoteId, channel, recipient ->
+                                if ((canWrite || canRelease) && customerQuote?.quoteId == quoteId) {
+                                    perform(listOf("dispatch", quoteId, channel, recipient)) { operation ->
+                                        client.recordDispatch(quoteId, RecordCommercialQuoteDispatchDto(operation, channel, recipient), installationId)
+                                    }
+                                }
+                            },
+                            onExportQuote = exportPdf?.let { exporter -> { quoteId: String ->
+                                if (!quoteBusy && customerQuote?.quoteId == quoteId &&
+                                    detail?.quotes?.any { it.id == quoteId && it.state == "RELEASED" } == true) {
+                                    quoteBusy = true
+                                    jobs.launch {
+                                        try {
+                                            val pdf = client.customerPdf(quoteId, installationId)
+                                            val bytes = Base64.decode(pdf.base64)
+                                            require(bytes.size > 5 && bytes.copyOfRange(0, 5).decodeToString() == "%PDF-")
+                                            if (customerQuote?.quoteId == quoteId && detail?.quotes?.any { it.id == quoteId && it.state == "RELEASED" } == true) {
+                                                if (exporter(pdf.filename, bytes)) feedback = "PDF_EXPORT_HANDOFF"
+                                            }
+                                        } catch (cancelled: CancellationException) { throw cancelled }
+                                        catch (_: Exception) { error = "QUOTE_EXPORT_UNAVAILABLE" }
+                                        finally { quoteBusy = false }
+                                    }
+                                }
+                            } },
+                        )
+                    }
                 }
             }
         }

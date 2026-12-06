@@ -430,7 +430,7 @@ fun HiltechShell(
         LaunchedEffect(compactBackRequest) {
             if (compactNavigation && compactBackRequest > 0) {
                 if (nativeSession.selectedId != null || nativeSession.pendingId != null) {
-                    nativeSession.close()
+                    nativeSession.back()
                     return@LaunchedEffect
                 }
                 requestedWorkspace = when (selectedWorkspace) {
@@ -484,7 +484,7 @@ fun HiltechShell(
                 { finding = true }
             } else null,
             boundedContent = if (activeNative != null) {
-                { NativeWorkspacePane(activeNative, nativeScope, nativeSession::close) }
+                { NativeWorkspacePane(activeNative, nativeScope, nativeSession.childBack, nativeSession::close) }
             } else null,
         ) {
             Text(

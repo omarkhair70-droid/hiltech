@@ -78,7 +78,8 @@ fun executiveNativeWorkspace(
         } else if (selected != null && projectDetails != null && executiveNativeProjectDestination(selected)) {
             ExecutiveProjectSourceDetail(projectDetails, projectHealth, selected, organizationId, installationId, back,
                 projectFinance = projectFinance, onReauthenticate = onReauthenticate,
-                onOpenOperationalProject = onOpenProject?.let { open -> { open(selected.entityId); exit() } })
+                onOpenOperationalProject = onOpenProject?.let { open -> { open(selected.entityId); exit() } },
+                actorScope = "$identityId:$authorityRevisionKey")
         } else if (approvalLink != null && approvalDetail != null) {
             Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)) {
