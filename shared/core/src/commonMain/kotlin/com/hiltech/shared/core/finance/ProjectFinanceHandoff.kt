@@ -15,7 +15,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.hideFromAccessibility
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import com.hiltech.shared.core.design.hiltechText
 import com.hiltech.shared.core.network.HiltechApiException
@@ -87,10 +91,14 @@ internal fun ProjectFinancePane(
     Layout(
         modifier = Modifier.fillMaxSize(),
         content = {
-            Box(Modifier.fillMaxSize()) { source() }
+            val sourceModifier = if (destination == null) Modifier else Modifier
+                .focusProperties { canFocus = false }
+                .clearAndSetSemantics { hideFromAccessibility() }
+            Box(sourceModifier.fillMaxSize()) { source() }
             if (destination != null) Box(Modifier.fillMaxSize()) { destination() }
         },
     ) { panes, constraints ->
+        if (panes.size == 2) panes.first().measure(Constraints.fixed(0, 0))
         val active = panes.last().measure(constraints)
         layout(active.width, active.height) { active.placeRelative(0, 0) }
     }
