@@ -70,6 +70,14 @@ internal fun ServicePayableSection(
     api: FinancePaymentPreflightApiClient, org: String, device: String, newOperation: () -> String,
     session: ServicePayableCommandSession,
 ) = key(org, device, session) {
+    ServicePayableRegister(api, org, device, newOperation, session)
+}
+
+@Composable
+private fun ServicePayableRegister(
+    api: FinancePaymentPreflightApiClient, org: String, device: String, newOperation: () -> String,
+    session: ServicePayableCommandSession,
+) {
     var page by remember { mutableStateOf<ServicePayablePageDto?>(null) }
     var expanded by remember { mutableStateOf(session.pending != null) }
     var selected by remember { mutableStateOf("") }
@@ -125,7 +133,7 @@ internal fun ServicePayableSection(
         }
     }
 
-    val data = page ?: return@key
+    val data = page ?: return
     val editable = !busy && pending == null
     OutlinedButton(enabled = editable, onClick = { expanded = !expanded }) {
         Text(hiltechText("حسابات الخدمات المشتراة", "Purchased service accounting"))
