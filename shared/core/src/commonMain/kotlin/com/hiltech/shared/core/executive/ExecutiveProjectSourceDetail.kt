@@ -140,7 +140,7 @@ internal fun ExecutiveProjectSourceDetail(
 }
 
 @Composable
-private fun executiveProjectState(state: String): String = when (state) {
+internal fun executiveProjectState(state: String): String = when (state) {
     "DRAFT" -> hiltechText("مسودة", "Draft")
     "PLANNED" -> hiltechText("مخطط", "Planned")
     "KICKOFF" -> hiltechText("بدء المشروع", "Kickoff")
@@ -151,10 +151,12 @@ private fun executiveProjectState(state: String): String = when (state) {
     "CANCELLED" -> hiltechText("ملغى", "Cancelled")
     "HEALTHY", "ON_TRACK" -> hiltechText("ضمن الخطة", "On track")
     "AT_RISK", "WARNING" -> hiltechText("معرّض للتأخير", "At risk")
+    "ATTENTION" -> hiltechText("يحتاج متابعة", "Needs attention")
     "CRITICAL" -> hiltechText("حرج", "Critical")
     "HIGH" -> hiltechText("مرتفعة", "High")
     "MEDIUM" -> hiltechText("متوسطة", "Medium")
     "LOW" -> hiltechText("منخفضة", "Low")
     "UNKNOWN" -> hiltechText("غير معروفة", "Unknown")
+    "UNAVAILABLE" -> hiltechText("غير متاح", "Unavailable")
     else -> state
 }

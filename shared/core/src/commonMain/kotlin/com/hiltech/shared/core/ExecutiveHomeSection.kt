@@ -31,6 +31,7 @@ import com.hiltech.shared.core.design.HiltechStateTag
 import com.hiltech.shared.core.design.HiltechStateTone
 import com.hiltech.shared.core.design.HiltechShape
 import com.hiltech.shared.core.design.LocalHiltechOperationalColors
+import com.hiltech.shared.core.design.LocalHiltechLanguage
 import com.hiltech.shared.core.executive.ExecutivePulseItem
 import com.hiltech.shared.core.executive.ExecutiveDestination
 import com.hiltech.shared.core.executive.ExecutiveHomeDto
@@ -53,6 +54,7 @@ import com.hiltech.shared.core.executive.EXECUTIVE_SUPPORT_SOURCE
 import com.hiltech.shared.core.executive.EXECUTIVE_MAINTENANCE_SOURCE
 import com.hiltech.shared.core.executive.EXECUTIVE_HANDOVER_SOURCE
 import com.hiltech.shared.core.executive.executiveHandoverState
+import com.hiltech.shared.core.executive.executiveProjectState
 import com.hiltech.shared.core.executive.executiveServiceWindowTrusted
 
 /**
@@ -85,25 +87,25 @@ fun ExecutiveHomeSection(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 HiltechSectionHeading(
-                    "HILTECH / COMPANY",
-                    "Mohamed Home",
-                    "القرارات والمشاريع والمعدات التي يمكنك متابعتها الآن",
+                    hiltechText("HILTECH / الشركة", "HILTECH / COMPANY"),
+                    hiltechText("نظرة عامة على الشركة", "Company overview"),
+                    hiltechText("القرارات والمشاريع والمعدات التي يمكنك متابعتها الآن", "Decisions, projects and equipment you can follow up on"),
                 )
             }
             OutlinedButton(onClick = onRefresh, enabled = !loading) {
-                Text(if (loading) "جارٍ التحديث" else "تحديث")
+                Text(if (loading) hiltechText("جارٍ التحديث", "Refreshing…") else hiltechText("تحديث", "Refresh"))
             }
         }
 
         if (loadError != null) {
             Text(
-                "تعذر تحميل بيانات الإدارة. لن نعرض لقطة قديمة أو معلومات خطأ غير موثوقة.",
+                hiltechText("تعذر تحميل بيانات الإدارة. لن نعرض لقطة قديمة أو معلومات خطأ غير موثوقة.", "Company overview could not be loaded. Refresh to check the current sources."),
                 color = MaterialTheme.colorScheme.error,
             )
             return@Column
         }
         if (loading) {
-            Text("جارٍ قراءة الصلاحيات والبيانات الحالية. لا نعرض اللقطة السابقة أثناء التحديث.")
+            Text(hiltechText("جارٍ قراءة الصلاحيات والبيانات الحالية. لا نعرض اللقطة السابقة أثناء التحديث.", "Checking access and refreshing current records…"))
             return@Column
         }
         // Prevent a delayed response for organization A being rendered in B's
@@ -113,21 +115,21 @@ fun ExecutiveHomeSection(
                 expectedIdentityId,
                 expectedOrganizationId,
             )) {
-            Text("بيانات جلسة أو مؤسسة سابقة لا تُعرض هنا؛ يلزم تحديث الصلاحيات الحالية.")
+            Text(hiltechText("بيانات جلسة أو مؤسسة سابقة لا تُعرض هنا؛ يلزم تحديث الصلاحيات الحالية.", "Refresh to check access for this account and company."))
             return@Column
         }
         if (home == null) {
-            Text(if (loading) "جارٍ قراءة المصادر المصرح بها..." else "لا توجد قراءة حديثة معتمدة.")
+            Text(hiltechText("لا توجد قراءة حديثة للصلاحيات الحالية.", "No current records are available."))
             return@Column
         }
 
         Text(
-            "آخر تجميع: " + home.asOf,
+            hiltechText("آخر تجميع: ", "Last refreshed: ") + home.asOf,
             style = MaterialTheme.typography.labelMedium,
             color = colors.secondaryText,
         )
-        ExecutiveSourceDetails("مرجع الطلب: " + home.correlationId)
-        ExecutivePulseStrip(executiveVisiblePulse(home))
+        ExecutiveSourceDetails(hiltechText("مرجع الطلب: ", "Request reference: ") + home.correlationId)
+        ExecutivePulseStrip(executiveVisiblePulse(home, LocalHiltechLanguage.current))
 
         // Phase 13B: optional source-bound operating brief over this already
         // validated snapshot; no extra endpoint, cache, digest delivery or
@@ -140,9 +142,9 @@ fun ExecutiveHomeSection(
 
         val mainLane: @Composable () -> Unit = {
             ExecutiveSectionHeader(
-                "يحتاج قرارك",
+                hiltechText("يحتاج قرارك", "Needs your decision"),
                 home.needsYou,
-                "هذه قائمة قرارات الشخص المسجل عبر عضوياته المصرح بها؛ ليست إجمالي الشركة.",
+                hiltechText("هذه قائمة قرارات الشخص المسجل عبر عضوياته المصرح بها؛ ليست إجمالي الشركة.", "Decisions assigned to you across your authorized memberships."),
                 trusted = executiveDecisionsTrusted(home),
             )
             if (executiveDecisionsTrusted(home)) {
@@ -152,11 +154,11 @@ fun ExecutiveHomeSection(
                 home.needsYou.items.forEach { item ->
                     ExecutiveSourceCard(
                         title = item.safeTitleCode,
-                        detail = item.safeSummary ?: "التفاصيل متاحة من طلب الموافقة الأصلي.",
-                        sourceLine = item.attentionClass + " · نسخة المصدر " +
-                            (item.reference.sourceVersion?.toString() ?: "غير متاحة") +
-                            " · آخر تحديث " + item.updatedAt,
-                        actionLabel = "افتح القرار",
+                        detail = item.safeSummary ?: hiltechText("التفاصيل متاحة من طلب الموافقة الأصلي.", "See the original approval request for details."),
+                        sourceLine = item.attentionClass + hiltechText(" · نسخة المصدر ", " · Source version ") +
+                            (item.reference.sourceVersion?.toString() ?: hiltechText("غير متاحة", "Unavailable")) +
+                            hiltechText(" · آخر تحديث ", " · Updated ") + item.updatedAt,
+                        actionLabel = hiltechText("افتح القرار", "Open approval"),
                         reference = item.reference,
                         onOpenSource = onOpenSource,
                         canOpenDestination = canOpenDestination,
@@ -164,7 +166,7 @@ fun ExecutiveHomeSection(
                 }
             } else {
                 Text(
-                    "هذا المصدر غير متاح أو لا يطابق نطاق القراءة المعتمد؛ لا نعرض عناصره.",
+                    hiltechText("هذا المصدر غير متاح أو لا يطابق نطاق القراءة المعتمد؛ لا نعرض عناصره.", "This source is unavailable with your current access."),
                     color = MaterialTheme.colorScheme.error,
                 )
             }
@@ -172,9 +174,9 @@ fun ExecutiveHomeSection(
             HorizontalDivider()
 
             ExecutiveSectionHeader(
-                "المشاريع والصحة التشغيلية",
+                hiltechText("المشاريع والصحة التشغيلية", "Projects and operational health"),
                 home.projects,
-                "المشاريع المتاحة لك، مرتبة وفق حالة الصحة المسجلة في المصدر: الحرجة أولًا. UNKNOWN لا تعني سليمًا، والنافذة ليست إجمالي الشركة.",
+                hiltechText("المشاريع المتاحة لك، مرتبة وفق حالة الصحة المسجلة في المصدر: الحرجة أولًا. UNKNOWN لا تعني سليمًا، والنافذة ليست إجمالي الشركة.", "Projects you can access, ordered by the recorded health assessment, with critical projects first."),
                 trusted = executiveSectionTrusted(home.projects, EXECUTIVE_PROJECT_SOURCE),
             )
             if (executiveSectionTrusted(home.projects, EXECUTIVE_PROJECT_SOURCE)) {
@@ -192,12 +194,12 @@ fun ExecutiveHomeSection(
                                 style = MaterialTheme.typography.titleMedium,
                             )
                             Text(
-                                "الحالة: " + project.lifecycleState +
-                                    " · تقييم الصحة: " + project.healthState,
+                                hiltechText("الحالة: ", "Status: ") + executiveProjectState(project.lifecycleState) +
+                                    hiltechText(" · تقييم الصحة: ", " · Health: ") + executiveProjectState(project.healthState),
                             )
                             if (project.healthState == "UNAVAILABLE" || project.healthState == "UNKNOWN") {
                                 Text(
-                                    "تقييم الصحة غير مؤكد؛ راجع مصدر المشروع.",
+                                    hiltechText("تقييم الصحة غير مؤكد؛ راجع مصدر المشروع.", "Project health is unverified. Open the project to review the source."),
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
@@ -207,10 +209,10 @@ fun ExecutiveHomeSection(
                                     style = MaterialTheme.typography.bodyMedium,
                                 )
                                 Text(
-                                    "مصدر الإشارة: " + signal.reference.sourceType +
+                                    hiltechText("مصدر الإشارة: ", "Signal source: ") + signal.reference.sourceType +
                                         " / " + signal.reference.sourceId +
-                                        " · إصدار " + (signal.reference.sourceVersion?.toString() ?: "غير متاح") +
-                                        " · آخر رصد " + signal.lastObservedAt,
+                                        hiltechText(" · إصدار ", " · Version ") + (signal.reference.sourceVersion?.toString() ?: hiltechText("غير متاح", "Unavailable")) +
+                                        hiltechText(" · آخر رصد ", " · Observed ") + signal.lastObservedAt,
                                     style = MaterialTheme.typography.labelSmall,
                                 )
                                 val healthDestination = resolveExecutiveProjectSignalDestination(
@@ -218,45 +220,45 @@ fun ExecutiveHomeSection(
                                 )
                                 if (healthDestination != null && canOpenDestination(healthDestination)) {
                                     OutlinedButton(onClick = { onOpenSource(healthDestination) }) {
-                                        Text("راجع سبب الخطر في المشروع")
+                                        Text(hiltechText("راجع سبب الخطر في المشروع", "Review project risk"))
                                     }
                                 }
                             }
                             if (project.reasonCodes.isNotEmpty()) {
                                 Text(
-                                    "أسباب المصدر: " + project.reasonCodes.joinToString("، "),
+                                    hiltechText("أسباب المصدر: ", "Source reasons: ") + project.reasonCodes.joinToString("، "),
                                     style = MaterialTheme.typography.bodySmall,
                                 )
                             }
                             Text(
-                                "إصدار المشروع " + project.projectVersion +
-                                    " · تعديل " + project.projectUpdatedAt +
-                                    " · تقييم " + (project.healthAsOf ?: "غير متاح"),
+                                hiltechText("إصدار المشروع ", "Project version ") + project.projectVersion +
+                                    hiltechText(" · تعديل ", " · Updated ") + project.projectUpdatedAt +
+                                    hiltechText(" · تقييم ", " · Assessed ") + (project.healthAsOf ?: hiltechText("غير متاح", "Unavailable")),
                                 style = MaterialTheme.typography.labelSmall,
                             )
                             val destination = resolveExecutiveDestination(project.reference)
                             if (destination != null && canOpenDestination(destination)) {
                                 OutlinedButton(onClick = { onOpenSource(destination) }) {
-                                    Text("افتح المشروع")
+                                    Text(hiltechText("افتح المشروع", "Open project"))
                                 }
                             } else {
-                                Text("رابط المشروع غير مدعوم؛ افتحه من قائمة المشاريع.")
+                                Text(hiltechText("رابط المشروع غير مدعوم؛ افتحه من قائمة المشاريع.", "Open this record from the Projects workspace."))
                             }
                         }
                     }
                 }
             } else {
                 Text(
-                    "هذا المصدر غير متاح أو لا يطابق نطاق القراءة المعتمد؛ لا نعرض عناصره.",
+                    hiltechText("هذا المصدر غير متاح أو لا يطابق نطاق القراءة المعتمد؛ لا نعرض عناصره.", "This source is unavailable with your current access."),
                     color = MaterialTheme.colorScheme.error,
                 )
             }
         }
         val supportLane: @Composable () -> Unit = {
             ExecutiveSectionHeader(
-                "استثناءات المعدات",
+                hiltechText("استثناءات المعدات", "Equipment exceptions"),
                 home.assetExceptions,
-                "قائمة الخدمة الحالية للمخازن المسموح برؤيتها فقط؛ ليست رصيدًا أو إجماليًا.",
+                hiltechText("قائمة الخدمة الحالية للمخازن المسموح برؤيتها فقط؛ ليست رصيدًا أو إجماليًا.", "Service exceptions for the warehouses you can access."),
                 trusted = executiveSectionTrusted(home.assetExceptions, EXECUTIVE_ASSET_SOURCE),
             )
             if (executiveSectionTrusted(home.assetExceptions, EXECUTIVE_ASSET_SOURCE)) {
@@ -266,15 +268,15 @@ fun ExecutiveHomeSection(
                 home.assetExceptions.items.forEach { item ->
                     ExecutiveSourceCard(
                         title = item.assetCode + (item.name?.let { " · " + it } ?: ""),
-                        detail = "الإتاحة " + item.availabilityState +
-                            " · المعايرة " + item.calibrationStatus +
-                            " · الصيانة " + item.maintenanceStatus +
+                        detail = hiltechText("الإتاحة ", "Availability ") + item.availabilityState +
+                            hiltechText(" · المعايرة ", " · Calibration ") + item.calibrationStatus +
+                            hiltechText(" · الصيانة ", " · Maintenance ") + item.maintenanceStatus +
                             (if (item.reasonCodes.isEmpty()) "" else
-                                " · الأسباب: " + item.reasonCodes.joinToString("، ")),
-                        sourceLine = "مخزن " + item.warehouseId +
-                            " · إصدار " + (item.reference.sourceVersion?.toString() ?: "غير متاح") +
-                            " · تقييم المصدر " + item.evaluatedAt,
-                        actionLabel = "افتح حالة المعدة",
+                                hiltechText(" · الأسباب: ", " · Reasons: ") + item.reasonCodes.joinToString("، ")),
+                        sourceLine = hiltechText("مخزن ", "Warehouse ") + item.warehouseId +
+                            hiltechText(" · إصدار ", " · Version ") + (item.reference.sourceVersion?.toString() ?: hiltechText("غير متاح", "Unavailable")) +
+                            hiltechText(" · تقييم المصدر ", " · Assessed ") + item.evaluatedAt,
+                        actionLabel = hiltechText("افتح حالة المعدة", "Open equipment status"),
                         reference = item.reference,
                         onOpenSource = onOpenSource,
                         canOpenDestination = canOpenDestination,
@@ -282,7 +284,7 @@ fun ExecutiveHomeSection(
                 }
             } else {
                 Text(
-                    "هذا المصدر غير متاح أو لا يطابق نطاق القراءة المعتمد؛ لا نعرض عناصره.",
+                    hiltechText("هذا المصدر غير متاح أو لا يطابق نطاق القراءة المعتمد؛ لا نعرض عناصره.", "This source is unavailable with your current access."),
                     color = MaterialTheme.colorScheme.error,
                 )
             }
@@ -433,29 +435,24 @@ private fun ExecutiveSectionHeader(
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(title, style = MaterialTheme.typography.titleLarge)
         Text(explanation, style = MaterialTheme.typography.bodySmall)
-        Text(
-            "المصدر " + section.source + " · " + when {
-                !trusted -> "العقد أو النطاق غير مطابق — البيانات محجوبة"
-                section.status == "CURRENT" -> "استجاب المصدر لنافذة القراءة؛ حداثة كل سجل موضحة بوقته"
-                section.status == "PARTIAL" -> "قراءة جزئية — لا تفسرها كإجمالي"
-                else -> "المصدر غير متاح — لا توجد قيمة صفرية مفترضة"
-            },
-            style = MaterialTheme.typography.labelMedium,
-            color = if (!trusted) MaterialTheme.colorScheme.error
-                else MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        val (status, tone) = when {
+            !trusted -> hiltechText("تعذر التحقق من المصدر", "Source could not be verified") to HiltechStateTone.BLOCKED
+            section.status == "CURRENT" -> hiltechText("المصدر متاح", "Source available") to HiltechStateTone.NEUTRAL
+            else -> hiltechText("نتائج جزئية", "Partial results") to HiltechStateTone.ATTENTION
+        }
+        HiltechStateTag(status, tone)
         if (section.sourceAsOf != null) {
-            Text("وقت لقطة المصدر: " + section.sourceAsOf, style = MaterialTheme.typography.labelSmall)
+            Text(hiltechText("وقت لقطة المصدر: ", "Source snapshot: ") + section.sourceAsOf, style = MaterialTheme.typography.labelSmall)
         }
         if (section.unavailableReason != null) {
             Text(
-                "سبب نقص البيانات: " + section.unavailableReason,
+                hiltechText("سبب نقص البيانات: ", "Source limitation: ") + section.unavailableReason,
                 style = MaterialTheme.typography.labelSmall,
             )
         }
         if (section.partial) {
             Text(
-                "النافذة غير مكتملة: قد توجد عناصر أخرى أو تعذر قراءة جزء من المصدر.",
+                hiltechText("النافذة غير مكتملة: قد توجد عناصر أخرى أو تعذر قراءة جزء من المصدر.", "Some records may be outside this view or unavailable."),
                 style = MaterialTheme.typography.labelSmall,
             )
         }
@@ -465,7 +462,7 @@ private fun ExecutiveSectionHeader(
 @Composable
 private fun EmptyExecutiveSection() {
     Text(
-        "لا توجد عناصر ظاهرة لك في نافذة القراءة الحالية؛ هذا لا يثبت انعدامها في الشركة.",
+        hiltechText("لا توجد عناصر ظاهرة لك في نافذة القراءة الحالية؛ هذا لا يثبت انعدامها في الشركة.", "No records are visible in this view."),
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         style = MaterialTheme.typography.bodyMedium,
     )
@@ -495,7 +492,7 @@ private fun ExecutiveSourceCard(
                     Text(actionLabel)
                 }
             } else {
-                Text("تفاصيل المصدر غير متاحة للتنقل من هنا.")
+                Text(hiltechText("تفاصيل المصدر غير متاحة للتنقل من هنا.", "The source cannot be opened from this view."))
             }
         }
     }
@@ -506,7 +503,7 @@ private fun ExecutiveSourceDetails(sourceLine: String) {
     var expanded by remember(sourceLine) { mutableStateOf(false) }
     Column {
         TextButton(onClick = { expanded = !expanded }) {
-            Text(if (expanded) "إخفاء تفاصيل المصدر" else "تفاصيل المصدر")
+            Text(if (expanded) hiltechText("إخفاء تفاصيل المصدر", "Hide source details") else hiltechText("تفاصيل المصدر", "Source details"))
         }
         if (expanded) Text(
             sourceLine,
@@ -520,8 +517,8 @@ private fun ExecutiveSourceDetails(sourceLine: String) {
 private fun ExecutivePulseStrip(items: List<ExecutivePulseItem>) {
     val colors = LocalHiltechOperationalColors.current
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text("إشارات التشغيل", style = MaterialTheme.typography.titleLarge)
-        Text("نافذة البيانات المتاحة لك الآن، وليست إجمالي الشركة.", color = colors.secondaryText,
+        Text(hiltechText("إشارات التشغيل", "Operating signals"), style = MaterialTheme.typography.titleLarge)
+        Text(hiltechText("نافذة البيانات المتاحة لك الآن، وليست إجمالي الشركة.", "Current records within your access."), color = colors.secondaryText,
             style = MaterialTheme.typography.bodySmall)
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             if (maxWidth >= 720.dp) {
@@ -541,11 +538,11 @@ private fun ExecutivePulseStrip(items: List<ExecutivePulseItem>) {
 private fun ExecutivePulseTile(item: ExecutivePulseItem, modifier: Modifier) {
     val colors = LocalHiltechOperationalColors.current
     val (status, tone) = when (item.state) {
-        ExecutivePulseState.CRITICAL_VISIBLE -> "حرج" to HiltechStateTone.BLOCKED
-        ExecutivePulseState.ATTENTION_VISIBLE -> "يحتاج انتباهًا" to HiltechStateTone.ATTENTION
-        ExecutivePulseState.UNVERIFIED -> "غير مؤكد" to HiltechStateTone.ATTENTION
-        ExecutivePulseState.WINDOW_EMPTY -> "لا توجد إشارة ظاهرة" to HiltechStateTone.NEUTRAL
-        ExecutivePulseState.SOURCE_UNAVAILABLE -> "المصدر غير متاح" to HiltechStateTone.BLOCKED
+        ExecutivePulseState.CRITICAL_VISIBLE -> hiltechText("حرج", "Critical") to HiltechStateTone.BLOCKED
+        ExecutivePulseState.ATTENTION_VISIBLE -> hiltechText("يحتاج انتباهًا", "Needs attention") to HiltechStateTone.ATTENTION
+        ExecutivePulseState.UNVERIFIED -> hiltechText("غير مؤكد", "Unverified") to HiltechStateTone.ATTENTION
+        ExecutivePulseState.WINDOW_EMPTY -> hiltechText("لا توجد إشارة ظاهرة", "No visible signal") to HiltechStateTone.NEUTRAL
+        ExecutivePulseState.SOURCE_UNAVAILABLE -> hiltechText("المصدر غير متاح", "Source unavailable") to HiltechStateTone.BLOCKED
     }
     Surface(modifier = modifier, shape = HiltechShape.medium, color = colors.surface,
         contentColor = colors.primaryText) {
@@ -553,7 +550,7 @@ private fun ExecutivePulseTile(item: ExecutivePulseItem, modifier: Modifier) {
             Text(item.label, style = MaterialTheme.typography.titleMedium)
             HiltechStateTag(status, tone)
             Text(item.statement, style = MaterialTheme.typography.bodyMedium)
-            if (item.incomplete) Text("التغطية جزئية أو غير مؤكدة.", color = colors.secondaryText,
+            if (item.incomplete) Text(hiltechText("التغطية جزئية أو غير مؤكدة.", "Coverage is partial or unverified."), color = colors.secondaryText,
                 style = MaterialTheme.typography.bodySmall)
         }
     }

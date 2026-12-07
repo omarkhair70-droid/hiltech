@@ -23,8 +23,11 @@ import com.hiltech.shared.core.commercial.commercialReadNativeWorkspace
 import com.hiltech.shared.core.design.HiltechLanguage
 import com.hiltech.shared.core.design.HiltechLanguageProvider
 import com.hiltech.shared.core.design.HiltechOperationalTheme
+import com.hiltech.shared.core.executive.ExecutiveApiClient
+import com.hiltech.shared.core.executive.executiveNativeWorkspace
 import com.hiltech.shared.core.finance.FinanceProjectSourceApiClient
 import com.hiltech.shared.core.network.HiltechApiClient
+import com.hiltech.shared.core.projects.ProjectsApiClient
 import com.sun.net.httpserver.HttpServer
 import io.ktor.client.HttpClient
 import kotlinx.coroutines.delay
@@ -96,6 +99,7 @@ fun main() = runBlocking {
 
 @OptIn(ExperimentalComposeUiApi::class)
 private suspend fun verifyProjectFinanceHandoff(output: Path) {
+    val actor = "99999999-9999-4999-8999-999999999999"
     val org = "11111111-1111-4111-8111-111111111111"
     val project = "22222222-2222-4222-8222-222222222222"
     val opportunity = "33333333-3333-4333-8333-333333333333"
@@ -108,6 +112,28 @@ private suspend fun verifyProjectFinanceHandoff(output: Path) {
     server.createContext("/v1/") { request ->
         val path = request.requestURI.path
         val (status, body) = when (path) {
+            "/v1/executive/home" -> 200 to """{
+                "viewerIdentityId":"$actor","organizationId":"$org","asOf":"2026-12-06T12:00:00Z",
+                "correlationId":"native-journey","needsYouScope":"CURRENT_ACTOR_ACROSS_AUTHORIZED_MEMBERSHIPS",
+                "needsYou":{"status":"CURRENT","items":[],"source":"INBOX_WORK_QUEUE","partial":false},
+                "projects":{"status":"PARTIAL","items":[{
+                    "projectId":"$project","projectCode":"SYN-R-041","name":"$projectTitle","lifecycleState":"ACTIVE",
+                    "projectVersion":1,"projectUpdatedAt":"2026-12-06T12:00:00Z","healthState":"UNKNOWN",
+                    "reference":{"module":"PROJECTS","sourceType":"PROJECT","sourceId":"$project","sourceVersion":1,
+                        "readPath":"/v1/projects/$project"}}],"source":"PROJECTS_AND_PROJECT_HEALTH","partial":true},
+                "assetExceptions":{"status":"CURRENT","items":[],"source":"ASSET_SERVICE_QUEUE","partial":false},
+                "pendingDomains":[]
+            }"""
+            "/v1/projects/$project" -> {
+                parentReads.incrementAndGet()
+                200 to """{
+                    "projectId":"$project","organizationId":"$org","projectCode":"SYN-R-041","name":"$projectTitle",
+                    "clientOrganizationId":"$org","clientDisplayName":"Fixture client","sourceType":"COMMERCIAL_AWARD",
+                    "lifecycleState":"ACTIVE","currentResponsibility":{"resolutionState":"UNASSIGNED"},
+                    "baselineVersion":1,"siteCount":2,"createdAt":"2026-12-06T12:00:00Z",
+                    "updatedAt":"2026-12-06T12:00:00Z","version":1
+                }"""
+            }
             "/v1/commercial/opportunities" -> 200 to """[{"id":"$opportunity","title":"$opportunityTitle","source":"DIRECT","state":"AWARDED","client_organization_id":"$org"}]"""
             "/v1/commercial/opportunities/$opportunity" -> {
                 parentReads.incrementAndGet()
@@ -223,10 +249,94 @@ private suspend fun verifyProjectFinanceHandoff(output: Path) {
                 } finally {
                     scene.close()
                 }
+                verifyExecutiveFinanceHandoff(transport, actor, org, access, parentReads, financeReads, language, width, output)
             }
         }
     } finally {
         server.stop(0)
+    }
+}
+
+@OptIn(ExperimentalComposeUiApi::class)
+private suspend fun verifyExecutiveFinanceHandoff(
+    transport: HiltechApiClient,
+    actor: String,
+    org: String,
+    access: AtomicInteger,
+    parentReads: AtomicInteger,
+    financeReads: AtomicInteger,
+    language: HiltechLanguage,
+    width: Int,
+    output: Path,
+) {
+    fun label(arabic: String, english: String) = language.text(arabic, english)
+    access.set(200)
+    val workspace = executiveNativeWorkspace(
+        ExecutiveApiClient(transport), actor, org, "fixture-installation", "fixture-revision",
+        projectDetails = ProjectsApiClient(transport), projectFinance = FinanceProjectSourceApiClient(transport),
+    )
+    check(workspace.canReadSource())
+    val scene = ImageComposeScene(width, 1050, coroutineContext = coroutineContext) {
+        HiltechLanguageProvider(language) {
+            HiltechOperationalTheme(dark = false) { workspace.content({}) }
+        }
+    }
+    val openProject = label("افتح المشروع", "Open project")
+    val openFinance = label("السجلات المالية للمشروع", "Project finance records")
+    val back = label("الرجوع إلى سجل المشروع", "Back to project overview")
+    val backToOverview = label("الرجوع للإدارة", "Back to executive home")
+    fun has(label: String) = scene.nodes().any { node ->
+        node.config.getOrNull(SemanticsProperties.Text)?.any { it.text == label } == true
+    }
+    suspend fun until(description: String, condition: () -> Boolean) {
+        repeat(100) {
+            scene.render().close()
+            if (condition()) return
+            delay(20)
+        }
+        error("Missing Executive ${language.code} $description")
+    }
+    suspend fun click(label: String) {
+        until(label) { runCatching { scene.node(label) }.isSuccess }
+        check(scene.node(label).config[SemanticsActions.OnClick].action!!.invoke())
+    }
+    fun capture(name: String) {
+        scene.render().use { image ->
+            requireNotNull(image.encodeToData(EncodedImageFormat.PNG)).use { png ->
+                Files.write(output.resolve("executive-$name-${language.code}-$width.png"), png.bytes)
+            }
+        }
+    }
+    try {
+        until("operating signals") { has(label("إشارات التشغيل", "Operating signals")) }
+        if (language == HiltechLanguage.English) check(!has("إشارات التشغيل") && !has("افتح المشروع"))
+        click(label("عرض", "Show"))
+        click(label("ما الذي لا نعرفه عن البيانات؟", "Review source coverage"))
+        until("coverage") { has(label("نافذة المصدر متاحة", "Visible records available")) }
+        click(label("إخفاء", "Hide"))
+        capture("home")
+
+        click(openProject)
+        until("source project") { has("Fixture client") && has(backToOverview) }
+        click(openFinance)
+        until("loaded project finance") { has(back) && has(label("تحديث السجلات", "Refresh records")) }
+        check(!has("Fixture client"))
+        capture("finance")
+        val beforeBack = parentReads.get()
+        click(back)
+        until("retained project overview") { has("Fixture client") }
+        check(parentReads.get() == beforeBack)
+
+        click(backToOverview)
+        access.set(403)
+        val beforeDenied = financeReads.get()
+        click(openProject)
+        until("denied Finance access") { has("Fixture client") && financeReads.get() > beforeDenied }
+        check(!has(openFinance))
+        capture("denied")
+        println("HILTECH_EXECUTIVE_FINANCE_HANDOFF_PASS ${language.code} $width")
+    } finally {
+        scene.close()
     }
 }
 
