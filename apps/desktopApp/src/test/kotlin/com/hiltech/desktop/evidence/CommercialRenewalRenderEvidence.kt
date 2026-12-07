@@ -23,6 +23,7 @@ import com.hiltech.shared.core.commercial.commercialReadNativeWorkspace
 import com.hiltech.shared.core.design.HiltechLanguage
 import com.hiltech.shared.core.design.HiltechLanguageProvider
 import com.hiltech.shared.core.design.HiltechOperationalTheme
+import com.hiltech.shared.core.design.LocalHiltechOperationalColors
 import com.hiltech.shared.core.executive.ExecutiveApiClient
 import com.hiltech.shared.core.executive.executiveNativeWorkspace
 import com.hiltech.shared.core.finance.FinanceProjectSourceApiClient
@@ -278,7 +279,12 @@ private suspend fun verifyExecutiveFinanceHandoff(
     check(workspace.canReadSource())
     val scene = ImageComposeScene(width, 1050, coroutineContext = coroutineContext) {
         HiltechLanguageProvider(language) {
-            HiltechOperationalTheme(dark = false) { workspace.content({}) }
+            HiltechOperationalTheme(dark = false) {
+                val colors = LocalHiltechOperationalColors.current
+                Surface(Modifier.fillMaxSize(), color = colors.canvas, contentColor = colors.primaryText) {
+                    workspace.content({})
+                }
+            }
         }
     }
     val openProject = label("افتح المشروع", "Open project")
@@ -309,6 +315,7 @@ private suspend fun verifyExecutiveFinanceHandoff(
     }
     try {
         until("operating signals") { has(label("إشارات التشغيل", "Operating signals")) }
+        check(has("2026-12-06T12:00:00Z"))
         if (language == HiltechLanguage.English) check(!has("إشارات التشغيل") && !has("افتح المشروع"))
         click(label("عرض", "Show"))
         click(label("ما الذي لا نعرفه عن البيانات؟", "Review source coverage"))

@@ -18,6 +18,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.hiltech.shared.core.executiveTimestamp
 import com.hiltech.shared.core.design.LocalHiltechLanguage
 import com.hiltech.shared.core.design.hiltechText
 
@@ -76,7 +77,7 @@ fun ExecutiveOperationalBriefSection(
                     Text(lane.label, style = MaterialTheme.typography.titleSmall)
                     lane.sourceAsOf?.let { at ->
                         Text(
-                            hiltechText("وقت لقطة المصدر: ", "Source snapshot: ") + at,
+                            hiltechText("وقت لقطة المصدر: ", "Source snapshot: ") + executiveTimestamp(at),
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -113,7 +114,8 @@ fun ExecutiveOperationalBriefSection(
                                 Text(
                                     hiltechText("المصدر: ", "Source: ") + item.sourceType + " / " + item.sourceId +
                                         hiltechText(" · النسخة: ", " · Version: ") + (item.sourceVersion?.toString() ?: hiltechText("غير متاحة", "Unavailable")) +
-                                        hiltechText(" · تاريخ المصدر: ", " · Observed: ") + (item.observedAt ?: hiltechText("غير متاح", "Unavailable")),
+                                        hiltechText(" · تاريخ المصدر: ", " · Observed: ") +
+                                        (item.observedAt?.let(::executiveTimestamp) ?: hiltechText("غير متاح", "Unavailable")),
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
@@ -173,7 +175,7 @@ fun ExecutiveOperationalBriefSection(
                             }
                             line.sourceAsOf?.let { at ->
                                 Text(
-                                    hiltechText("وقت لقطة المصدر: ", "Source snapshot: ") + at,
+                                    hiltechText("وقت لقطة المصدر: ", "Source snapshot: ") + executiveTimestamp(at),
                                     style = MaterialTheme.typography.labelSmall,
                                 )
                             }
@@ -188,7 +190,7 @@ fun ExecutiveOperationalBriefSection(
                     }
                 }
                 Text(
-                    hiltechText("آخر تجميع: ", "Last refreshed: ") + brief.assembledAt + hiltechText(" · لا يتم إرسال هذا الموجز تلقائيًا.", " · This brief is only shown here."),
+                    hiltechText("آخر تجميع: ", "Last refreshed: ") + executiveTimestamp(brief.assembledAt),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

@@ -79,7 +79,6 @@ fun ExecutiveHomeSection(
         modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        val colors = LocalHiltechOperationalColors.current
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -123,11 +122,7 @@ fun ExecutiveHomeSection(
             return@Column
         }
 
-        Text(
-            hiltechText("آخر تجميع: ", "Last refreshed: ") + home.asOf,
-            style = MaterialTheme.typography.labelMedium,
-            color = colors.secondaryText,
-        )
+        HiltechKeyValue(hiltechText("آخر تجميع", "Last refreshed"), home.asOf)
         ExecutiveSourceDetails(hiltechText("مرجع الطلب: ", "Request reference: ") + home.correlationId)
         ExecutivePulseStrip(executiveVisiblePulse(home, LocalHiltechLanguage.current))
 
@@ -157,7 +152,7 @@ fun ExecutiveHomeSection(
                         detail = item.safeSummary ?: hiltechText("التفاصيل متاحة من طلب الموافقة الأصلي.", "See the original approval request for details."),
                         sourceLine = item.attentionClass + hiltechText(" · نسخة المصدر ", " · Source version ") +
                             (item.reference.sourceVersion?.toString() ?: hiltechText("غير متاحة", "Unavailable")) +
-                            hiltechText(" · آخر تحديث ", " · Updated ") + item.updatedAt,
+                            hiltechText(" · آخر تحديث ", " · Updated ") + executiveTimestamp(item.updatedAt),
                         actionLabel = hiltechText("افتح القرار", "Open approval"),
                         reference = item.reference,
                         onOpenSource = onOpenSource,
@@ -212,7 +207,7 @@ fun ExecutiveHomeSection(
                                     hiltechText("مصدر الإشارة: ", "Signal source: ") + signal.reference.sourceType +
                                         " / " + signal.reference.sourceId +
                                         hiltechText(" · إصدار ", " · Version ") + (signal.reference.sourceVersion?.toString() ?: hiltechText("غير متاح", "Unavailable")) +
-                                        hiltechText(" · آخر رصد ", " · Observed ") + signal.lastObservedAt,
+                                        hiltechText(" · آخر رصد ", " · Observed ") + executiveTimestamp(signal.lastObservedAt),
                                     style = MaterialTheme.typography.labelSmall,
                                 )
                                 val healthDestination = resolveExecutiveProjectSignalDestination(
@@ -232,8 +227,9 @@ fun ExecutiveHomeSection(
                             }
                             Text(
                                 hiltechText("إصدار المشروع ", "Project version ") + project.projectVersion +
-                                    hiltechText(" · تعديل ", " · Updated ") + project.projectUpdatedAt +
-                                    hiltechText(" · تقييم ", " · Assessed ") + (project.healthAsOf ?: hiltechText("غير متاح", "Unavailable")),
+                                    hiltechText(" · تعديل ", " · Updated ") + executiveTimestamp(project.projectUpdatedAt) +
+                                    hiltechText(" · تقييم ", " · Assessed ") +
+                                    (project.healthAsOf?.let(::executiveTimestamp) ?: hiltechText("غير متاح", "Unavailable")),
                                 style = MaterialTheme.typography.labelSmall,
                             )
                             val destination = resolveExecutiveDestination(project.reference)
@@ -275,7 +271,7 @@ fun ExecutiveHomeSection(
                                 hiltechText(" · الأسباب: ", " · Reasons: ") + item.reasonCodes.joinToString("، ")),
                         sourceLine = hiltechText("مخزن ", "Warehouse ") + item.warehouseId +
                             hiltechText(" · إصدار ", " · Version ") + (item.reference.sourceVersion?.toString() ?: hiltechText("غير متاح", "Unavailable")) +
-                            hiltechText(" · تقييم المصدر ", " · Assessed ") + item.evaluatedAt,
+                            hiltechText(" · تقييم المصدر ", " · Assessed ") + executiveTimestamp(item.evaluatedAt),
                         actionLabel = hiltechText("افتح حالة المعدة", "Open equipment status"),
                         reference = item.reference,
                         onOpenSource = onOpenSource,
@@ -294,7 +290,7 @@ fun ExecutiveHomeSection(
             home.recordedObligations?.let { finance ->
                 Text(hiltechText("الذمم المسجلة", "Recorded obligations"), style = MaterialTheme.typography.titleMedium)
                 if (executiveObligationsTrusted(finance)) {
-                    Text(hiltechText("مكتب الحسابات · ", "Accounts and ledgers · ") + finance.sourceAsOf)
+                    Text(hiltechText("مكتب الحسابات · ", "Accounts and ledgers · ") + executiveTimestamp(requireNotNull(finance.sourceAsOf)))
                     if (finance.items.isEmpty()) {
                         Text(hiltechText("لا توجد ذمم مسجلة في هذا المصدر.", "The source contains no recorded obligations."))
                     }
@@ -378,6 +374,9 @@ fun ExecutiveHomeSection(
     }
 }
 
+// Preserve ISO timestamps when they share a line with RTL labels.
+internal fun executiveTimestamp(value: String): String = "\u2066$value\u2069"
+
 @Composable
 private fun ExecutiveStatusWindow(section: ExecutiveSectionDto<ExecutiveStatusRowDto>, source: String, title: String) {
     val trusted = executiveSectionTrusted(section, source) && section.status == "PARTIAL" && section.partial &&
@@ -395,7 +394,7 @@ private fun ExecutiveStatusWindow(section: ExecutiveSectionDto<ExecutiveStatusRo
         }
         HiltechKeyValue(item.label, state)
         if (source == "COMMERCIAL_OPPORTUNITIES") item.date?.let {
-            Text(hiltechText("تاريخ القرار المتوقع", "Expected decision") + " · " + it,
+            Text(hiltechText("تاريخ القرار المتوقع", "Expected decision") + " · " + executiveTimestamp(it),
                 style = MaterialTheme.typography.bodySmall)
         }
     }
@@ -415,7 +414,7 @@ private fun ExecutiveServiceWindow(
         ExecutiveSourceCard(
             title = item.title,
             detail = if (source == EXECUTIVE_HANDOVER_SOURCE) executiveHandoverState(item.state) else item.state,
-            sourceLine = item.projectCode + " · " + item.observedEventAt,
+            sourceLine = item.projectCode + " · " + executiveTimestamp(item.observedEventAt),
             actionLabel = if (source == EXECUTIVE_HANDOVER_SOURCE) hiltechText("تفاصيل التسليم", "Handover status")
                 else hiltechText("افتح المشروع", "Open project"),
             reference = item.projectReference,
@@ -442,7 +441,8 @@ private fun ExecutiveSectionHeader(
         }
         HiltechStateTag(status, tone)
         if (section.sourceAsOf != null) {
-            Text(hiltechText("وقت لقطة المصدر: ", "Source snapshot: ") + section.sourceAsOf, style = MaterialTheme.typography.labelSmall)
+            Text(hiltechText("وقت لقطة المصدر: ", "Source snapshot: ") + executiveTimestamp(section.sourceAsOf),
+                style = MaterialTheme.typography.labelSmall)
         }
         if (section.unavailableReason != null) {
             Text(
