@@ -13,6 +13,52 @@ Services:
 
 The HILTECH Spring server and native apps remain normal repository builds; this Compose file supplies their local external dependencies.
 
+## Daily native development on Windows
+
+Start Docker Desktop and use JDK 21 and Python 3.11 or newer. Build the server
+once for the current source, then start the local design lab from the repository root.
+
+```powershell
+.\gradlew.bat :server:application:bootJar
+py -3 infrastructure/local/daily.py --jar server/application/build/libs/application-0.1.0-SNAPSHOT.jar
+```
+
+The lab uses the `hiltech-daily` Compose project and keeps PostgreSQL, Keycloak
+and OpenFGA data across restarts. The API listens on `127.0.0.1:8080`, and both
+clients use `http://127.0.0.1:8081/realms/hiltech` for browser sign-in. The script
+prints the path to the generated local credentials for `design-admin` and
+`design-viewer`. Both are synthetic. The administrator can activate People
+administration through the existing Company administration workspace. The viewer
+has company membership and can exercise the limited-access experience. Existing
+local governance and passwords are left intact on subsequent starts.
+
+Set the same endpoints when building the Windows application and the Android
+debug APK. Use `:apps:desktopApp:packageMsi` when WiX is installed on the Windows
+build host. The portable application image starts directly from its launcher.
+
+```powershell
+.\gradlew.bat :apps:desktopApp:createDistributable :apps:androidApp:assembleDebug `
+  '-Philtech.apiBaseUrl=http://127.0.0.1:8080' `
+  '-Philtech.oidcIssuerUri=http://127.0.0.1:8081/realms/hiltech'
+adb devices
+adb -s <emulator-serial> reverse tcp:8080 tcp:8080
+adb -s <emulator-serial> reverse tcp:8081 tcp:8081
+adb -s <emulator-serial> install -r apps/androidApp/build/outputs/apk/debug/androidApp-debug.apk
+```
+
+The Windows launcher is under `apps/desktopApp/build/compose/binaries/main/app`.
+The two forwarded ports allow the Android emulator and its sign-in browser to
+reach the same Windows loopback services. The debug Android client allows HTTP
+to the loopback address only. Keep public clients on the release signing and
+HTTPS path.
+
+Reuse the lab and run targeted tests or the affected app build during design
+work. Run both native package checks and the integration suite when advancing
+the shared candidate. Rebuild the server only when server code or its dependencies
+change. Run `daily.py` with `--restart-api` to apply the rebuilt server or new
+migrations while retaining the lab volume. The restart targets only the API
+process started by this script.
+
 ## Start
 
 From repository root:
