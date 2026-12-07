@@ -598,7 +598,7 @@ fun commercialReadNativeWorkspace(
 
 
 internal fun signedRenewalProject(deal: CommercialDealDetailDto, selectedId: String?): FinanceProjectChoiceDto? {
-    if (deal.opportunity.id != selectedId || deal.opportunity.state != "WON" || deal.renewedFrom.size != 1) return null
+    if (deal.opportunity.id != selectedId || deal.opportunity.state != "AWARDED" || deal.renewedFrom.size != 1) return null
     val handoff = deal.handoff.singleOrNull() ?: return null
     val code = handoff.projectCode?.takeIf { it.isNotBlank() } ?: return null
     val name = handoff.projectName?.takeIf { it.isNotBlank() } ?: return null

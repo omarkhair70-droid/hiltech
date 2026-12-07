@@ -108,13 +108,13 @@ private suspend fun verifyProjectFinanceHandoff(output: Path) {
     server.createContext("/v1/") { request ->
         val path = request.requestURI.path
         val (status, body) = when (path) {
-            "/v1/commercial/opportunities" -> 200 to """[{"id":"$opportunity","title":"$opportunityTitle","source":"DIRECT","state":"WON","client_organization_id":"$org"}]"""
+            "/v1/commercial/opportunities" -> 200 to """[{"id":"$opportunity","title":"$opportunityTitle","source":"DIRECT","state":"AWARDED","client_organization_id":"$org"}]"""
             "/v1/commercial/opportunities/$opportunity" -> {
                 parentReads.incrementAndGet()
                 200 to """{
-                    "opportunity":{"id":"$opportunity","title":"$opportunityTitle","version":1,"source":"DIRECT","state":"WON","client_organization_id":"$org"},
+                    "opportunity":{"id":"$opportunity","title":"$opportunityTitle","version":1,"source":"DIRECT","state":"AWARDED","client_organization_id":"$org"},
                     "handoff":[{"project_id":"$project","quote_version_id":"quote","contract_id":"contract","client_po_id":"po","project_code":"SYN-R-041","project_name":"$projectTitle","contract_state":"SIGNED"}],
-                    "renewedFrom":[{"id":"earlier","title":"Earlier contract","state":"WON","contract_code":"SV-040"}],
+                    "renewedFrom":[{"id":"earlier","title":"Earlier contract","state":"AWARDED","contract_code":"SV-040"}],
                     "renewalSources":[{"contract_id":"contract","contract_code":"SV-041","can_start":true}]
                 }"""
             }
