@@ -200,8 +200,10 @@ fun main() = runBlocking {
                     sourceScene.activate(label("إعادة المحاولة", "Retry"))
                     sourceScene.awaitRecoveryNode("TEST-SVC-01")
                     sourceScene.activate(label("إخفاء مصدر الخدمة", "Hide service source"))
+                    sourceScene.awaitRecoveryNode(label("فتح مصدر قيد الخدمة", "Open service journal source"), action = true)
                     sourceScene.awaitRecoveryNode(label("إخفاء القيد", "Hide journal"), action = true)
-                    check(sourceScene.findRecoveryNode(journal) != null && sourceScene.findRecoveryNode("TEST-SVC-01") == null)
+                    sourceScene.awaitRecoveryNode(journal)
+                    check(sourceScene.findRecoveryNode("TEST-SVC-01") == null) { "Closed service source still exposes its policy reference" }
                     // A repeated GET is safe. Prove the ordered denial and successful re-read,
                     // while the command scenario above still requires the exact operation replay.
                     val sourceStatuses = seenSourceStatuses.toList().drop(requestsBefore)

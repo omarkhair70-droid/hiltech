@@ -225,8 +225,8 @@ jobs:
       - name: Build the Windows engineering MSI with the production launcher
         run: >-
           .\gradlew.bat :apps:desktopApp:packageMsi --console=plain
-          -Philtech.apiBaseUrl=https://api.hiltech.invalid
-          -Philtech.oidcIssuerUri=https://identity.hiltech.invalid/realms/hiltech
+          '-Philtech.apiBaseUrl=https://api.hiltech.invalid'
+          '-Philtech.oidcIssuerUri=https://identity.hiltech.invalid/realms/hiltech'
       - name: Verify the MSI includes the browser callback runtime
         shell: pwsh
         run: |
