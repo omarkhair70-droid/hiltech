@@ -60,13 +60,13 @@ fun main() = runBlocking {
     val writes = CopyOnWriteArrayList<Pair<String?, String>>()
     val path = "/v1/finance/organizations/$organization/service-payables"
     val deskPath = "/v1/finance/organizations/$organization/accounting-desk"
-    val seenSources = AtomicInteger(0)
+    val seenSourceStatuses = CopyOnWriteArrayList<Int>()
     val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
     server.createContext(path) { exchange ->
         val (status, response) = when {
             exchange.requestMethod == "GET" && exchange.requestURI.path == "$path/journals/$journal" -> {
-                seenSources.incrementAndGet()
                 val status = sourceStatus.get()
+                seenSourceStatuses.add(status)
                 status to if (status == 200) record(posted = true) else "{}"
             }
             exchange.requestMethod == "GET" && exchange.requestURI.path == path -> {
@@ -180,7 +180,7 @@ fun main() = runBlocking {
                 }
                 sourceStatus.set(404)
                 expenseCoverageStatus.set(404)
-                val requestsBefore = seenSources.get()
+                val requestsBefore = seenSourceStatuses.size
                 val ledger = financeAccountingDeskWorkspace(FinanceAccountingDeskApiClient(transport), "synthetic-reader", organization,
                     "synthetic", ledgerEnabled = true, supplierClaims = api)
                 check(ledger.canReadSource())
@@ -194,6 +194,7 @@ fun main() = runBlocking {
                     sourceScene.activate(label("عرض تفاصيل القيد", "View journal"))
                     sourceScene.activate(label("فتح مصدر قيد الخدمة", "Open service journal source"))
                     sourceScene.awaitRecoveryNode(label("تعذّر فتح مصدر قيد الخدمة لهذا الحساب.", "The service journal source is unavailable for this account."))
+                    check(404 in seenSourceStatuses.toList().drop(requestsBefore)) { "Source refusal was not observed" }
                     check(sourceScene.findRecoveryNode("TEST-SVC-01") == null)
                     sourceStatus.set(200)
                     sourceScene.activate(label("إعادة المحاولة", "Retry"))
@@ -201,7 +202,12 @@ fun main() = runBlocking {
                     sourceScene.activate(label("إخفاء مصدر الخدمة", "Hide service source"))
                     sourceScene.awaitRecoveryNode(label("إخفاء القيد", "Hide journal"), action = true)
                     check(sourceScene.findRecoveryNode(journal) != null && sourceScene.findRecoveryNode("TEST-SVC-01") == null)
-                    check(seenSources.get() - requestsBefore == 2)
+                    // A repeated GET is safe. Prove the ordered denial and successful re-read,
+                    // while the command scenario above still requires the exact operation replay.
+                    val sourceStatuses = seenSourceStatuses.toList().drop(requestsBefore)
+                    check(200 in sourceStatuses.dropWhile { it != 404 }.drop(1)) {
+                        "Expected a successful source read after a denial, got $sourceStatuses"
+                    }
                     println("HILTECH_SERVICE_PAYABLE_SOURCE_PASS language=${language.code} width=$width")
                     sourceScene.activate(label("أرصدة الحسابات", "Account balances"))
                     sourceScene.activate(label("مطابقة مصروفات المشاريع", "Reconcile project expenses"))

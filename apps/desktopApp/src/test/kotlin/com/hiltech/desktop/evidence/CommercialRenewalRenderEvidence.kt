@@ -193,6 +193,9 @@ private suspend fun verifyProjectFinanceHandoff(output: Path) {
                     click(sourceLink)
                     until("finance heading") { has(projectTitle) && has(back) }
                     check(!has(opportunityTitle) && field() == null)
+                    until("loaded finance records") {
+                        has(label("تحديث السجلات", "Refresh records"))
+                    }
                     scene.render().use { image ->
                         requireNotNull(image.encodeToData(EncodedImageFormat.PNG)).use { png ->
                             Files.write(output.resolve("renewal-finance-${language.code}-$width.png"), png.bytes)
