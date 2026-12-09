@@ -40,6 +40,12 @@ this repository.
    sensitive personnel reads and payment preparation, review and posting
    independently scoped.
 
+After a trusted organization seed or an upgrade from an older deployment,
+reconcile missing membership projections with
+`reconcile-organization-memberships <organization-id>`. Run it in the API
+container environment with Traefik disabled for the one-off command. It queues
+only missing projections sourced from current memberships in that organization.
+
 ## Native packages
 
 Use the same HTTPS API and OIDC issuer for both builds. On Windows with JDK 21,

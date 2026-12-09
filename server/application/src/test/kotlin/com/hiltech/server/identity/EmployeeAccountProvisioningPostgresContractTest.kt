@@ -3,6 +3,10 @@ package com.hiltech.server.identity
 import com.hiltech.server.people.EmployeeIdentityAccountState
 import com.hiltech.server.people.EmployeeIdentityInvitationState
 import com.hiltech.server.people.JdbcEmployeeIdentityInvitationPersistence
+import com.hiltech.server.security.HiltechOpenFgaProperties
+import com.hiltech.server.security.JdbcAuthorizationProjectionIntentWriter
+import com.hiltech.server.security.JdbcRoleTeamAuthorizationProjectionBridge
+import com.hiltech.server.security.RoleTeamAuthorizationRelations
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assumptions.assumeTrue
@@ -44,6 +48,15 @@ class EmployeeAccountProvisioningPostgresContractTest {
         assertEquals(0, f.jdbc.queryForObject("SELECT COUNT(*) FROM onboarding_case WHERE employee_id=?", Int::class.java, f.employee))
         assertEquals("ACTIVE", f.jdbc.queryForObject("SELECT status FROM user_identity WHERE id=?", String::class.java, result.userIdentityId))
         assertEquals("ACTIVE", f.jdbc.queryForObject("SELECT state FROM organization_membership WHERE id=?", String::class.java, f.membership))
+        val member = RoleTeamAuthorizationRelations.organizationMember(result.userIdentityId, f.organization)
+        assertEquals("PRESENT", f.jdbc.queryForObject(
+            "SELECT desired_state FROM authorization_relation_projection WHERE relation_key=?",
+            String::class.java, member.relationKey,
+        ))
+        assertEquals(1, f.jdbc.queryForObject(
+            "SELECT COUNT(*) FROM authorization_projection_outbox WHERE relation_key=? AND completed_at IS NULL",
+            Int::class.java, member.relationKey,
+        ))
         assertEquals(EmployeeIdentityAccountState.LINKED, f.accounts.accountState(f.employee, at))
         assertEquals(1, f.provider.deliveries)
     }
@@ -175,7 +188,12 @@ class EmployeeAccountProvisioningPostgresContractTest {
         private val provisioning = JdbcEmployeeIdentityProvisioning(jdbc, transactionManager,
             HiltechOidcProperties(enabled = true, issuerUri = issuer),
             KeycloakProvisioningProperties(enabled = true, emailActionLinkEnabled = true),
-            beanFactory.getBeanProvider(KeycloakIdentityAdminPort::class.java), Clock.fixed(at, ZoneOffset.UTC))
+            beanFactory.getBeanProvider(KeycloakIdentityAdminPort::class.java), Clock.fixed(at, ZoneOffset.UTC),
+            JdbcRoleTeamAuthorizationProjectionBridge(jdbc, JdbcAuthorizationProjectionIntentWriter(
+                jdbc, HiltechOpenFgaProperties(enabled = true, apiUrl = "http://localhost:8080",
+                    storeId = "01ARZ3NDEKTSV4RRFFQ69G5FAV", authorizationModelId = "01ARZ3NDEKTSV4RRFFQ69G5FAW"),
+            )),
+        )
 
         init {
             val before = at.minusSeconds(60).atOffset(ZoneOffset.UTC)
