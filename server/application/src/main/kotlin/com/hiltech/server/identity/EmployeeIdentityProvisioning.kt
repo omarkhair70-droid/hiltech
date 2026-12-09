@@ -44,6 +44,7 @@ enum class IdentityProvisioningDeliveryMode {
 }
 
 enum class IdentityProvisioningDeliveryState {
+    PENDING,
     SENT,
     READY,
     NOT_CONFIGURED,
