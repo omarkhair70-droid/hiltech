@@ -4,7 +4,7 @@
     <application
         android:name=".HiltechApplication"
         android:allowBackup="false"
-        android:label="HILTECH"
+        android:label="${hiltechAppName}"
         android:supportsRtl="true">
         <activity
             android:name=".MainActivity"
@@ -21,7 +21,7 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data
-                    android:scheme="com.hiltech.app"
+                    android:scheme="${hiltechRedirectScheme}"
                     android:path="/oauth2redirect" />
             </intent-filter>
         </activity>

@@ -22,6 +22,9 @@ val hiltechDesktopLauncherProperties = listOf(
     "hiltech.oidcIssuerUri",
     "hiltech.oidcClientId",
 )
+val developmentPackage = providers.gradleProperty("hiltech.developmentPackage")
+    .map(String::toBooleanStrict)
+    .getOrElse(false)
 
 // Hosted Linux evidence jobs render real Compose windows without GPU access.
 // Keep this limited to evidence JavaExec tasks, never the production launcher.
@@ -81,15 +84,15 @@ compose.desktop {
 
         nativeDistributions {
             targetFormats(TargetFormat.Exe, TargetFormat.Msi)
-            packageName = "HILTECH"
+            packageName = if (developmentPackage) "HILTECH Development" else "HILTECH"
             packageVersion = providers.gradleProperty("hiltech.releaseVersion").getOrElse("0.1.1")
             // DesktopIdentityRuntime binds the native browser callback on loopback.
             modules("jdk.httpserver")
             windows {
                 perUserInstall = true
-                upgradeUuid = "c6fb84f4-f9b9-36ed-bfea-9d872b1be327"
+                upgradeUuid = if (developmentPackage) "328dfab7-89aa-4ede-a636-d44d2f8ce0c5" else "c6fb84f4-f9b9-36ed-bfea-9d872b1be327"
                 menu = true
-                menuGroup = "HILTECH"
+                menuGroup = if (developmentPackage) "HILTECH Development" else "HILTECH"
             }
         }
     }

@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import com.hiltech.android.BuildConfig
 import com.hiltech.shared.core.identity.DeviceRegistrationDto
 import com.hiltech.shared.core.identity.IdentityApiClient
 import com.hiltech.shared.core.identity.IdentityApiException
@@ -227,11 +228,11 @@ class AndroidIdentityRuntime(
 
     companion object {
         const val ANDROID_REDIRECT_URI =
-            "com.hiltech.app:/oauth2redirect"
+            BuildConfig.HILTECH_REDIRECT_SCHEME + ":/oauth2redirect"
 
         fun isCallbackUri(uri: Uri?): Boolean =
             uri != null &&
-                uri.scheme == "com.hiltech.app" &&
+                uri.scheme == BuildConfig.HILTECH_REDIRECT_SCHEME &&
                 uri.path == "/oauth2redirect"
 
         fun isAccessDenied(failure: Throwable): Boolean =
