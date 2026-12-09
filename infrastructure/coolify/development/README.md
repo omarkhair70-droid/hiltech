@@ -46,6 +46,22 @@ reconcile missing membership projections with
 container environment with Traefik disabled for the one-off command. It queues
 only missing projections sourced from current memberships in that organization.
 
+For an approved expansion of the existing pilot administrator's commercial
+or procurement grant ceiling, use `extend-development-responsibility-ceiling`
+with the same arguments as initial administrator provisioning. The command
+requires the development database and pilot organization. Pass the existing
+pilot administrator as operator and administrator, an explicit approval
+reference, and `false` for onward delegation. It audits additions and preserves
+existing assignments. Assign operational responsibilities through People, then
+set the independent `COMMERCIAL_QUOTE` reviewer through company review
+workflows. Releasing a quote requires approval of that exact version.
+
+Google connection status is available in Sales & Tenders to a user with
+`SALES_RELEASE`. Use a dedicated development OAuth client that registers the
+development API's HTTPS `/v1/commercial/oauth/callback` URL. Store the client
+ID, client secret and mail encryption key in the private Compose environment.
+The provider remains unavailable until the required values are configured.
+
 ## Native packages
 
 Use the same HTTPS API and OIDC issuer for both builds. On Windows with JDK 21,

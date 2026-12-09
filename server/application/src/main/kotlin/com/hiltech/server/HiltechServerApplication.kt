@@ -21,6 +21,10 @@ fun main(args: Array<String>) {
         provisionResponsibilityAdministrator(args.drop(1))
         return
     }
+    if (args.firstOrNull() == "extend-development-responsibility-ceiling") {
+        provisionResponsibilityAdministrator(args.drop(1), extendDevelopmentCeiling = true)
+        return
+    }
     if (args.firstOrNull() == "provision-warehouse-manager") {
         provisionWarehouseManager(args.drop(1))
         return
