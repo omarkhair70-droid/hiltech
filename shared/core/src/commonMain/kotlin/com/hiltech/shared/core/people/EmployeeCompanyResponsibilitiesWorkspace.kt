@@ -393,6 +393,8 @@ internal fun companyResponsibilityLabel(key: String): String = when (key) {
     "FINANCE_CASH_EXECUTE" -> hiltechText("تسجيل الحركات النقدية المعتمدة", "Approved cash entry recording")
     "FINANCE_PERIOD_CLOSE_PREPARE" -> hiltechText("إعداد إقفال الفترات المالية", "Financial period close preparation")
     "FINANCE_PERIOD_CLOSE_EXECUTE" -> hiltechText("تنفيذ إقفال الفترات المعتمد", "Approved financial period close")
+    "FINANCE_PROJECT_COST_PREPARE" -> hiltechText("إعداد توزيع تكلفة المشاريع", "Prepare project cost allocation")
+    "FINANCE_PROJECT_COST_POST" -> hiltechText("تسجيل توزيع تكلفة المشاريع", "Post project cost allocation")
     "FINANCE_REPORT_READ" -> hiltechText("عرض التقارير والأرصدة المالية", "Financial reports and balances")
     else -> hiltechText("مسؤولية أخرى", "Other responsibility")
 }
@@ -472,6 +474,8 @@ private fun companyResponsibilityDescription(key: String): String = when (key) {
         "Review period evidence and prepare its close proposal for independent approval.")
     "FINANCE_PERIOD_CLOSE_EXECUTE" -> hiltechText("إقفال الفترة المالية المعتمدة بعد إعادة التحقق من القيود والمصادر.",
         "Close an approved financial period after rechecking its entries and sources.")
+    "FINANCE_PROJECT_COST_PREPARE" -> hiltechText("اقتراح توزيع تكلفة من قيد مرحّل حسب سياسة الشركة.", "Propose a distribution of a posted expense using company policy.")
+    "FINANCE_PROJECT_COST_POST" -> hiltechText("تسجيل توزيع معتمد أو تصحيحه دون تعديل القيد الأصلي.", "Record an approved distribution or correction while retaining the original journal.")
     "FINANCE_REPORT_READ" -> hiltechText("عرض أرصدة العملاء والموردين وتقارير القيود ومصادر المشاريع والخزائن والفروق البنكية ضمن الشركة.",
         "Read company customer and supplier balances, entry reports, project sources, cashbox records, and bank variances.")
     else -> hiltechText("تُدار وفق قواعد الإدارة المالكة لها.", "Managed under its owning department’s rules.")
@@ -504,7 +508,8 @@ internal fun companyResponsibilityCategory(key: String): String = when (key) {
     "FINANCE_EMPLOYEE_REVIEW", "FINANCE_EMPLOYEE_PREPARE", "FINANCE_EMPLOYEE_EXECUTE" -> "FINANCE_EMPLOYEES"
     "FINANCE_BANK_STATEMENT_PREPARE", "FINANCE_BANK_STATEMENT_IMPORT", "FINANCE_BANK_RECONCILIATION_PREPARE", "FINANCE_BANK_RECONCILIATION_FINALIZE" -> "FINANCE_BANK"
     "FINANCE_CASH_PREPARE", "FINANCE_CASH_EXECUTE" -> "FINANCE_CASH"
-    "FINANCE_PERIOD_CLOSE_PREPARE", "FINANCE_PERIOD_CLOSE_EXECUTE", "FINANCE_REPORT_READ" -> "FINANCE_REPORTS"
+    "FINANCE_PERIOD_CLOSE_PREPARE", "FINANCE_PERIOD_CLOSE_EXECUTE", "FINANCE_REPORT_READ",
+    "FINANCE_PROJECT_COST_PREPARE", "FINANCE_PROJECT_COST_POST" -> "FINANCE_REPORTS"
     "PROCUREMENT_BUYER", "PROCUREMENT_TECHNICAL_REVIEW", "PROCUREMENT_NEED_REQUEST", "PROCUREMENT_NEED_REVIEW", "PROCUREMENT_ORDER_ISSUE", "PROCUREMENT_SERVICE_ACCEPT" -> "PROCUREMENT"
     "SALES_VIEW", "SALES_WRITE", "SALES_COST_VIEW", "SALES_RELEASE", "SALES_AWARD" -> "COMMERCIAL"
     else -> "OTHER"

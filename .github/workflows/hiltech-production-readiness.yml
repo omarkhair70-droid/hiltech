@@ -5,6 +5,8 @@ on:
     paths:
       - "scripts/devops/hiltech_production_gate.py"
       - "scripts/devops/test_hiltech_production_gate.py"
+      - "scripts/devops/package_native_release.py"
+      - "scripts/devops/test_package_native_release.py"
       - ".github/workflows/hiltech-production-readiness.yml"
   workflow_dispatch:
     inputs:
@@ -29,6 +31,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Run production gate unit tests
         run: python3 -m unittest discover -s scripts/devops -p 'test_hiltech_production_gate.py' -v
+      - name: Run native packaging contract tests without production signing credentials
+        run: python3 -m unittest discover -s scripts/devops -p 'test_package_native_release.py' -v
       - name: Validate preflight syntax
         run: python3 -m py_compile scripts/devops/hiltech_production_gate.py
 

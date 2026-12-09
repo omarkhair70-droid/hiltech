@@ -1,174 +1,98 @@
 package com.hiltech.desktop.evidence
 
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
+import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Surface
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.ImageComposeScene
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Window
-import androidx.compose.ui.window.application
-import androidx.compose.ui.window.rememberWindowState
-import com.hiltech.shared.core.HiltechPeopleState
-import com.hiltech.shared.core.HiltechShell
-import com.hiltech.shared.core.HiltechShellState
-import com.hiltech.shared.core.identity.IdentityBootstrapDto
-import com.hiltech.shared.core.identity.IdentityOrganizationDto
+import com.hiltech.shared.core.OffboardingAdminSection
+import com.hiltech.shared.core.design.HiltechLanguage
+import com.hiltech.shared.core.design.HiltechLanguageProvider
+import com.hiltech.shared.core.design.HiltechOperationalTheme
 import com.hiltech.shared.core.people.EmployeeDetailDto
 import com.hiltech.shared.core.people.OffboardingAccessFactsDto
 import com.hiltech.shared.core.people.OffboardingCaseDto
 import com.hiltech.shared.core.people.OffboardingClearanceDto
 import kotlinx.coroutines.delay
-import java.awt.Rectangle
-import java.awt.Robot
-import java.awt.Window as AwtWindow
+import kotlinx.coroutines.runBlocking
+import org.jetbrains.skia.EncodedImageFormat
 import java.nio.file.Files
 import java.nio.file.Path
-import javax.imageio.ImageIO
 
-fun main() = application {
-    val outputDirectory =
-        Path.of(
-            System.getenv(
-                "HILTECH_PHASE3_OFFBOARDING_EVIDENCE_DIR",
-            ) ?: "build/reports/phase3-offboarding",
-        )
-    Files.createDirectories(
-        outputDirectory,
+@OptIn(ExperimentalComposeUiApi::class)
+fun main() = runBlocking {
+    val directory = Path.of(System.getenv("HILTECH_PHASE3_OFFBOARDING_EVIDENCE_DIR") ?: "build/reports/phase3-offboarding")
+    Files.createDirectories(directory)
+    val pending = offboarding(accessClear = false, completed = false)
+    val open = offboarding(accessClear = true, completed = false)
+    val completed = offboarding(accessClear = true, completed = true)
+    val views = listOf(
+        Triple("desktop-offboarding-access-pending", HiltechLanguage.English, pending),
+        Triple("desktop-offboarding-access-clear", HiltechLanguage.English, open),
+        Triple("desktop-offboarding-completed", HiltechLanguage.English, completed),
+        Triple("desktop-ar-offboarding-access-clear", HiltechLanguage.Arabic, open),
+        Triple("narrow-ar-offboarding-access-clear", HiltechLanguage.Arabic, open),
+        Triple("narrow-en-offboarding-access-clear", HiltechLanguage.English, open),
     )
-
-    Window(
-        onCloseRequest =
-            ::exitApplication,
-        title =
-            "HILTECH Phase 3 Offboarding Evidence",
-        state =
-            rememberWindowState(
-                width = 1120.dp,
-                height = 1280.dp,
-            ),
-    ) {
-        var shellState by remember {
-            mutableStateOf(
-                accessPendingState(),
-            )
-        }
-        val frame = window
-
-        HiltechShell(
-            state = shellState,
-        )
-
-        LaunchedEffect(Unit) {
-            try {
-                withFrameNanos { }
-            withFrameNanos { }
-            delay(450)
-            captureWindow(
-                frame,
-                outputDirectory.resolve(
-                    "desktop-offboarding-access-pending.png",
-                ),
-            )
-
-            shellState =
-                accessClearState()
-            withFrameNanos { }
-            withFrameNanos { }
-            delay(450)
-            captureWindow(
-                frame,
-                outputDirectory.resolve(
-                    "desktop-offboarding-access-clear.png",
-                ),
-            )
-
-            shellState =
-                completedState()
-            withFrameNanos { }
-            withFrameNanos { }
-            delay(450)
-            captureWindow(
-                frame,
-                outputDirectory.resolve(
-                    "desktop-offboarding-completed.png",
-                ),
-            )
-
-            println(
-                "HILTECH_PHASE3_OFFBOARDING_RENDER_PASS " +
-                    "access_pending=PASS " +
-                    "system_verified_access=PASS " +
-                    "coordination_boundary=PASS " +
-                    "former_history=PASS",
-            )
-            } finally {
-                exitApplication()
+    for ((name, language, case) in views) {
+        val narrow = name.startsWith("narrow")
+        val scroll = ScrollState(0)
+        val scene = ImageComposeScene(width = if (narrow) 420 else 980, height = if (narrow) 840 else 1120,
+            coroutineContext = coroutineContext) {
+            HiltechLanguageProvider(language) {
+                HiltechOperationalTheme(dark = false) {
+                    Surface(Modifier.fillMaxSize()) {
+                        Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(20.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            OffboardingAdminSection(
+                                employee = employee(case.employeeState, case.employeeVersion),
+                                offboarding = case,
+                                onStart = { _, _, _, _, _ -> error("Render fixture must not start offboarding") },
+                                onRevokeAccess = { _, _ -> error("Render fixture must not revoke access") },
+                                onResolveClearance = { _, _, _, _, _ -> error("Render fixture must not record a clearance") },
+                                onComplete = { _, _, _, _ -> error("Render fixture must not complete offboarding") },
+                            )
+                        }
+                    }
+                }
             }
         }
+        try {
+            val top = directory.resolve("$name.png")
+            capture(scene, top)
+            if (narrow) {
+                check(scroll.maxValue in 1 until Int.MAX_VALUE)
+                scroll.scrollTo(scroll.maxValue)
+                val lower = directory.resolve("$name-payroll.png")
+                for (attempt in 1..8) {
+                    delay(20)
+                    capture(scene, lower)
+                    if (Files.mismatch(top, lower) != -1L) break
+                }
+                check(Files.mismatch(top, lower) != -1L) { "Offboarding viewport did not scroll for ${language.code}" }
+            }
+        } finally {
+            scene.close()
+        }
     }
+    println("HILTECH_PHASE3_OFFBOARDING_RENDER_PASS Arabic and English, desktop and phone widths, synthetic cases")
 }
 
-private fun accessPendingState():
-    HiltechShellState =
-    HiltechShellState.SignedIn(
-        identity = identity(),
-        people =
-            HiltechPeopleState(
-                selectedEmployee =
-                    employee(
-                        state =
-                            "OFFBOARDING",
-                        version = 5,
-                    ),
-                selectedOffboarding =
-                    offboarding(
-                        accessClear = false,
-                        completed = false,
-                    ),
-            ),
-    )
-
-private fun accessClearState():
-    HiltechShellState =
-    HiltechShellState.SignedIn(
-        identity = identity(),
-        people =
-            HiltechPeopleState(
-                selectedEmployee =
-                    employee(
-                        state =
-                            "OFFBOARDING",
-                        version = 5,
-                    ),
-                selectedOffboarding =
-                    offboarding(
-                        accessClear = true,
-                        completed = false,
-                    ),
-            ),
-    )
-
-private fun completedState():
-    HiltechShellState =
-    HiltechShellState.SignedIn(
-        identity = identity(),
-        people =
-            HiltechPeopleState(
-                selectedEmployee =
-                    employee(
-                        state =
-                            "FORMER",
-                        version = 6,
-                    ),
-                selectedOffboarding =
-                    offboarding(
-                        accessClear = true,
-                        completed = true,
-                    ),
-            ),
-    )
+@OptIn(ExperimentalComposeUiApi::class)
+private fun capture(scene: ImageComposeScene, output: Path) {
+    scene.render().use { image ->
+        requireNotNull(image.encodeToData(EncodedImageFormat.PNG)).use { encoded ->
+            Files.write(output, encoded.bytes)
+        }
+    }
+    check(Files.size(output) > 0)
+}
 
 private fun employee(
     state: String,
@@ -306,9 +230,7 @@ private fun offboarding(
                 clear =
                     accessClear,
             ),
-        canComplete =
-            accessClear &&
-                !completed,
+        canComplete = false,
         blockers =
             when {
                 completed ->
@@ -321,6 +243,7 @@ private fun offboarding(
                         "CLEARANCE_ASSET_UNRESOLVED",
                         "CLEARANCE_FINANCE_UNRESOLVED",
                         "CLEARANCE_PAYROLL_UNRESOLVED",
+                        "SOURCE_PAYROLL_OBLIGATIONS_REMAIN",
                     )
                 else ->
                     listOf(
@@ -328,6 +251,7 @@ private fun offboarding(
                         "CLEARANCE_ASSET_UNRESOLVED",
                         "CLEARANCE_FINANCE_UNRESOLVED",
                         "CLEARANCE_PAYROLL_UNRESOLVED",
+                        "SOURCE_PAYROLL_OBLIGATIONS_REMAIN",
                     )
             },
         caseVersion =
@@ -362,74 +286,6 @@ private fun clearance(
         version =
             if (state == "PENDING") 1 else 2,
     )
-
-private fun identity():
-    IdentityBootstrapDto =
-    IdentityBootstrapDto(
-        identityId =
-            "11111111-1111-1111-1111-111111111111",
-        identityStatus =
-            "ACTIVE",
-        identityVersion = 1,
-        primaryOrganizationId =
-            ORGANIZATION_ID,
-        organizations =
-            listOf(
-                IdentityOrganizationDto(
-                    membershipId =
-                        "33333333-3333-3333-3333-333333333333",
-                    organizationId =
-                        ORGANIZATION_ID,
-                    organizationCode =
-                        "HILTECH",
-                    displayName =
-                        "HILTECH",
-                    organizationType =
-                        "HILTECH",
-                    membershipType =
-                        "EMPLOYEE",
-                    roleLabel =
-                        "People Admin",
-                    primary = true,
-                    membershipVersion = 1,
-                ),
-            ),
-        teams = emptyList(),
-    )
-
-private fun captureWindow(
-    window: AwtWindow,
-    output: Path,
-) {
-    val location =
-        window.locationOnScreen
-    val bounds =
-        Rectangle(
-            location.x,
-            location.y,
-            window.width,
-            window.height,
-        )
-    require(
-        bounds.width > 0 &&
-            bounds.height > 0,
-    )
-
-    val image =
-        Robot().createScreenCapture(
-            bounds,
-        )
-    require(
-        ImageIO.write(
-            image,
-            "png",
-            output.toFile(),
-        ),
-    )
-    require(
-        Files.size(output) > 0,
-    )
-}
 
 private const val ORGANIZATION_ID =
     "22222222-2222-2222-2222-222222222222"

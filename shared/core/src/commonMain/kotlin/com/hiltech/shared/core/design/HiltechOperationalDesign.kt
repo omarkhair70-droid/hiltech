@@ -33,8 +33,23 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalInputModeManager
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.material3.FilterChip
@@ -357,19 +372,53 @@ fun HiltechRecordPicker(
     allowClear: Boolean = true,
 ) {
     val palette = LocalHiltechOperationalColors.current
+    val inputMode = LocalInputModeManager.current
+    val opener = remember { FocusRequester() }
+    val search = remember { FocusRequester() }
     var expanded by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
     var referenceMode by remember { mutableStateOf(false) }
+    var openerPlaced by remember { mutableStateOf(false) }
+    var searchPlaced by remember(expanded) { mutableStateOf(false) }
+    var returnFocus by remember { mutableStateOf(false) }
+    val keyboard = inputMode.inputMode == InputMode.Keyboard
     val records = choices.distinctBy { it.id }.filter { it.id.isNotBlank() }
     val selected = records.firstOrNull { it.id == value }
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    val pickerState = if (expanded) hiltechText("مفتوح", "Expanded") else hiltechText("مغلق", "Collapsed")
+
+    fun dismiss() {
+        expanded = false
+        referenceMode = false
+        returnFocus = enabled && keyboard
+    }
+
+    LaunchedEffect(expanded, enabled, keyboard, openerPlaced, searchPlaced, returnFocus) {
+        if (enabled && keyboard) {
+            if (expanded && searchPlaced) {
+                withFrameNanos { }
+                search.requestFocus()
+            } else if (!expanded && returnFocus && openerPlaced) {
+                withFrameNanos { }
+                opener.requestFocus()
+                returnFocus = false
+            }
+        }
+    }
+    Column(Modifier.fillMaxWidth().onPreviewKeyEvent { event ->
+        if (!expanded || event.key != Key.Escape || event.type != KeyEventType.KeyDown) false
+        else {
+            dismiss()
+            true
+        }
+    }, verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(label, style = MaterialTheme.typography.labelLarge, color = palette.secondaryText)
         Surface(
-            onClick = { expanded = !expanded; query = "" },
+            onClick = { if (expanded) dismiss() else { query = ""; returnFocus = false; expanded = true } },
             enabled = enabled,
             color = palette.surfaceElevated,
             shape = HiltechShape.small,
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().focusRequester(opener)
+                .onGloballyPositioned { openerPlaced = it.isAttached }.semantics { stateDescription = pickerState },
         ) {
             Row(Modifier.heightIn(min = 48.dp).padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
@@ -382,15 +431,16 @@ fun HiltechRecordPicker(
         }
         if (expanded) {
             HiltechPanel(Modifier.fillMaxWidth().then(hiltechRevealModifier(Unit))) {
-                OutlinedTextField(query, { query = it }, modifier = Modifier.fillMaxWidth(), singleLine = true,
+                OutlinedTextField(query, { query = it }, modifier = Modifier.fillMaxWidth().focusRequester(search)
+                    .onGloballyPositioned { searchPlaced = it.isAttached }, singleLine = true, enabled = enabled,
                     label = { Text(hiltechText("بحث في السجلات المتاحة", "Search available records")) })
                 val matching = records.filter { query.isBlank() || it.title.contains(query.trim(), true) || it.context.contains(query.trim(), true) || it.id.contains(query.trim(), true) }
                 if (matching.isEmpty()) Text(hiltechText("لا توجد نتائج في السجلات المحمّلة.", "No matches in loaded records."))
                 else LazyColumn(Modifier.fillMaxWidth().heightIn(max = 260.dp)) {
                     items(matching, key = { it.id }) { record ->
-                        Surface(onClick = { onChange(record.id); expanded = false; referenceMode = false },
+                        Surface(onClick = { dismiss(); onChange(record.id) },
                             enabled = enabled, color = if (record.id == value) palette.selected else palette.surface,
-                            modifier = Modifier.fillMaxWidth(), shape = HiltechShape.small) {
+                            modifier = Modifier.fillMaxWidth().semantics { this.selected = record.id == value }, shape = HiltechShape.small) {
                             Column(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                 Text(record.title, style = MaterialTheme.typography.titleSmall)
                                 if (record.context.isNotBlank()) Text(record.context, color = palette.secondaryText, style = MaterialTheme.typography.bodySmall)
@@ -403,7 +453,7 @@ fun HiltechRecordPicker(
                 }
                 if (allowKnownReference && referenceMode) OutlinedTextField(value, onChange, modifier = Modifier.fillMaxWidth(),
                     label = { Text(hiltechText("معرّف السجل من المصدر", "Record ID from source")) }, singleLine = true, enabled = enabled)
-                if (allowClear && value.isNotBlank()) TextButton(onClick = { onChange(""); expanded = false }, enabled = enabled) {
+                if (allowClear && value.isNotBlank()) TextButton(onClick = { dismiss(); onChange("") }, enabled = enabled) {
                     Text(hiltechText("مسح الاختيار", "Clear selection"))
                 }
             }

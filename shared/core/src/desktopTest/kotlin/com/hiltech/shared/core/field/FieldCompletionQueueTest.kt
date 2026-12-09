@@ -59,7 +59,7 @@ class FieldCompletionQueueTest {
                     row.payloadJson,
                 )
                 assertEquals(operationId, db.pendingCommandDao().outstandingCompletion(actorId, workId).single().operationId)
-                assertEquals(operationId, FieldExecutionQueue(db).outstanding(actorId, workId)?.operationId)
+                assertEquals(operationId, FieldExecutionQueue(db).outstanding(actorId, installId, workId)?.operationId)
                 assertFailsWith<IllegalArgumentException> {
                     queue.queue(
                         actorId, installId, bundle(),

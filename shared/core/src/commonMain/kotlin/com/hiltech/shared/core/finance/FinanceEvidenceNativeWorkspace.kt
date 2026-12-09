@@ -43,6 +43,7 @@ import kotlinx.coroutines.CancellationException
 class FinanceEvidenceReadApis(api: HiltechApiClient) {
     val apEvidence = FinanceApLedgerEvidenceReportApiClient(api)
     val supplierInvoices = SupplierInvoiceFinanceApiClient(api)
+    val paymentReadiness = FinancePaymentPreflightApiClient(api)
     val bankIntake = FinanceBankStatementIntakeApiClient(api)
     val reconciliation = FinanceBankReconciliationSignoffApiClient(api)
     val allocation = FinanceCashAllocationApiClient(api)
@@ -54,11 +55,15 @@ class FinanceEvidenceReadApis(api: HiltechApiClient) {
     val billingEvidence = FinanceBillingEvidenceLookupApiClient(api)
     val accountingChoices = FinanceAccountingChoicesApiClient(api)
     val arCandidate = FinanceArInvoiceCandidateApiClient(api)
+    internal val renewalBilling = FinanceRenewalBillingApi(api)
+    internal val projectRetention = FinanceProjectRetentionApi(api)
+    internal val contractTermination = FinanceContractTerminationApi(api)
     val arIssuance = FinanceArInvoiceIssuanceApiClient(api)
     val arJournal = FinanceArJournalPostingApiClient(api)
     val employeeMoney = FinanceEmployeeMoneyApiClient(api)
     val reimbursement = FinanceExpenseReimbursementApiClient(api)
     val periodClose = FinanceGlPeriodCloseApiClient(api)
+    val financing = FinanceFinancingReceiptApiClient(api)
 }
 
 enum class FinanceReadKind(val label: String, val english: String) {
@@ -294,6 +299,9 @@ fun financeEvidenceReadNativeWorkspace(
     apis: FinanceEvidenceReadApis,
     reviewPreparationEnabled: Boolean = false,
     newOperationId: () -> String = { error("Finance review preparation disabled") },
+    financingEvidence: com.hiltech.shared.core.evidence.EvidenceApiClient? = null,
+    pickFinancingDocument: (suspend () -> com.hiltech.shared.core.procurement.ServiceSelectedFile?)? = null,
+    servicePayableSession: ServicePayableCommandSession = ServicePayableCommandSession(),
 ): NativeOperationalWorkspace = NativeOperationalWorkspace(
     id = "finance-evidence-read",
     label = "المراجعة المالية",
@@ -308,7 +316,15 @@ fun financeEvidenceReadNativeWorkspace(
         } catch (_: Exception) {
             false
         }
-        if (apAllowed) true else {
+        val servicePayableAllowed = !apAllowed && reviewPreparationEnabled && try {
+            apis.paymentReadiness.servicePayables(organizationId, installationId, 0)
+            true
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            false
+        }
+        if (apAllowed || servicePayableAllowed) true else {
             val supplierAllowed = try {
                 apis.supplierInvoices.list(organizationId, installationId)
                 true // an empty authorized GET is still source proof
@@ -342,7 +358,9 @@ fun financeEvidenceReadNativeWorkspace(
                             throw cancelled
                         } catch (_: Exception) { }
                     }
-                    journalAllowed
+                    journalAllowed || (if(financingEvidence!=null&&pickFinancingDocument!=null)try{
+                        apis.financing.sources(organizationId,0,installationId);true
+                    }catch(cancelled:CancellationException){throw cancelled}catch(_:Exception){false} else false)
                 }
             }
         }
@@ -412,6 +430,14 @@ fun financeEvidenceReadNativeWorkspace(
         var lookupError by remember(identityId, organizationId, installationId, lookupKind) {
             mutableStateOf<String?>(null)
         }
+        var financingAvailable by remember(identityId,organizationId,installationId){mutableStateOf(false)}
+        LaunchedEffect(identityId,organizationId,installationId,reviewPreparationEnabled,financingEvidence,pickFinancingDocument!=null){
+            financingAvailable=false
+            if(reviewPreparationEnabled&&financingEvidence!=null&&pickFinancingDocument!=null){
+                try{apis.financing.sources(organizationId,0,installationId);financingAvailable=true}
+                catch(cancelled:CancellationException){throw cancelled}catch(_:Exception){}
+            }
+        }
         val language = LocalHiltechLanguage.current
         LaunchedEffect(identityId, organizationId, installationId,
             lookupKind, requestedId, lookupRevision, language
@@ -441,8 +467,17 @@ fun financeEvidenceReadNativeWorkspace(
             HiltechSectionHeading("FINANCE / REVIEW", language.text("المراجعة المالية", "Financial review"),
                 language.text("راجع السجلات المحاسبية والإجراءات المرتبطة بها من مصادرها.", "Review accounting records and their related actions at source."))
             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FinanceReviewArea.entries.filter { reviewPreparationEnabled || it != FinanceReviewArea.Prepare }.forEach { choice ->
+                FinanceReviewArea.entries.filter { when(it){ FinanceReviewArea.Prepare->reviewPreparationEnabled;FinanceReviewArea.Financing->financingAvailable;else->true } }.forEach { choice ->
                     FilterChip(selected = area == choice, onClick = { area = choice }, label = { Text(language.text(choice.ar, choice.en)) })
+                }
+            }
+            if(area==FinanceReviewArea.Financing&&financingAvailable&&financingEvidence!=null&&pickFinancingDocument!=null){
+                FinanceFinancingReceiptSection(identityId,organizationId,installationId,apis.financing,financingEvidence,pickFinancingDocument,newOperationId)
+            }
+            if (area == FinanceReviewArea.SupplierPayments) {
+                androidx.compose.runtime.key(identityId, organizationId, installationId) {
+                    FinancePaymentPreflightSection(apis.paymentReadiness, organizationId, installationId, newOperationId, financingEvidence,
+                        pickFinancingDocument, servicePayableSession)
                 }
             }
             if (reviewPreparationEnabled && area == FinanceReviewArea.Prepare) {
@@ -454,6 +489,8 @@ fun financeEvidenceReadNativeWorkspace(
                     newOperationId = newOperationId,
                     handoff = handoff,
                     onHandoffConsumed = { handoff = null },
+                    documentEvidenceApi = financingEvidence,
+                    pickDocument = pickFinancingDocument,
                 )
             }
 
@@ -589,5 +626,9 @@ fun financeEvidenceReadNativeWorkspace(
 )
 
 private enum class FinanceReviewArea(val ar: String, val en: String) {
-    Prepare("تجهيز ومراجعة", "Prepare & review"), Ledger("دفتر الموردين", "Supplier ledger"), Trace("تتبّع السجلات", "Trace records"),
+    Prepare("تجهيز ومراجعة", "Prepare & review"),
+    Financing("استلام التمويل", "Financing receipts"),
+    Ledger("دفتر الموردين", "Supplier ledger"),
+    SupplierPayments("جاهزية صرف الموردين", "Supplier payment readiness"),
+    Trace("تتبّع السجلات", "Trace records"),
 }

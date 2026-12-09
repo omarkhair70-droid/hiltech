@@ -1,6 +1,18 @@
 package com.hiltech.shared.core.people
 
+import com.hiltech.shared.core.design.hiltechDateToUtcMillis
 import kotlinx.serialization.Serializable
+
+internal fun offboardingLastWorkingDateAllowed(
+    lastWorkingDate: String,
+    employmentStartDate: String?,
+    hireDate: String?,
+): Boolean {
+    val last = hiltechDateToUtcMillis(lastWorkingDate) ?: return false
+    val employmentStart = hiltechDateToUtcMillis(employmentStartDate) ?: return false
+    val hire = hiltechDateToUtcMillis(hireDate)
+    return last >= employmentStart && (hireDate == null || (hire != null && last >= hire))
+}
 
 @Serializable
 data class StartEmployeeOffboardingRequestDto(

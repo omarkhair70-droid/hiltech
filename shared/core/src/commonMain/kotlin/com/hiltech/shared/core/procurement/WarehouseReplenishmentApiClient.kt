@@ -37,11 +37,59 @@ data class ReviseWarehouseReplenishmentDto(
     val quantity: String, val unitCode: String, val justification: String,
 )
 
+@Serializable
+data class WarehouseReplenishmentStockSourceDto(
+    val organizationId: String, val storageLocationId: String, val storageLocationVersion: Long,
+    val stockItemId: String, val stockItemVersion: Long, val unitCode: String, val visibleFreeQuantity: String? = null,
+    val minimumVersion: Long = 0,
+    val configuredMinimum: String? = null,
+    val shortageToMinimum: String? = null,
+    val canConfigureMinimum: Boolean = false,
+)
+
+@Serializable
+data class UpdateWarehouseStockMinimumDto(
+    val operationId: String, val stockItemId: String, val stockItemVersion: Long, val locationVersion: Long,
+    val minimumVersion: Long, val minimumQuantity: String?, val reason: String,
+)
+
+internal fun warehouseReplenishmentQuantityValid(value: String, serialized: Boolean = false): Boolean =
+    value.matches(Regex("[0-9]{1,12}(\\.[0-9]{1,6})?")) && value.any { it in '1'..'9' } &&
+        (!serialized || value.substringAfter('.', "").all { it == '0' })
+
 /** Real Warehouse source, same authenticated command transport as procurement. */
 class WarehouseReplenishmentApiClient(
     private val api: HiltechApiClient,
     private val json: Json = Json { ignoreUnknownKeys = true; explicitNulls = false },
 ) {
+    suspend fun stockSource(
+        organizationId: String, locationId: String, itemId: String, installationId: String,
+    ): WarehouseReplenishmentStockSourceDto = get(
+        "/v1/warehouse/storage-locations/" + uuid(locationId) +
+            "/purchase-requirements/stock-source?stockItemId=" + uuid(itemId),
+        installationId, WarehouseReplenishmentStockSourceDto.serializer(),
+    ).also { it.requireScope(organizationId, locationId, itemId) }
+
+    suspend fun updateStockMinimum(
+        organizationId: String, locationId: String, input: UpdateWarehouseStockMinimumDto, installationId: String,
+    ): WarehouseReplenishmentStockSourceDto = post(
+        "/v1/warehouse/storage-locations/" + uuid(locationId) + "/purchase-requirements/stock-minimum",
+        input.operationId, json.encodeToString(UpdateWarehouseStockMinimumDto.serializer(), input),
+        installationId, WarehouseReplenishmentStockSourceDto.serializer(),
+    ).also {
+        it.requireScope(organizationId, locationId, input.stockItemId)
+        check(it.minimumVersion > input.minimumVersion)
+    }
+
+    private fun WarehouseReplenishmentStockSourceDto.requireScope(org: String, location: String, item: String) {
+        val amount = Regex("[0-9]+(\\.[0-9]+)?")
+        check(organizationId == org && storageLocationId == location && stockItemId == item &&
+            storageLocationVersion > 0 && stockItemVersion > 0 && unitCode.isNotBlank() && minimumVersion >= 0 &&
+            (visibleFreeQuantity == null || amount.matches(visibleFreeQuantity)) &&
+            (configuredMinimum == null || minimumVersion > 0 && warehouseReplenishmentQuantityValid(configuredMinimum)) &&
+            (shortageToMinimum == null || configuredMinimum != null && visibleFreeQuantity != null && amount.matches(shortageToMinimum)))
+    }
+
     suspend fun create(locationId: String, request: CreateWarehouseReplenishmentDto,
                        installationId: String): WarehouseReplenishmentReceiptDto =
         post("/v1/warehouse/storage-locations/" + uuid(locationId) + "/purchase-requirements",

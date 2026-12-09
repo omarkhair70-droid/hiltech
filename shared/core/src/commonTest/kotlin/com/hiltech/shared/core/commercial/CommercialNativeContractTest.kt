@@ -24,6 +24,36 @@ import kotlin.test.assertTrue
 
 class CommercialNativeContractTest {
     @Test
+    fun mailSettingsDistinguishDeploymentSmtpFromACompanyAccountAndReadOlderResponses() {
+        val legacyServer = """{"configured":false,"setupAvailable":true,"allowedHosts":["smtp.example.org"]}"""
+        val mappedServer = """{"configured":false,"setupAvailable":true,"allowedHosts":[],"deploymentFallbackAvailable":true}"""
+        val old = Json.decodeFromString<CommercialMailConnectionDto>(legacyServer)
+        val mapped = Json.decodeFromString<CommercialMailConnectionDto>(mappedServer)
+        assertFalse(old.deploymentFallbackAvailable)
+        assertTrue(mapped.deploymentFallbackAvailable)
+        assertFalse(mapped.configured)
+        assertEquals(null, mapped.username)
+    }
+
+    @Test
+    fun financeNavigationKeepsTheSelectedSignedRenewalHandoff() {
+        val id = "33333333-3333-4333-8333-333333333333"
+        val project = "44444444-4444-4444-8444-444444444444"
+        val award = CommercialHandoffSummaryDto(project, "quote", "contract", "po", "R-17", "Renewed support", "SIGNED")
+        val original = CommercialRenewalLinkDto("original", "Prior project", "AWARDED", "C-16")
+        val detail = CommercialDealDetailDto(
+            opportunity = CommercialOpportunityDetailDto(id,"Renewal","AWARDED",4,"OTHER","client"),
+            handoff = listOf(award), renewedFrom = listOf(original),
+        )
+        assertEquals(project,signedRenewalProject(detail,id)?.id)
+        assertEquals(null,signedRenewalProject(detail.copy(opportunity=detail.opportunity.copy(state="QUALIFIED")),id))
+        assertEquals(null,signedRenewalProject(detail,original.id))
+        assertEquals(null,signedRenewalProject(detail.copy(renewedFrom=emptyList()),id))
+        assertEquals(null,signedRenewalProject(detail.copy(handoff=listOf(award.copy(contractState="DRAFT"))),id))
+        assertEquals(null,signedRenewalProject(detail.copy(handoff=listOf(award,award.copy(projectId="other"))),id))
+    }
+
+    @Test
     fun commercialSignedDocsReserveCanonicalRestrictedEvidenceTargets() {
         val seed = CommercialAwardDocumentUpload(
             document = CommercialAwardDocumentType.SIGNED_CONTRACT,

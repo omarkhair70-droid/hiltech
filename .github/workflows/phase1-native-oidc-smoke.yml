@@ -222,8 +222,11 @@ jobs:
       - uses: gradle/actions/setup-gradle@9c971963bec38e04b3d30dcc455b5382be2fdbfb # v6.3.0
         with:
           gradle-version: "9.5.0"
-      - name: Build Windows MSI with the production launcher
-        run: .\gradlew.bat :apps:desktopApp:packageMsi --console=plain
+      - name: Build the Windows engineering MSI with the production launcher
+        run: >-
+          .\gradlew.bat :apps:desktopApp:packageMsi --console=plain
+          '-Philtech.apiBaseUrl=https://api.hiltech.invalid'
+          '-Philtech.oidcIssuerUri=https://identity.hiltech.invalid/realms/hiltech'
       - name: Verify the MSI includes the browser callback runtime
         shell: pwsh
         run: |
@@ -238,6 +241,14 @@ jobs:
           if ($LASTEXITCODE -ne 0 -or !($contents -match '^\s*com/sun/net/httpserver/HttpServer\.class$')) {
             throw 'The installed runtime is missing the native OIDC callback server.'
           }
+
+      - name: Archive the checked unsigned Windows engineering installer
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: hiltech-windows-engineering-unsigned-${{ github.sha }}
+          path: apps/desktopApp/build/compose/binaries/main/msi/*.msi
+          if-no-files-found: error
+          retention-days: 7
 
   desktop-shell-render:
     runs-on: ubuntu-latest
@@ -263,13 +274,15 @@ jobs:
         env:
           HILTECH_SHELL_EVIDENCE_DIR: ${{ github.workspace }}/build/reports/phase1-native-oidc
         run: |
-          xvfb-run -a ./gradlew :apps:desktopApp:renderPhase1ShellEvidence \
+          xvfb-run -a ./gradlew :apps:desktopApp:renderPhase1ShellEvidence :apps:desktopApp:renderCommercialRenewalEvidence \
             | tee /tmp/hiltech-desktop-shell.log
           grep -q "HILTECH_PHASE1_DESKTOP_SHELL_RENDER_PASS" \
             /tmp/hiltech-desktop-shell.log
           test -s build/reports/phase1-native-oidc/desktop-signed-out.png
           test -s build/reports/phase1-native-oidc/desktop-me-sessions.png
           test -s build/reports/phase1-native-oidc/desktop-access-denied.png
+          grep -q "HILTECH_RENEWAL_FINANCE_HANDOFF_PASS ar 420" /tmp/hiltech-desktop-shell.log
+          grep -q "HILTECH_RENEWAL_FINANCE_HANDOFF_PASS en 1080" /tmp/hiltech-desktop-shell.log
 
       - name: Upload Desktop rendered shell evidence
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -298,7 +311,7 @@ jobs:
         with:
           gradle-version: "9.5.0"
 
-      - name: Build configured production Android APK
+      - name: Build the Android engineering APK with the production app
         run: |
           ./gradlew :apps:androidApp:assembleDebug \
             -Philtech.apiBaseUrl=https://api.hiltech.invalid \
@@ -337,6 +350,14 @@ jobs:
         run: |
           test -s build/reports/phase1-native-oidc/android-signed-out.png
           test -s build/reports/phase1-native-oidc/android-callback-failure.png
+
+      - name: Archive the checked debug-signed Android engineering package
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: hiltech-android-engineering-debug-${{ github.sha }}
+          path: apps/androidApp/build/outputs/apk/debug/androidApp-debug.apk
+          if-no-files-found: error
+          retention-days: 7
 
       - name: Upload Android rendered shell evidence
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1

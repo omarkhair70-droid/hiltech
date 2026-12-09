@@ -48,7 +48,6 @@ jobs:
           ./gradlew :apps:androidApp:assembleDebug \
             -Philtech.apiBaseUrl=https://api.hiltech.invalid \
             -Philtech.oidcIssuerUri=https://identity.hiltech.invalid/realms/hiltech \
-            -Philtech.personalIssuedStockEnabled=true \
             --no-configuration-cache --console=plain
 
   # Unit tests prove local policy. Here the current WorkAssignment guard and

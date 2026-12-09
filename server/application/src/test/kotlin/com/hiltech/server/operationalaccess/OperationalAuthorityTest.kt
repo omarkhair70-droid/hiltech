@@ -25,9 +25,9 @@ class OperationalAuthorityTest {
     private val proof = OperationalAuthorityProof(UUID.randomUUID(), organization, role.name, 1, OperationalAuthorityOrigin.OPERATIONAL)
 
     @Test fun closedCatalogCoversEveryCurrentOperatingPropertyAndNoPolicyAuthority() {
-        assertEquals(24, OperationalResponsibility.entries.size)
+        assertEquals(26, OperationalResponsibility.entries.size)
         val properties = OperationalResponsibility.entries.flatMap { it.propertyNames }
-        assertEquals(51, properties.size)
+        assertEquals(53, properties.size)
         assertEquals(properties.size, properties.toSet().size)
         assertTrue(properties.all { "policy-key" !in it })
         assertTrue(OperationalResponsibility.entries.all { CompanyResponsibilityKey.valueOf(it.name).domain == it.domain })

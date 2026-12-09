@@ -30,6 +30,10 @@ data class FinanceClientAwardSourceRowDto(
     val amountDueOrOverdueKnown: Boolean = false,
     val cashCollected: Boolean = false,
     val cashReconciled: Boolean = false,
+    val contractCode: String? = null,
+    val projectCode: String? = null,
+    val projectName: String? = null,
+    val customerName: String? = null,
 )
 
 @Serializable

@@ -2,8 +2,7 @@
 # Example: docker compose -f compose.yaml -f compose.api.yaml --profile api up -d
 services:
   hiltech-api:
-    # Verified immutable ARM64/AMD64 release, source fae1d7f36eb9adeaecfea6ccbd07baba6b2af646
-    image: ghcr.io/omarkhair70-droid/hiltech-server@sha256:6bf83b62746cf6811a610e0f59e9f35469a9fe4b7061bc01debe48c1d8e4d1e8
+    image: ghcr.io/omarkhair70-droid/hiltech-server@sha256:${HILTECH_STAGING_API_IMAGE_DIGEST:?Set the reviewed staging image SHA-256}
     security_opt:
       - no-new-privileges:true
     restart: unless-stopped
@@ -29,6 +28,8 @@ services:
       HILTECH_OIDC_NATIVE_CLIENT_ID: ${HILTECH_OIDC_NATIVE_CLIENT_ID:?Set registered native client}
       HILTECH_FGA_ENABLED: "true"
       HILTECH_FGA_API_URL: http://openfga:8080
+      HILTECH_FGA_AUTHN_METHOD: preshared
+      HILTECH_FGA_PRESHARED_KEY: ${HILTECH_FGA_PRESHARED_KEY:?Set the private OpenFGA bearer key}
       HILTECH_FGA_STORE_ID: ${HILTECH_FGA_STORE_ID:?Provision real FGA store}
       HILTECH_FGA_MODEL_ID: ${HILTECH_FGA_MODEL_ID:?Publish reviewed FGA model}
       HILTECH_EVIDENCE_STORAGE_ENABLED: "true"

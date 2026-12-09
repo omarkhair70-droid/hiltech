@@ -48,6 +48,20 @@ data class WarehouseReplenishmentReceipt(
     val requirement: WarehouseReplenishmentView, val replayed: Boolean,
 )
 
+data class WarehouseReplenishmentStockSource(
+    val organizationId: UUID, val storageLocationId: UUID, val storageLocationVersion: Long,
+    val stockItemId: UUID, val stockItemVersion: Long, val unitCode: String, val visibleFreeQuantity: String?,
+    val minimumVersion: Long = 0,
+    val configuredMinimum: String? = null,
+    val shortageToMinimum: String? = null,
+    val canConfigureMinimum: Boolean = false,
+)
+
+data class UpdateWarehouseStockMinimumRequest(
+    val operationId: UUID, val stockItemId: UUID, val stockItemVersion: Long, val locationVersion: Long,
+    val minimumVersion: Long, val minimumQuantity: String?, val reason: String,
+)
+
 /**
  * Typed S01 Warehouse replenishment. Same immutable procurement requirement
  * root, transitions and RFQ/PO pipeline, but no fabricated WorkOrder/project.
@@ -69,7 +83,53 @@ class WarehouseReplenishmentService @Autowired constructor(
     private val requirementsEnabled: Boolean = false,
     @Value("\${hiltech.procurement.warehouse-replenishment.enabled:false}")
     private val warehouseEnabled: Boolean = false,
+    private val minimums: WarehouseStockMinimumStore? = null,
 ) {
+    fun stockSource(actor: UUID, locationId: UUID, itemId: UUID): WarehouseReplenishmentStockSource {
+        available()
+        val location = allowedLocation(actor, locationId, null)
+        val item = checkedItem(location, itemId)
+        val current = assess(actor, location, item, BigDecimal.ONE, clock.instant())
+        val rule = minimums?.current(location.organizationId, locationId, itemId)
+        val minimum = rule?.takeIf { it.unitCode == item.baseUnitCode }?.quantity
+        val shortage = current.free?.let { free -> minimum?.subtract(free)?.max(BigDecimal.ZERO) }
+        return WarehouseReplenishmentStockSource(location.organizationId, locationId, location.version,
+            item.id, item.version, item.baseUnitCode, current.free?.toPlainString(), rule?.version ?: 0,
+            minimum?.stripTrailingZeros()?.toPlainString(), shortage?.stripTrailingZeros()?.toPlainString(),
+            minimums != null && sourceManager(actor, location))
+    }
+
+    fun updateStockMinimum(ctx: ProcurementDraftContext, locationId: UUID,
+                           request: UpdateWarehouseStockMinimumRequest): WarehouseReplenishmentStockSource {
+        available()
+        val store = minimums ?: hidden()
+        if (ctx.operationId != request.operationId || request.minimumVersion < 0) invalid()
+        val initial = allowedLocation(ctx.actor, locationId, true)
+        val target = deterministic("warehouse-stock-minimum", ctx.operationId)
+        val minimum = request.minimumQuantity?.let(::quantity)
+        val reason = justification(request.reason)
+        commands.execute(IdempotentCommandSpec(
+            ctx.operationId, ctx.actor, "WAREHOUSE_STOCK_MINIMUM_RECORDED", "WAREHOUSE_STOCK_MINIMUM", target,
+            fingerprint(locationId, request.stockItemId, request.stockItemVersion, request.locationVersion,
+                request.minimumVersion, minimum, reason), ctx.correlationId,
+        )) {
+            if (!store.lockLocation(initial.organizationId, locationId)) stale()
+            val location = allowedLocation(ctx.actor, locationId, true)
+            val item = checkedItem(location, request.stockItemId)
+            val current = store.current(location.organizationId, locationId, item.id)
+            if (location.version != request.locationVersion || item.version != request.stockItemVersion ||
+                (current?.version ?: 0) != request.minimumVersion) stale()
+            if (item.serialized && minimum != null && minimum.scale() > 0) invalid()
+            val now = clock.instant()
+            store.append(target, ctx.operationId, location.organizationId, locationId, item.id,
+                WarehouseStockMinimum(request.minimumVersion + 1, minimum, item.baseUnitCode), ctx.actor, now, reason)
+            audit.append(AuditEventRecord(actorUserId = ctx.actor, action = "WAREHOUSE_STOCK_MINIMUM_RECORDED",
+                targetType = "WAREHOUSE_STOCK_MINIMUM", targetId = target, occurredAt = now, correlationId = ctx.correlationId))
+            IdempotentCommandOutcome("WAREHOUSE_STOCK_MINIMUM_RECORDED", """{"id":"$target"}""")
+        }
+        return stockSource(ctx.actor, locationId, request.stockItemId)
+    }
+
     fun create(ctx: ProcurementDraftContext, storageLocationId: UUID,
                req: CreateWarehouseReplenishmentRequest): WarehouseReplenishmentReceipt {
         available()

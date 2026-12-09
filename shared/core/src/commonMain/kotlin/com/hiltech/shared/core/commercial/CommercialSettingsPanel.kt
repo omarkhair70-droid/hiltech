@@ -138,13 +138,27 @@ private fun MailConnectionPanel(mail: CommercialMailConnectionDto?,busy: Boolean
         if (mail == null) {
             Text(hiltechText("تعذر قراءة حالة الاتصال.","Connection status unavailable."))
         } else {
-            Text(if (mail.configured) hiltechText("حساب محفوظ: ","Saved account: ") + mail.username.orEmpty() else hiltechText("غير متصل","Not connected"))
+            Text(
+                when {
+                    mail.configured -> hiltechText("حساب محفوظ: ", "Saved account: ") + mail.username.orEmpty()
+                    mail.deploymentFallbackAvailable -> hiltechText("بريد SMTP مُهيّأ على الخادم", "Server-managed SMTP is available")
+                    else -> hiltechText("غير متصل", "Not connected")
+                },
+            )
+            if (mail.configured && mail.deploymentFallbackAvailable) {
+                Text(
+                    hiltechText(
+                        "بريد SMTP المُهيّأ على الخادم يظل متاحًا بعد فصل الحساب المحفوظ.",
+                        "Server-managed SMTP remains available after disconnecting the saved account.",
+                    ),
+                )
+            }
             if (!mail.setupAvailable) Text(hiltechText("يتطلب تهيئة مفتاح تشفير السيرفر مرة واحدة.","Requires one-time server encryption setup."))
             if (mail.setupAvailable) {
                 var host by remember(mail) { mutableStateOf(mail.host ?: mail.allowedHosts.firstOrNull().orEmpty()) }
                 var username by remember(mail) { mutableStateOf(mail.username.orEmpty()) }
                 var secret by remember(mail) { mutableStateOf("") }
-                var editing by remember(mail) { mutableStateOf(!mail.configured) }
+                var editing by remember(mail) { mutableStateOf(!mail.configured && !mail.deploymentFallbackAvailable) }
                 var confirmDisconnect by remember(mail) { mutableStateOf(false) }
                 if (mail.configured && !editing) {
                     TextButton(enabled = !busy,onClick = { editing = true }) { Text(hiltechText("تغيير الاتصال","Change connection")) }
@@ -152,6 +166,11 @@ private fun MailConnectionPanel(mail: CommercialMailConnectionDto?,busy: Boolean
                     else Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(enabled = !busy,onClick = { disconnect(); confirmDisconnect = false }) { Text(hiltechText("تأكيد الفصل","Confirm disconnect")) }
                         TextButton(onClick = { confirmDisconnect = false }) { Text(hiltechText("إلغاء","Cancel")) }
+                    }
+                }
+                if (mail.deploymentFallbackAvailable && !mail.configured && !editing) {
+                    TextButton(enabled = !busy, onClick = { editing = true }) {
+                        Text(hiltechText("ربط حساب للشركة", "Connect a company account"))
                     }
                 }
                 if (editing) {
@@ -170,7 +189,11 @@ private fun MailConnectionPanel(mail: CommercialMailConnectionDto?,busy: Boolean
                         secret = ""
                         connect(host,username.trim(),supplied)
                     }) { Text(hiltechText("اختبار الاتصال وربط البريد","Test and connect")) }
-                    if (mail.configured) TextButton(onClick = { secret = ""; editing = false }) { Text(hiltechText("إلغاء","Cancel")) }
+                    if (mail.configured || mail.deploymentFallbackAvailable) {
+                        TextButton(onClick = { secret = ""; editing = false }) {
+                            Text(hiltechText("إلغاء", "Cancel"))
+                        }
+                    }
                 }
             }
         }

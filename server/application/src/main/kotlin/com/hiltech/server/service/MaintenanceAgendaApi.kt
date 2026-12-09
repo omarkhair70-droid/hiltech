@@ -61,16 +61,16 @@ object MaintenanceAgendaPolicy {
 @Repository
 class JdbcMaintenanceAgendaStore(private val jdbc: JdbcTemplate) {
     /** Index-backed, bounded page. The extra row signals truncated results. */
-    fun visitIds(project: UUID, from: Instant, to: Instant): List<UUID> =
+    fun visitIds(project: UUID, from: Instant, to: Instant, limit: Int): List<UUID> =
         jdbc.query(
             """
             SELECT id FROM service_maintenance_visit_plan
              WHERE project_id=? AND planned_for>=? AND planned_for<?
-             ORDER BY planned_for ASC,id ASC LIMIT 201
+             ORDER BY planned_for ASC,id ASC LIMIT ?
             """.trimIndent(),
             { rs, _ -> rs.getObject("id", UUID::class.java) },
             project, OffsetDateTime.ofInstant(from, java.time.ZoneOffset.UTC),
-            OffsetDateTime.ofInstant(to, java.time.ZoneOffset.UTC),
+            OffsetDateTime.ofInstant(to, java.time.ZoneOffset.UTC), limit,
         )
 }
 
@@ -86,7 +86,7 @@ class MaintenanceAgendaService(
 ) {
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     fun read(
-        projectId: UUID, actor: UUID, from: Instant, to: Instant,
+        projectId: UUID, actor: UUID, from: Instant, to: Instant, limit: Int = 200,
     ): MaintenanceAgendaDto {
         if (!MaintenanceAgendaPolicy.validWindow(from, to))
             agendaProblem("MAINTENANCE_AGENDA_WINDOW_INVALID", HttpStatus.BAD_REQUEST)
@@ -95,8 +95,9 @@ class MaintenanceAgendaService(
             ?: agendaProblem("MAINTENANCE_AGENDA_PROJECT_NOT_FOUND", HttpStatus.NOT_FOUND)
         if (!authorization.canManageProject(actor, project))
             agendaProblem("MAINTENANCE_AGENDA_PROJECT_NOT_FOUND", HttpStatus.NOT_FOUND)
-        val ids = agenda.visitIds(projectId, from, to)
-        val items = ids.take(200).map { id ->
+        val pageSize = limit.coerceIn(1, 200)
+        val ids = agenda.visitIds(projectId, from, to, pageSize + 1)
+        val items = ids.take(pageSize).map { id ->
             val visit = visits.visit(id, projectId)
                 ?: agendaProblem("MAINTENANCE_AGENDA_VISIT_NOT_FOUND", HttpStatus.CONFLICT)
             val source = work.workOrder(visit.workOrderId)
@@ -120,7 +121,7 @@ class MaintenanceAgendaService(
         }
         return MaintenanceAgendaDto(
             projectId.toString(), from.toString(), to.toString(),
-            items, truncated = ids.size > 200,
+            items, truncated = ids.size > pageSize,
         )
     }
 }

@@ -23,10 +23,10 @@ data class ConfigurePayrollReviewPolicyRequest(
     val operationId: String, val reviewerEmployeeId: String, val expectedReviewerIdentityId: String, val baseEmployeeVersion: Long,
     val expectedPolicyId: String? = null, val expectedPolicyVersion: Long? = null,
     val expectedBindingId: String? = null, val expectedBindingVersion: Long? = null,
-    val pendingPoliciesToSupersede: List<CompanyPendingReviewPolicy> = emptyList(),
+    val pendingPoliciesToSupersede: List<CompanyPendingReviewPolicy>? = null,
     val supersedeReason: String? = null,
-    val affectedWorkflowsToConfirm: List<String> = emptyList(),
-    val legacyAuthorityReplacementConfirmed: Boolean = false,
+    val affectedWorkflowsToConfirm: List<String>? = null,
+    val legacyAuthorityReplacementConfirmed: Boolean? = null,
 )
 
 @RestController
@@ -55,8 +55,8 @@ class PayrollReviewPolicyController(private val service: PayrollReviewPolicyServ
             request.baseEmployeeVersion, request.expectedPolicyId?.let(::uuid), request.expectedPolicyVersion,
             request.expectedBindingId?.let(::uuid), request.expectedBindingVersion,
             actor, HiltechRequestContext.current(servletRequest).correlationId, parseWorkflow(workflow),
-            request.pendingPoliciesToSupersede, request.supersedeReason,
-            request.affectedWorkflowsToConfirm, request.legacyAuthorityReplacementConfirmed,
+            request.pendingPoliciesToSupersede.orEmpty(), request.supersedeReason,
+            request.affectedWorkflowsToConfirm.orEmpty(), request.legacyAuthorityReplacementConfirmed == true,
         ))
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(result)
     }

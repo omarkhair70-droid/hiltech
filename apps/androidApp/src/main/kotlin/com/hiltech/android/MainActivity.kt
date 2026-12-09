@@ -9,12 +9,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.FileProvider
 import java.io.File
 import java.time.Instant
-import androidx.work.Constraints
-import androidx.work.ExistingWorkPolicy
-import androidx.work.NetworkType
-import androidx.work.OneTimeWorkRequestBuilder
-import androidx.work.WorkManager
-import com.hiltech.android.sync.HiltechSyncWorker
+import com.hiltech.android.sync.HiltechSyncScheduler
 import com.hiltech.shared.core.field.FieldExecutionIntent
 import com.hiltech.shared.core.field.FieldQueuedIntent
 import java.util.UUID
@@ -68,11 +63,18 @@ import com.hiltech.shared.core.identity.ProductOperation
 import com.hiltech.shared.core.identity.operationAvailable
 import com.hiltech.shared.core.identity.IdentityBootstrapDto
 import com.hiltech.shared.core.identity.auth.NativeOidcException
+import com.hiltech.shared.core.inbox.InboxApprovalLink
 import com.hiltech.shared.core.inbox.InboxWorkspace
 import com.hiltech.shared.core.network.HiltechApiException
-import com.hiltech.shared.core.people.CreateEmployeeRequestDto
+
 import com.hiltech.shared.core.people.ChangeWorkforceAssignmentRequestDto
+import com.hiltech.shared.core.people.CompleteEmployeeOffboardingRequestDto
 import com.hiltech.shared.core.people.EmployeeDetailDto
+import com.hiltech.shared.core.people.OffboardingApiClient
+import com.hiltech.shared.core.people.OffboardingCaseDto
+import com.hiltech.shared.core.people.ResolveOffboardingClearanceRequestDto
+import com.hiltech.shared.core.people.RevokeEmployeeOffboardingAccessRequestDto
+import com.hiltech.shared.core.people.StartEmployeeOffboardingRequestDto
 import com.hiltech.shared.core.people.EmployeeWarehouseResponsibilitiesWorkspace
 import com.hiltech.shared.core.projects.projectPlanningNativeWorkspace
 import com.hiltech.shared.core.PlanningFormOperation
@@ -291,6 +293,30 @@ class MainActivity : ComponentActivity() {
             val workspaceApi = remember(employeeSessionScope) {
                 hiltechApplication.productApiForSession { activePlanningSessionScope() == employeeSessionScope }
             }
+            val settlementLedger = remember(workspaceApi) {
+                com.hiltech.shared.core.finance.FinanceSettlementLedgerApiClient(workspaceApi)
+            }
+            val accountingDesk = remember(workspaceApi) {
+                com.hiltech.shared.core.finance.FinanceAccountingDeskApiClient(workspaceApi)
+            }
+            val projectFinance = remember(workspaceApi) {
+                com.hiltech.shared.core.finance.FinanceProjectSourceApiClient(workspaceApi)
+            }
+            val servicePayableSession = remember(workspaceApi) {
+                com.hiltech.shared.core.finance.ServicePayableCommandSession()
+            }
+            val sessionFinanceEvidence = remember(workspaceApi) {
+                com.hiltech.shared.core.finance.FinanceEvidenceReadApis(workspaceApi)
+            }
+            val projectCostDistributionSession = remember(projectFinance) {
+                com.hiltech.shared.core.finance.ProjectCostDistributionSession()
+            }
+            val periodCloseReviews = remember(workspaceApi) {
+                com.hiltech.shared.core.finance.FinanceGlPeriodCloseApiClient(workspaceApi)
+            }
+            val sessionWorkforce = remember(workspaceApi) {
+                com.hiltech.shared.core.people.WorkforceAssignmentApiClient(workspaceApi)
+            }
             val sessionOnboarding = remember(workspaceApi) {
                 com.hiltech.shared.core.people.OnboardingApiClient(workspaceApi)
             }
@@ -299,6 +325,9 @@ class MainActivity : ComponentActivity() {
             }
             val sessionApprovals = remember(workspaceApi) {
                 com.hiltech.shared.core.approval.ApprovalApiClient(workspaceApi)
+            }
+            val executiveProjectHealth = remember(workspaceApi) {
+                com.hiltech.shared.core.work.ReviewProgressHealthApiClient(workspaceApi)
             }
             val purchaseReviews = remember(workspaceApi) {
                 com.hiltech.shared.core.procurement.PurchaseOrderReviewApiClient(workspaceApi)
@@ -312,6 +341,7 @@ class MainActivity : ComponentActivity() {
             val supportWarranty = remember(workspaceApi) { com.hiltech.shared.core.service.WarrantyCoverageReadinessApiClient(workspaceApi) }
             val supportTime = remember(workspaceApi) { com.hiltech.shared.core.service.SupportTimeApiClient(workspaceApi) }
             val supportAgenda = remember(workspaceApi) { com.hiltech.shared.core.service.MaintenanceAgendaApiClient(workspaceApi) }
+            val maintenanceSource = remember(workspaceApi) { com.hiltech.shared.core.service.MaintenanceApiClient(workspaceApi) }
             val serviceDelivery = remember(workspaceApi) {
                 com.hiltech.shared.core.service.ServiceDeliveryApiClient(workspaceApi)
             }
@@ -320,6 +350,9 @@ class MainActivity : ComponentActivity() {
             }
             val serviceReviews = remember(workspaceApi) {
                 com.hiltech.shared.core.service.HandoverReviewApiClient(workspaceApi)
+            }
+            val financingReviews = remember(workspaceApi) {
+                com.hiltech.shared.core.finance.FinanceFinancingReviewApiClient(workspaceApi)
             }
             val serviceEvidence = remember(workspaceApi) {
                 hiltechApplication.evidenceApiForSession(workspaceApi)
@@ -351,6 +384,23 @@ class MainActivity : ComponentActivity() {
             val serviceDocuments = androidx.compose.runtime.key(employeeSessionScope) {
                 rememberAndroidSourceDocuments(appLanguage) { activePlanningSessionScope() == employeeSessionScope }
             }
+            val inboxContent: @androidx.compose.runtime.Composable (InboxApprovalLink?, () -> Unit) -> Unit = { link, back ->
+                InboxWorkspace(
+                    sessionScope = employeeSessionScope,
+                    inbox = sessionInbox,
+                    approvals = sessionApprovals,
+                    purchaseReviews = purchaseReviews,
+                    financingReviews = financingReviews,
+                    stockConsumptionReviews = accountingDesk,
+                    periodCloseReviews = periodCloseReviews,
+                    exportFinancingDocument = { name, type, bytes, digest -> serviceDocuments.exportDocument(name,type,bytes,digest) },
+                    onReauthenticate = ::startReauthentication,
+                    installationId = hiltechApplication.installationId,
+                    newOperationId = { UUID.randomUUID().toString() },
+                    approvalLink = link,
+                    onExitApproval = back,
+                )
+            }
             HiltechShell(
                 state = shellState,
                 operationalFocusRequest = com.hiltech.shared.core.NativeWorkspaceOpenRequest("company-administration", companySettingsFocusRequest),
@@ -360,17 +410,7 @@ class MainActivity : ComponentActivity() {
                     languagePreferences.edit().putString("appLanguage", choice.code).apply()
                 },
                 inboxWorkspace = {
-                    (shellState as? HiltechShellState.SignedIn)?.let { signed ->
-                        InboxWorkspace(
-                            sessionScope = employeeSessionScope,
-                            inbox = sessionInbox,
-                            approvals = sessionApprovals,
-                            purchaseReviews = purchaseReviews,
-                            onReauthenticate = ::startReauthentication,
-                            installationId = hiltechApplication.installationId,
-                            newOperationId = { UUID.randomUUID().toString() },
-                        )
-                    }
+                    if (shellState is HiltechShellState.SignedIn) inboxContent(null) {}
                 },
                 compactNavigation = true,
                 warehouseOperatorAvailable = true,
@@ -414,7 +454,12 @@ class MainActivity : ComponentActivity() {
                                 authorityRevisionKey =
                                     signed.identity.identityVersion.toString() + ":" +
                                         org.membershipVersion.toString(),
-                                // Android original Projects detail route not mounted yet.
+                                warehouse = hiltechApplication.warehouseApi,
+                                approvalDetail = { link, back -> inboxContent(link, back) },
+                                projectDetails = hiltechApplication.readProjectsApi,
+                                projectHealth = executiveProjectHealth,
+                                projectFinance = projectFinance.takeIf { operationAvailable(ProductOperation.FINANCE_PROJECT_SOURCES) },
+                                onReauthenticate = ::startReauthentication,
                             ))
                         }
                         if (operationAvailable(ProductOperation.PAYROLL_PAYSLIPS)) {
@@ -531,6 +576,8 @@ class MainActivity : ComponentActivity() {
                                 organizationId = org.organizationId,
                                 installationId = hiltechApplication.installationId,
                                 newOperationId = { java.util.UUID.randomUUID().toString() },
+                                projectFinance = projectFinance.takeIf { operationAvailable(ProductOperation.FINANCE_PROJECT_SOURCES) },
+                                onReauthenticate = ::startReauthentication,
                                 pickLogo = { selectCommercialLogo() },
                                 exportPdf = { filename, bytes ->
                                     val safe = filename.replace(Regex("[^A-Za-z0-9._-]"), "_")
@@ -571,6 +618,7 @@ class MainActivity : ComponentActivity() {
                                 warrantyApi = supportWarranty,
                                 timeApi = supportTime,
                                 agendaApi = supportAgenda,
+                                maintenanceApi = maintenanceSource,
                                 identityId = signed.identity.identityId,
                                 organizationId = org.organizationId,
                                 installationId = hiltechApplication.installationId,
@@ -595,6 +643,8 @@ class MainActivity : ComponentActivity() {
                                 installationId = hiltechApplication.installationId,
                                 apis = hiltechApplication.financeEvidenceReadApis,
                                 newOperationId = { UUID.randomUUID().toString() },
+                                settlementLedger = settlementLedger,
+                                onReauthenticate = ::startReauthentication,
                             ))
                         }
                         if (operationAvailable(ProductOperation.FINANCE_BANK_STATEMENT_INTAKE)) {
@@ -614,14 +664,40 @@ class MainActivity : ComponentActivity() {
                                 },
                             ))
                         }
+                        if (operationAvailable(ProductOperation.FINANCE_AP_AR_BALANCES)) {
+                            add(com.hiltech.shared.core.finance.financeAccountingDeskWorkspace(
+                                client = accountingDesk, identityId = signed.identity.identityId,
+                                organizationId = org.organizationId, installationId = hiltechApplication.installationId,
+                                ledgerEnabled = operationAvailable(ProductOperation.FINANCE_AP_REPORTING),
+                                stockFlowOperator = operationAvailable(ProductOperation.FINANCE_AP_POSTING),
+                                newOperationId = { UUID.randomUUID().toString() },
+                                onReauthenticate = ::startReauthentication,
+                                valuationEvidence = serviceEvidence,
+                                pickValuationDocument = { serviceDocuments.pickDocument() },
+                                supplierClaims = hiltechApplication.financeEvidenceReadApis.paymentReadiness,
+                            ))
+                        }
+                        if (operationAvailable(ProductOperation.FINANCE_PROJECT_SOURCES)) {
+                            add(com.hiltech.shared.core.finance.financeProjectSourcesWorkspace(
+                                client = projectFinance,
+                                org = org.organizationId,
+                                installation = hiltechApplication.installationId,
+                                onReauthenticate = ::startReauthentication,
+                                newAllocationOperation = { java.util.UUID.randomUUID().toString() },
+                                costDistributionSession = projectCostDistributionSession,
+                            ))
+                        }
                         if (financeOperationsAvailable()) {
                             add(financeEvidenceReadNativeWorkspace(
                                 identityId = signed.identity.identityId,
                                 organizationId = org.organizationId,
                                 installationId = hiltechApplication.installationId,
-                                apis = hiltechApplication.financeEvidenceReadApis,
+                                apis = sessionFinanceEvidence,
                                 reviewPreparationEnabled = financeOperationsAvailable(),
                                 newOperationId = { UUID.randomUUID().toString() },
+                                financingEvidence = serviceEvidence,
+                                servicePayableSession = servicePayableSession,
+                                pickFinancingDocument = { serviceDocuments.pickDocument() },
                             ))
                         }
                         if (operationAvailable(ProductOperation.PROCUREMENT_SUPPLIER_INVOICES)) {
@@ -670,7 +746,22 @@ class MainActivity : ComponentActivity() {
                 onSelectEmployee = ::selectEmployee,
                 onCreateEmployee = ::createEmployee,
                 onChangeWorkforceAssignment = ::changeWorkforceAssignment,
-                peopleOffboardingAvailable = false,
+                onStartOffboarding = ::startOffboarding,
+                onRevokeOffboardingAccess = ::revokeOffboardingAccess,
+                onResolveOffboardingClearance = ::resolveOffboardingClearance,
+                onCompleteOffboarding = ::completeOffboarding,
+                employeeInitialAssignmentWorkspace = { employee ->
+                    employeeDrafts.SaveableStateProvider("initial-assignment:$employeeSessionScope:${employee.employeeId}") {
+                        com.hiltech.shared.core.people.EmployeeInitialAssignmentWorkspace(
+                            employee = employee, sessionScope = employeeSessionScope,
+                            client = sessionWorkforce, installationId = hiltechApplication.installationId,
+                            newOperationId = { java.util.UUID.randomUUID().toString() },
+                            nowUtc = { java.time.Instant.now().toString() },
+                            onAssignmentReady = { selectEmployee(employee.employeeId) },
+                            onReauthenticate = ::startReauthentication,
+                        )
+                    }
+                },
                 employeeAccountWorkspace = { employee ->
                     (shellState as? HiltechShellState.SignedIn)?.let { signed ->
                         employeeDrafts.SaveableStateProvider("$employeeSessionScope:${employee.employeeId}") {
@@ -1192,8 +1283,12 @@ class MainActivity : ComponentActivity() {
                     return@onSuccess
                 }
                 val notVisible = bundleError?.code == "OBJECT_NOT_VISIBLE"
-                val pending = selectedId?.let { id ->
-                    runCatching { hiltechApplication.fieldExecutionQueue.outstanding(identityId, id) }.getOrNull()
+                val pending = selectedId?.takeUnless { notVisible }?.let { id ->
+                    runCatching {
+                        hiltechApplication.fieldExecutionQueue.outstanding(
+                            identityId, hiltechApplication.installationId, id,
+                        )
+                    }.getOrNull()
                 }
                 val localEvidence = selectedId?.let { id ->
                     runCatching {
@@ -1260,6 +1355,8 @@ class MainActivity : ComponentActivity() {
                 selectedWorkOrderId = workOrderId,
                 selectedBundle = null,
                 cachedBundleAt = null,
+                pendingFieldIntent = null,
+                fieldIntentMessage = null,
                 errorMessage = null,
                 personalIssuedStock = null,
                 personalIssuedStockLoading = false,
@@ -1273,6 +1370,13 @@ class MainActivity : ComponentActivity() {
                 hiltechApplication.fieldOfflineReadCache
                     .cachedBundle(offline.identityId, workOrderId)
             }.getOrNull()
+            val pending = snapshot?.let {
+                runCatching {
+                    hiltechApplication.fieldExecutionQueue.outstanding(
+                        offline.identityId, hiltechApplication.installationId, workOrderId,
+                    )
+                }.getOrNull()
+            }
             val materialIntents = runCatching {
                 hiltechApplication.fieldMaterialUsageQueue.list(
                     offline.identityId,
@@ -1288,6 +1392,7 @@ class MainActivity : ComponentActivity() {
                     loading = false,
                     selectedBundle = snapshot?.value,
                     cachedBundleAt = snapshot?.fetchedAtEpochMs,
+                    pendingFieldIntent = pending,
                     materialUsageIntents = materialIntents,
                     materialUsageMessage = null,
                     errorMessage = if (snapshot == null) {
@@ -1314,6 +1419,8 @@ class MainActivity : ComponentActivity() {
                 selectedWorkOrderId = workOrderId,
                 selectedBundle = null,
                 cachedBundleAt = null,
+                pendingFieldIntent = null,
+                fieldIntentMessage = null,
                 personalIssuedStock = null,
                 personalIssuedStockLoading = false,
                 personalIssuedStockError = null,
@@ -1332,7 +1439,9 @@ class MainActivity : ComponentActivity() {
                 )
             }.onSuccess { snapshot ->
                 val pending = runCatching {
-                    hiltechApplication.fieldExecutionQueue.outstanding(identityId, workOrderId)
+                    hiltechApplication.fieldExecutionQueue.outstanding(
+                        identityId, hiltechApplication.installationId, workOrderId,
+                    )
                 }.getOrNull()
                 val localEvidence = runCatching {
                     hiltechApplication.fieldEvidenceQueue.list(
@@ -1521,6 +1630,7 @@ class MainActivity : ComponentActivity() {
                             serverReadyEvidenceId = null,
                         )
                     }
+                if (queued.isSuccess) scheduleFieldCommandReplay(actorId)
                 val current =
                     shellState as? HiltechShellState.SignedIn
                         ?: return@launch
@@ -1546,7 +1656,6 @@ class MainActivity : ComponentActivity() {
                                             "تم حفظ نتيجة الاختبار محليًا. سيتم رفع الـEvidence ثم اعتماد النتيجة عند رجوع الاتصال.",
                                     ),
                             )
-                        scheduleFieldCommandReplay(actorId)
                     },
                     onFailure = { error ->
                         shellState =
@@ -1793,19 +1902,8 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun scheduleFieldCommandReplay(identityId: String) {
-        WorkManager.getInstance(this).enqueueUniqueWork(
-            "hiltech-field-execution-sync-" + identityId,
-            ExistingWorkPolicy.KEEP,
-            OneTimeWorkRequestBuilder<HiltechSyncWorker>()
-                .setConstraints(
-                    Constraints.Builder()
-                        .setRequiredNetworkType(NetworkType.CONNECTED)
-                        .build(),
-                )
-                .build(),
-        )
-    }
+    private fun scheduleFieldCommandReplay(identityId: String) =
+        HiltechSyncScheduler.enqueueWhenConnected(this, identityId)
 
     private fun queueFieldCompletion() {
         val signed = shellState as? HiltechShellState.SignedIn ?: return
@@ -1832,6 +1930,7 @@ class MainActivity : ComponentActivity() {
                     verifiedOnlineThisSession = true,
                 )
             }.onSuccess { queued ->
+                scheduleFieldCommandReplay(actorId)
                 val current = shellState as? HiltechShellState.SignedIn ?: return@onSuccess
                 val selected = current.field ?: return@onSuccess
                 if (
@@ -1854,7 +1953,6 @@ class MainActivity : ComponentActivity() {
                             "طلب التسليم محفوظ محليًا، وليس موافقة نهائية. المزامنة ستراجع الشروط على السيرفر.",
                     ),
                 )
-                scheduleFieldCommandReplay(actorId)
             }.onFailure { failure ->
                 if (failure is kotlinx.coroutines.CancellationException) return@onFailure
                 val current = shellState as? HiltechShellState.SignedIn ?: return@onFailure
@@ -1905,6 +2003,7 @@ class MainActivity : ComponentActivity() {
                     verifiedOnlineThisSession = true,
                 )
             }.onSuccess {
+                scheduleFieldCommandReplay(identityId)
                 val intents = runCatching {
                     hiltechApplication.fieldMaterialUsageQueue.list(
                         identityId,
@@ -1923,7 +2022,6 @@ class MainActivity : ComponentActivity() {
                             "اتحفظ بلاغ الاستخدام محليًا. الرصيد مش هيتغير إلا بعد قبول السيرفر ومراجعة المخزن.",
                     ),
                 )
-                scheduleFieldCommandReplay(identityId)
             }.onFailure { failure ->
                 if (failure is kotlinx.coroutines.CancellationException) return@onFailure
                 val current = shellState as? HiltechShellState.SignedIn ?: return@onFailure
@@ -1960,6 +2058,7 @@ class MainActivity : ComponentActivity() {
                     explanation = reason,
                 )
             }.onSuccess { pending ->
+                scheduleFieldCommandReplay(identityId)
                 val current = shellState as? HiltechShellState.SignedIn ?: return@onSuccess
                 if (current.identity.identityId != identityId ||
                     current.field?.selectedWorkOrderId != bundle.workOrderId) return@onSuccess
@@ -1970,7 +2069,6 @@ class MainActivity : ComponentActivity() {
                         fieldIntentMessage = "الأمر محفوظ على الجهاز. لم يتم تأكيد تطبيقه من السيرفر.",
                     ),
                 )
-                scheduleFieldCommandReplay(identityId)
             }.onFailure { failure ->
                 if (failure is kotlinx.coroutines.CancellationException) return@onFailure
                 val current = shellState as? HiltechShellState.SignedIn ?: return@onFailure
@@ -2106,6 +2204,7 @@ class MainActivity : ComponentActivity() {
                     verifiedOnlineThisSession = true,
                 )
                 staged = true
+                scheduleFieldCommandReplay(request.actorId)
                 val records = hiltechApplication.fieldEvidenceQueue.list(
                     request.actorId, hiltechApplication.installationId, request.workOrderId,
                 )
@@ -2121,7 +2220,6 @@ class MainActivity : ComponentActivity() {
                         ),
                     )
                 }
-                scheduleFieldCommandReplay(request.actorId)
                 row
             }.onFailure { failure ->
                 if (failure is kotlinx.coroutines.CancellationException) return@onFailure
@@ -2282,6 +2380,7 @@ class MainActivity : ComponentActivity() {
                     selectedEmployee = people.selectedEmployee.takeIf { directory?.canManagePeople == true },
                     selectedWorkforceAssignment = people.selectedWorkforceAssignment.takeIf { directory?.canManagePeople == true },
                     selectedWorkforceHistory = people.selectedWorkforceHistory.takeIf { directory?.canManagePeople == true },
+                    selectedOffboarding = people.selectedOffboarding.takeIf { directory?.canManagePeople == true },
                     workforceStructure = structure,
                     ownProfile = ownProfileResult.getOrNull(),
                     ownWorkforceAssignment = ownAssignmentResult.getOrNull(),
@@ -2303,28 +2402,18 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun createEmployee(
-        displayName: String,
-        employeeCode: String,
-        startDate: String,
-        employmentTypeCode: String?,
-    ) {
-        loadPeopleEmployee(refreshDirectory = true) { identityId, organizationId ->
-            val payload = listOf(
-                "android-employee-create", identityId, organizationId,
-                employeeCode, displayName, startDate, employmentTypeCode,
-            ).joinToString("") { value -> value?.let { "${it.length}:$it" } ?: "-1:" }
-            hiltechApplication.peopleApi.create(
-                request = CreateEmployeeRequestDto(
-                    operationId = UUID.nameUUIDFromBytes(payload.encodeToByteArray()).toString(),
-                    organizationId = organizationId,
-                    displayName = displayName,
-                    employeeCode = employeeCode,
-                    startDate = startDate,
-                    employmentTypeCode = employmentTypeCode,
-                ),
+    private fun createEmployee(draft: com.hiltech.shared.core.people.EmployeeCreationDraft) {
+        if (!draft.isValid()) return
+        val expectedSession = activePlanningSessionScope() ?: return
+        val client = com.hiltech.shared.core.people.PeopleApiClient(
+            hiltechApplication.productApiForSession { activePlanningSessionScope() == expectedSession },
+        )
+        loadPeopleEmployee(refreshDirectory = true, createdRecord = true) { identityId, organizationId ->
+            val operationId = UUID.nameUUIDFromBytes(draft.operationSeed(identityId, organizationId).encodeToByteArray()).toString()
+            client.create(
+                request = draft.request(operationId, organizationId),
                 installationId = hiltechApplication.installationId,
-            ).employee
+            ).employee.also { check(draft.matches(it, organizationId)) { "Employee receipt scope mismatch" } }
         }
     }
 
@@ -2332,6 +2421,7 @@ class MainActivity : ComponentActivity() {
         refreshDirectory: Boolean = false,
         keepSelection: Boolean = false,
         expectedEmployeeId: String? = null,
+        createdRecord: Boolean = false,
         command: suspend (String, String) -> EmployeeDetailDto,
     ) {
         val signed = shellState as? HiltechShellState.SignedIn ?: return
@@ -2345,8 +2435,10 @@ class MainActivity : ComponentActivity() {
             loading = true,
             errorMessage = null,
             selectedEmployee = people.selectedEmployee.takeIf { keepSelection },
+            lastCreatedEmployeeId = null,
             selectedWorkforceAssignment = null,
             selectedWorkforceHistory = null,
+            selectedOffboarding = people.selectedOffboarding.takeIf { keepSelection },
         ))
         scope.launch {
             val result = runCatching { command(identityId, organizationId) }
@@ -2364,6 +2456,20 @@ class MainActivity : ComponentActivity() {
                     .getOrNull()?.takeIf { history ->
                         history.items.all { row -> row.organizationId == organizationId && row.employeeId == it.employeeId }
                     }
+            }
+            val offboarding = employee?.let {
+                try {
+                    val client = OffboardingApiClient(hiltechApplication.productApiForSession {
+                        activePlanningSessionScope() == expectedSessionScope
+                    })
+                    client.read(it.employeeId, hiltechApplication.installationId).takeIf { case ->
+                        case.employeeId == it.employeeId && case.organizationId == organizationId
+                    }
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    null
+                }
             }
             val structure = if (employee != null && keepSelection) {
                 runCatching {
@@ -2389,8 +2495,10 @@ class MainActivity : ComponentActivity() {
                     loading = false,
                     directory = directory,
                     selectedEmployee = (employee ?: retainedEmployee).takeIf { directory?.canManagePeople == true },
+                    lastCreatedEmployeeId = employee?.employeeId?.takeIf { createdRecord && directory?.canManagePeople == true },
                     selectedWorkforceAssignment = assignment.takeIf { directory?.canManagePeople == true },
                     selectedWorkforceHistory = history.takeIf { directory?.canManagePeople == true },
+                    selectedOffboarding = offboarding.takeIf { directory?.canManagePeople == true },
                     workforceStructure = (structure ?: current.workforceStructure).takeIf { directory?.canManagePeople == true },
                     errorMessage = if (responseMismatch) "Employee details could not be verified. Refresh the record."
                         else result.exceptionOrNull()?.let { it.message ?: "Employee details are unavailable." }
@@ -2435,6 +2543,69 @@ class MainActivity : ComponentActivity() {
             runCatching {
                 hiltechApplication.peopleApi.detail(employeeId, hiltechApplication.installationId)
             }.getOrDefault(employee)
+        }
+    }
+
+    private fun startOffboarding(
+        employeeId: String, version: Long, lastWorkingDate: String, reason: String, note: String?,
+    ) {
+        val employee = (shellState as? HiltechShellState.SignedIn)?.people?.selectedEmployee ?: return
+        if (employee.employeeId != employeeId || employee.version != version) return
+        commandOffboarding(null, null, listOf("start", version.toString(), lastWorkingDate, reason, note)) { client, operation, device ->
+            client.start(employeeId,
+                StartEmployeeOffboardingRequestDto(operation, version, lastWorkingDate, reason, note), device).offboarding
+        }
+    }
+
+    private fun revokeOffboardingAccess(caseId: String, version: Long) {
+        commandOffboarding(caseId, version, listOf("revoke", version.toString())) { client, operation, device ->
+            client.revokeAccess(caseId, RevokeEmployeeOffboardingAccessRequestDto(operation, version), device).offboarding
+        }
+    }
+
+    private fun resolveOffboardingClearance(
+        caseId: String, version: Long, type: String, resolution: String, reason: String?,
+    ) {
+        commandOffboarding(caseId, version, listOf("clearance", version.toString(), type, resolution, reason)) { client, operation, device ->
+            val request = ResolveOffboardingClearanceRequestDto(operation, version, resolution, reason)
+            val receipt = if (type == "HR") client.resolveHr(caseId, request, device)
+                else client.resolveExternal(caseId, type, request, device)
+            receipt.offboarding
+        }
+    }
+
+    private fun completeOffboarding(caseId: String, version: Long, employeeVersion: Long, employmentVersion: Long) {
+        commandOffboarding(caseId, version, listOf("complete", version.toString(), employeeVersion.toString(),
+            employmentVersion.toString())) { client, operation, device ->
+            client.complete(caseId, CompleteEmployeeOffboardingRequestDto(operation, version, employeeVersion, employmentVersion),
+                device).offboarding
+        }
+    }
+
+    private fun commandOffboarding(
+        caseId: String?, caseVersion: Long?, fields: List<String?>,
+        send: suspend (OffboardingApiClient, String, String) -> OffboardingCaseDto,
+    ) {
+        val signed = shellState as? HiltechShellState.SignedIn ?: return
+        val people = signed.people ?: return
+        val employee = people.selectedEmployee ?: return
+        if (caseId != null) {
+            val current = people.selectedOffboarding ?: return
+            if (current.caseId != caseId || current.caseVersion != caseVersion || current.employeeId != employee.employeeId) return
+        }
+        val expectedSession = activePlanningSessionScope() ?: return
+        val client = OffboardingApiClient(hiltechApplication.productApiForSession {
+            activePlanningSessionScope() == expectedSession
+        })
+        loadPeopleEmployee(refreshDirectory = true, keepSelection = true, expectedEmployeeId = employee.employeeId) { identityId, organizationId ->
+            val seed = (listOf("hiltech:android-offboarding", identityId, organizationId, employee.employeeId, caseId) + fields)
+                .joinToString("") { value -> value?.let { "${it.length}:$it" } ?: "-1:" }
+            val operation = UUID.nameUUIDFromBytes(seed.encodeToByteArray()).toString()
+            val device = hiltechApplication.installationId
+            val receipt = send(client, operation, device)
+            check(receipt.organizationId == organizationId && receipt.employeeId == employee.employeeId &&
+                (caseId == null || receipt.caseId == caseId)) { "Offboarding receipt scope mismatch" }
+            hiltechApplication.peopleApi.detail(employee.employeeId, device)
         }
     }
 

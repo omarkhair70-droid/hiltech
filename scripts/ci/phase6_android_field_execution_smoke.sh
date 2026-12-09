@@ -7,12 +7,54 @@ REPORT_DIR=build/reports/phase6-slice02
 APK="$(find apps/androidApp/build/outputs/apk/debug -name '*-debug.apk' | head -n 1)"
 test -n "$APK"
 mkdir -p "$REPORT_DIR"
+display_size="$(adb shell wm size | tr -d '\r' | awk -F': ' 'NF == 2 { size = $2 } END { print size }')"
+[[ "$display_size" =~ ^([1-9][0-9]*)x([1-9][0-9]*)$ ]]
+display_width="${BASH_REMATCH[1]}"
+display_height="${BASH_REMATCH[2]}"
+
+if [[ "${1:-}" == "--cycle-connectivity" ]]; then
+  # This option operates on an isolated emulator and restores its radio settings.
+  test "$(adb shell getprop ro.kernel.qemu | tr -d '\r')" = 1
+  wifi_before="$(adb shell settings get global wifi_on | tr -d '\r')"
+  mobile_before="$(adb shell settings get global mobile_data | tr -d '\r')"
+  [[ "$wifi_before" =~ ^[01]$ && "$mobile_before" =~ ^[01]$ ]]
+fi
+
 adb install -r "$APK" >/dev/null
 adb shell pm clear "$PKG" >/dev/null
+
+if [[ "${1:-}" == "--cycle-connectivity" ]]; then
+  wait_for_radios () {
+    local expected_wifi="$1" expected_mobile="$2" current_wifi current_mobile attempt
+    for attempt in {1..15}; do
+      current_wifi="$(adb shell settings get global wifi_on | tr -d '\r')"
+      current_mobile="$(adb shell settings get global mobile_data | tr -d '\r')"
+      if [[ "$current_wifi" == "$expected_wifi" && "$current_mobile" == "$expected_mobile" ]]; then
+        return 0
+      fi
+      sleep 1
+    done
+    echo "The emulator did not reach the requested Wi-Fi and mobile data state."
+    return 1
+  }
+  restore_radios () {
+    case "$wifi_before" in 0) adb shell svc wifi disable ;; 1) adb shell svc wifi enable ;; esac
+    case "$mobile_before" in 0) adb shell svc data disable ;; 1) adb shell svc data enable ;; esac
+  }
+  trap restore_radios EXIT
+  adb shell svc wifi disable
+  adb shell svc data disable
+  wait_for_radios 0 0
+fi
 
 dump_ui () {
   adb shell uiautomator dump /sdcard/hiltech-phase6-field.xml >/dev/null
   adb shell cat /sdcard/hiltech-phase6-field.xml | tr -d '\r'
+}
+
+scroll_field_page () {
+  local center="$((display_width / 2))"
+  adb shell input swipe "$center" "$((display_height * 80 / 100))" "$center" "$((display_height * 30 / 100))" 300 >/dev/null
 }
 
 scroll_until_text () {
@@ -22,7 +64,7 @@ scroll_until_text () {
   while true; do
     local xml
     xml="$(dump_ui || true)"
-    if printf '%s' "$xml" | grep -F -q "$target"; then
+    if [[ "$xml" == *"$target"* ]]; then
       return 0
     fi
     if [ $(($(date +%s) - started)) -gt 40 ]; then
@@ -31,7 +73,7 @@ scroll_until_text () {
       adb logcat -d -t 400 | grep -iE "FATAL EXCEPTION|hiltech|field command" || true
       exit 1
     fi
-    adb shell input swipe 540 1980 540 700 280 >/dev/null
+    scroll_field_page
     sleep 1
   done
 }
@@ -79,7 +121,7 @@ open_field_workorder () {
         echo "$xml"
         exit 1
       fi
-      adb shell input swipe 540 1920 540 670 300 >/dev/null || true
+      scroll_field_page || true
       sleep 1
     done
   done
@@ -88,9 +130,9 @@ open_field_workorder () {
 adb shell am force-stop "$PKG"
 adb shell am start -W -n "$ACTIVITY" --es mode field-command-start >/tmp/hiltech-phase6-field-start.txt
 open_field_workorder
-scroll_until_text "حفظ أمر بدء العمل"
-tap_visible_text "حفظ أمر بدء العمل"
-scroll_until_text "أمر StartWork محفوظ محليًا"
+scroll_until_text "حفظ بدء العمل"
+tap_visible_text "حفظ بدء العمل"
+scroll_until_text "محفوظة على الجهاز بانتظار تأكيد الخادم."
 adb exec-out screencap -p > "$REPORT_DIR/android-field-command-local-pending.png"
 test -s "$REPORT_DIR/android-field-command-local-pending.png"
 
@@ -98,12 +140,20 @@ test -s "$REPORT_DIR/android-field-command-local-pending.png"
 adb shell am force-stop "$PKG"
 adb shell am start -W -n "$ACTIVITY" --es mode field-command-persisted >/tmp/hiltech-phase6-field-restart.txt
 open_field_workorder
-scroll_until_text "أمر StartWork محفوظ محليًا"
-if dump_ui | grep -F -q "حفظ أمر بدء العمل"; then
+scroll_until_text "محفوظة على الجهاز بانتظار تأكيد الخادم."
+if [[ "$(dump_ui)" == *"حفظ بدء العمل"* ]]; then
   echo "An unresolved command must hide the duplicate Start action."
   exit 1
 fi
 adb exec-out screencap -p > "$REPORT_DIR/android-field-command-process-restart.png"
 test -s "$REPORT_DIR/android-field-command-process-restart.png"
+
+if [[ "${1:-}" == "--cycle-connectivity" ]]; then
+  restore_radios
+  wait_for_radios "$wifi_before" "$mobile_before"
+  trap - EXIT
+  scroll_until_text "محفوظة على الجهاز بانتظار تأكيد الخادم."
+  echo "HILTECH_FIELD_RADIO_CYCLE_PASS pending_intent_preserved=PASS"
+fi
 
 echo "HILTECH_PHASE6_SLICE02_NATIVE_INTENT_PASS queued=PASS room_process_restart=PASS duplicate_button_absent=PASS server_ack_not_faked=PASS"

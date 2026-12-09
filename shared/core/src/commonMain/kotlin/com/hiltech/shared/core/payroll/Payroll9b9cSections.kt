@@ -326,7 +326,7 @@ fun PayrollFinalPayReviewSection(
     finalPay: PayrollFinalPayReadinessDto?,
     loading: Boolean,
     errorCode: String?,
-    onOpenOffboardingCase: (String) -> Unit,
+    onOpenOffboardingCase: ((String) -> Unit)?,
     onRefresh: () -> Unit,
     hostOwnsVerticalScroll: Boolean = false,
 ) {
@@ -386,7 +386,7 @@ fun PayrollFinalPayReviewSection(
                             "PAYMENT_STATUS_UNAVAILABLE" -> hiltechText("حالة الصرف غير متاحة الآن", "Payment status is currently unavailable")
                     else -> hiltechText("لم تتأكد المالية من الصرف", "Finance has not confirmed payment")
                 })
-                OutlinedButton(
+                if (onOpenOffboardingCase != null) OutlinedButton(
                     onClick = { onOpenOffboardingCase(report.offboardingCaseId) },
                 ) {
                     Text(hiltechText("فتح ملف خروج الموظف", "Open offboarding record"))

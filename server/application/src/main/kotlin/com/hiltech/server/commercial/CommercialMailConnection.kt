@@ -13,7 +13,15 @@ import javax.crypto.Cipher
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
 
-data class CommercialMailConnectionStatus(val configured: Boolean, val setupAvailable: Boolean, val allowedHosts: List<String>, val host: String? = null, val username: String? = null, val version: Long = 0)
+data class CommercialMailConnectionStatus(
+    val configured: Boolean,
+    val setupAvailable: Boolean,
+    val allowedHosts: List<String>,
+    val host: String? = null,
+    val username: String? = null,
+    val version: Long = 0,
+    val deploymentFallbackAvailable: Boolean = false,
+)
 class ConnectCommercialMailRequest(val organizationId: String, val host: String, val username: String, val appPassword: String, val baseVersion: Long)
 data class DisconnectCommercialMailRequest(val organizationId: String, val baseVersion: Long)
 
@@ -21,6 +29,7 @@ data class DisconnectCommercialMailRequest(val organizationId: String, val baseV
 class CommercialMailConnection(
     private val jdbc: JdbcTemplate,
     private val access: CommercialAccess,
+    private val deploymentSmtp: CommercialDeploymentSmtp,
     @Value("\${hiltech.commercial.mail-encryption-key:}") private val encodedKey: String,
     @Value("\${hiltech.commercial.smtp-allowed-hosts:smtp.gmail.com,smtp.office365.com}") private val configuredHosts: String,
 ) {
@@ -47,7 +56,15 @@ class CommercialMailConnection(
     fun status(company: UUID, actor: UUID): CommercialMailConnectionStatus {
         access.require(actor,company,"SALES_RELEASE")
         val row = record(company)
-        return CommercialMailConnectionStatus(row != null,key() != null,hosts,row?.get("host") as? String,row?.get("username") as? String,(row?.get("version") as? Number)?.toLong() ?: 0)
+        return CommercialMailConnectionStatus(
+            configured = row != null,
+            setupAvailable = encryptionAvailable(),
+            allowedHosts = hosts,
+            host = row?.get("host") as? String,
+            username = row?.get("username") as? String,
+            version = (row?.get("version") as? Number)?.toLong() ?: 0,
+            deploymentFallbackAvailable = deploymentSmtp.forSending(company) != null,
+        )
     }
     private fun sender(host: String, username: String, password: String): JavaMailSenderImpl {
         if (host !in hosts) throw commercialError("MAIL_HOST_NOT_ALLOWED","SMTP host is not permitted.",HttpStatus.BAD_REQUEST)

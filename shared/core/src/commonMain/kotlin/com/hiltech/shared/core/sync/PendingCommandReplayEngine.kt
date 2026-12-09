@@ -120,7 +120,7 @@ class PendingCommandReplayEngine(
         var dependencyBlocked = 0
 
         for (command in candidates) {
-            if (!dependenciesApplied(command.operationId)) {
+            if (!dependenciesApplied(command)) {
                 dependencyBlocked += 1
                 continue
             }
@@ -205,11 +205,7 @@ class PendingCommandReplayEngine(
                             ),
                         )
 
-                        database.pendingCommandDependencyDao().blockDirectDependents(
-                            operationId = command.operationId,
-                            resultCode = "BLOCKED_BY_CONFLICT",
-                            updatedAtEpochMs = appliedAt,
-                        )
+                        blockDependents(command, DependencyFailure.CONFLICT, appliedAt)
                         conflicts += 1
                     }
 
@@ -225,6 +221,7 @@ class PendingCommandReplayEngine(
                             lastCorrelationId = result.correlationId,
                             updatedAtEpochMs = appliedAt,
                         )
+                        blockDependents(command, DependencyFailure.REJECTED, appliedAt)
                         terminal += 1
                     }
                 }
@@ -242,10 +239,71 @@ class PendingCommandReplayEngine(
         )
     }
 
-    private suspend fun dependenciesApplied(operationId: String): Boolean {
-        val dependencyIds = database.pendingCommandDependencyDao().listDependencies(operationId)
-        return dependencyIds.all { dependencyId ->
-            database.pendingCommandDao().get(dependencyId)?.state == PendingCommandStates.APPLIED
+    private suspend fun dependenciesApplied(command: PendingCommandEntity): Boolean {
+        val edges = database.pendingCommandDependencyDao()
+        val direct = edges.listDependencies(command.operationId)
+        if (direct.isEmpty()) return true
+
+        return database.withWriteTransaction {
+            val seen = mutableSetOf(command.operationId)
+            val remaining = ArrayDeque(direct)
+            var waiting = command.operationId in direct
+            while (remaining.isNotEmpty()) {
+                val id = remaining.removeFirst()
+                if (!seen.add(id)) continue
+
+                val state = scopedCommand(command, id)?.state
+                val failure = when (state) {
+                    PendingCommandStates.CONFLICT, PendingCommandStates.BLOCKED_BY_CONFLICT ->
+                        DependencyFailure.CONFLICT
+                    PendingCommandStates.FAILED_TERMINAL, PendingCommandStates.CANCELLED_LOCAL ->
+                        DependencyFailure.REJECTED
+                    null -> DependencyFailure.UNAVAILABLE
+                    else -> null
+                }
+                if (failure != null) {
+                    val now = clock.nowEpochMs()
+                    markDependencyFailure(command.operationId, failure, now)
+                    blockDependents(command, failure, now)
+                    return@withWriteTransaction false
+                }
+                if (state != PendingCommandStates.APPLIED) {
+                    waiting = true
+                    remaining.addAll(edges.listDependencies(id))
+                }
+            }
+            !waiting
         }
+    }
+
+    private suspend fun blockDependents(
+        command: PendingCommandEntity,
+        failure: DependencyFailure,
+        now: Long,
+    ) {
+        val edges = database.pendingCommandDependencyDao()
+        val remaining = ArrayDeque(edges.listDirectDependents(command.operationId))
+        val seen = mutableSetOf(command.operationId)
+        while (remaining.isNotEmpty()) {
+            val id = remaining.removeFirst()
+            if (!seen.add(id) || scopedCommand(command, id) == null) continue
+            if (markDependencyFailure(id, failure, now) != 0) {
+                remaining.addAll(edges.listDirectDependents(id))
+            }
+        }
+    }
+
+    private suspend fun scopedCommand(command: PendingCommandEntity, id: String): PendingCommandEntity? =
+        database.pendingCommandDao().get(id)?.takeIf {
+            it.actorUserIdentityId == command.actorUserIdentityId && it.deviceId == command.deviceId
+        }
+
+    private suspend fun markDependencyFailure(id: String, failure: DependencyFailure, now: Long): Int =
+        database.pendingCommandDao().markDependencyFailure(id, failure.state, failure.nameOnDisk, now)
+
+    private enum class DependencyFailure(val state: String, val nameOnDisk: String) {
+        CONFLICT(PendingCommandStates.BLOCKED_BY_CONFLICT, "BLOCKED_BY_CONFLICT"),
+        REJECTED(PendingCommandStates.FAILED_TERMINAL, "DEPENDENCY_REJECTED"),
+        UNAVAILABLE(PendingCommandStates.FAILED_TERMINAL, "DEPENDENCY_UNAVAILABLE"),
     }
 }

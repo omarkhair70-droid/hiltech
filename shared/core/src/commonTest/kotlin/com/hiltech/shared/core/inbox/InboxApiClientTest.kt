@@ -11,8 +11,44 @@ import io.ktor.http.headersOf
 import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+import com.hiltech.shared.core.service.ContractSlaTargetDto
 
 class InboxApiClientTest {
+    @Test
+    fun slaAcknowledgementRequiresTheExactOpenEscalation() {
+        val itemId = "11111111-1111-4111-8111-111111111111"
+        val eventId = "22222222-2222-4222-8222-222222222222"
+        val at = "2026-11-30T10:00:00Z"
+        val item = InboxItemDto(itemId, SLA_ESCALATION_SOURCE, eventId, 2, "ACKNOWLEDGE_SLA", "ACTION_REQUIRED",
+            "OPEN", false, true, "SLA_RESPONSE_ESCALATED", createdAt = at, updatedAt = at)
+        val target = ContractSlaTargetDto("OVERDUE", at)
+        val escalation = InboxSlaEscalationDto(eventId, itemId, "Project", itemId, "Request", "RESPONSE_ESCALATED",
+            at, null, 2, target, target, true)
+        assertTrue(escalation.matches(item))
+        assertTrue(escalation.copy(automaticDeadline = "2026-11-30T09:30:00Z").matches(item))
+        assertFalse(escalation.copy(escalationId = itemId).matches(item))
+        assertFalse(escalation.copy(latestVersion = 1).matches(item))
+        assertFalse(escalation.matches(item.copy(actionKey = "DECIDE_APPROVAL")))
+        assertFalse(escalation.matches(item.copy(actionable = false, state = "RESOLVED")))
+        assertTrue(escalation.copy(acknowledgedAt = at, latestVersion = 3, canAcknowledge = false).matches(item))
+    }
+
+    @Test
+    fun executiveLinkCanOnlyOpenItsExactAssignedApprovalItem() {
+        val inboxId = "11111111-1111-4111-8111-111111111111"
+        val approvalId = "22222222-2222-4222-8222-222222222222"
+        val link = InboxApprovalLink(inboxId, approvalId)
+        val item = InboxItemDto(inboxId, "APPROVAL_REQUEST", approvalId, 1, "DECIDE_APPROVAL", "ACTION_REQUIRED",
+            "OPEN", false, true, "APPROVAL_DECISION_REQUIRED", createdAt = "2026-11-30T10:00:00Z", updatedAt = "2026-11-30T10:00:00Z")
+        assertTrue(inboxApprovalLinkMatches(item, link))
+        assertFalse(inboxApprovalLinkMatches(item.copy(inboxItemId = approvalId), link))
+        assertFalse(inboxApprovalLinkMatches(item.copy(sourceId = inboxId), link))
+        assertFalse(inboxApprovalLinkMatches(item.copy(sourceType = "WORK_ORDER"), link))
+        assertFalse(inboxApprovalLinkMatches(item.copy(actionKey = "VIEW_ONLY"), link))
+    }
+
     @Test
     fun sharedClientCoversWorkQueueInboxAndReadState() =
         runBlocking {

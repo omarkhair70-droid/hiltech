@@ -1,5 +1,6 @@
 package com.hiltech.server.identity
 
+import com.hiltech.server.security.JdbcRoleTeamAuthorizationProjectionBridge
 import jakarta.annotation.PreDestroy
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -44,6 +45,7 @@ enum class IdentityProvisioningDeliveryMode {
 }
 
 enum class IdentityProvisioningDeliveryState {
+    PENDING,
     SENT,
     READY,
     NOT_CONFIGURED,
@@ -172,6 +174,7 @@ internal class JdbcEmployeeIdentityProvisioning(
     private val provider:
         ObjectProvider<KeycloakIdentityAdminPort>,
     private val clock: Clock,
+    private val roleTeamProjection: JdbcRoleTeamAuthorizationProjectionBridge,
 ) : EmployeeIdentityProvisioningPort {
     private val transaction =
         TransactionTemplate(
@@ -538,6 +541,9 @@ internal class JdbcEmployeeIdentityProvisioning(
         invitationId: UUID,
         personId: UUID,
     ) {
+        val membershipId = UUID.nameUUIDFromBytes(
+            ("identity-membership:" + invitationId).toByteArray(StandardCharsets.UTF_8),
+        )
         val identityUpdated =
             jdbc.update(
                 """
@@ -590,7 +596,7 @@ internal class JdbcEmployeeIdentityProvisioning(
                 """.trimIndent(),
                 organizationId,
                 userIdentityId,
-                UUID.nameUUIDFromBytes(("identity-membership:" + invitationId).toByteArray(StandardCharsets.UTF_8)),
+                membershipId,
                 clock.instant().atOffset(ZoneOffset.UTC),
                 clock.instant().atOffset(ZoneOffset.UTC),
             )
@@ -603,6 +609,7 @@ internal class JdbcEmployeeIdentityProvisioning(
                     "Local organization membership could not be activated.",
             )
         }
+        roleTeamProjection.syncOrganizationMembership(membershipId, clock.instant())
     }
 
     private data class ExistingIdentity(

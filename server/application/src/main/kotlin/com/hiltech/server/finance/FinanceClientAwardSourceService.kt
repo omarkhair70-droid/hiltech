@@ -50,6 +50,10 @@ data class FinanceClientAwardSourceRow(
     val amountDueOrOverdueKnown: Boolean = false,
     val cashCollected: Boolean = false,
     val cashReconciled: Boolean = false,
+    val contractCode: String? = null,
+    val projectCode: String? = null,
+    val projectName: String? = null,
+    val customerName: String? = null,
 )
 
 data class FinanceClientAwardSourcePage(
@@ -120,8 +124,13 @@ class FinanceClientAwardSourceService @org.springframework.beans.factory.annotat
                 s.client_organization_id,s.quote_version_id,
                 s.quote_revision,s.quote_record_version,
                 s.contract_id,s.client_po_id,s.total_price,
-                s.currency,s.payment_terms
+                s.currency,s.payment_terms,c.contract_code,p.project_code,p.name AS project_name,
+                customer.display_name AS customer_name
             FROM public.commercial_finance_award_source s
+            LEFT JOIN public.commercial_contract c ON c.id=s.contract_id AND c.organization_id=s.organization_id
+                AND c.opportunity_id=s.opportunity_id
+            LEFT JOIN public.project p ON p.id=s.project_id AND p.organization_id=s.organization_id
+            LEFT JOIN public.organization customer ON customer.id=s.client_organization_id
             WHERE $where
             ORDER BY s.opportunity_id
             LIMIT 101
@@ -169,6 +178,10 @@ class FinanceClientAwardSourceService @org.springframework.beans.factory.annotat
                 currency = currency,
                 paymentTerms = paymentTerms,
                 sourceFingerprintSha256 = sha,
+                contractCode = rs.getString("contract_code"),
+                projectCode = rs.getString("project_code"),
+                projectName = rs.getString("project_name"),
+                customerName = rs.getString("customer_name"),
             )
         }
         return if (opportunityId == null) {

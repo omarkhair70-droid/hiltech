@@ -1,0 +1,161 @@
+name: hiltech-development
+
+x-runtime: &runtime
+  restart: unless-stopped
+  security_opt: [no-new-privileges:true]
+
+services:
+  postgres:
+    <<: *runtime
+    image: postgres:18.6
+    mem_limit: 384m
+    cpus: 0.5
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_DB: postgres
+      POSTGRES_PASSWORD: ${HILTECH_PG_ADMIN_PASSWORD:?Set the isolated PostgreSQL admin secret}
+      HILTECH_APP_DB_PASSWORD: ${HILTECH_APP_DB_PASSWORD:?Set the isolated application DB secret}
+      HILTECH_KEYCLOAK_DB_PASSWORD: ${HILTECH_KEYCLOAK_DB_PASSWORD:?Set the isolated Keycloak DB secret}
+      HILTECH_OPENFGA_DB_PASSWORD: ${HILTECH_OPENFGA_DB_PASSWORD:?Set the isolated OpenFGA DB secret}
+    volumes:
+      - pg_data:/var/lib/postgresql
+      - ../staging/postgres-init.sh:/docker-entrypoint-initdb.d/20-hiltech-databases.sh:ro
+    healthcheck:
+      test: [CMD-SHELL, 'pg_isready -U postgres -d postgres']
+      interval: 5s
+      timeout: 3s
+      retries: 24
+    networks:
+      private:
+        aliases: [hiltech-development-db]
+
+  keycloak:
+    <<: *runtime
+    image: quay.io/keycloak/keycloak:26.7.4
+    mem_limit: 768m
+    cpus: 0.65
+    command: [start, --import-realm]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      KC_DB: postgres
+      KC_DB_URL: jdbc:postgresql://hiltech-development-db:5432/hiltech_keycloak
+      KC_DB_USERNAME: hiltech_keycloak
+      KC_DB_PASSWORD: ${HILTECH_KEYCLOAK_DB_PASSWORD:?Set the isolated Keycloak DB secret}
+      KC_DB_POOL_MAX_SIZE: "12"
+      KC_BOOTSTRAP_ADMIN_USERNAME: ${HILTECH_KC_BOOTSTRAP_ADMIN_USERNAME:?Set the dev bootstrap administrator}
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${HILTECH_KC_BOOTSTRAP_ADMIN_PASSWORD:?Set the dev bootstrap secret}
+      KC_HTTP_ENABLED: "true"
+      KC_PROXY_HEADERS: xforwarded
+      KC_HOSTNAME: https://${HILTECH_DEV_AUTH_HOST:?Set the development identity hostname}
+      KC_HOSTNAME_STRICT: "true"
+      KC_HOSTNAME_BACKCHANNEL_DYNAMIC: "true"
+      KC_HEALTH_ENABLED: "true"
+      KC_METRICS_ENABLED: "false"
+    volumes:
+      - ${HILTECH_DEV_REALM_FILE:?Set the generated dev realm file}:/opt/keycloak/data/import/hiltech-dev-realm.json:ro
+    ports:
+      - "127.0.0.1:18081:8080"
+    labels:
+      traefik.enable: "true"
+      traefik.docker.network: coolify
+      traefik.http.routers.hiltech-development-identity.rule: 'Host(`${HILTECH_DEV_AUTH_HOST}`) && (PathPrefix(`/realms/hiltech-dev/`) || PathPrefix(`/resources/`))'
+      traefik.http.routers.hiltech-development-identity.entrypoints: https
+      traefik.http.routers.hiltech-development-identity.tls.certresolver: letsencrypt
+      traefik.http.services.hiltech-development-identity.loadbalancer.server.port: "8080"
+    networks:
+      private:
+        aliases: [hiltech-development-idp]
+      proxy:
+
+  openfga-migrate:
+    image: openfga/openfga:v1.20.0
+    restart: "no"
+    mem_limit: 128m
+    depends_on:
+      postgres:
+        condition: service_healthy
+    command: [migrate]
+    environment:
+      OPENFGA_DATASTORE_ENGINE: postgres
+      OPENFGA_DATASTORE_URI: ${HILTECH_OPENFGA_DATABASE_URI:?Set the isolated OpenFGA DB URI}
+    networks: [private]
+
+  openfga:
+    <<: *runtime
+    image: openfga/openfga:v1.20.0
+    mem_limit: 192m
+    cpus: 0.25
+    command: [run]
+    depends_on:
+      openfga-migrate:
+        condition: service_completed_successfully
+    environment:
+      OPENFGA_DATASTORE_ENGINE: postgres
+      OPENFGA_DATASTORE_URI: ${HILTECH_OPENFGA_DATABASE_URI:?Set the isolated OpenFGA DB URI}
+      OPENFGA_PLAYGROUND_ENABLED: "false"
+      OPENFGA_AUTHN_METHOD: preshared
+      OPENFGA_AUTHN_PRESHARED_KEYS: ${HILTECH_FGA_PRESHARED_KEY:?Set the isolated OpenFGA API key}
+    networks:
+      private:
+        aliases: [hiltech-development-fga]
+
+  hiltech-api:
+    <<: *runtime
+    image: hiltech-development-api:${HILTECH_DEV_SOURCE_SHA:-pending}
+    pull_policy: never
+    profiles: [api]
+    init: true
+    mem_limit: 896m
+    cpus: 0.75
+    depends_on:
+      postgres:
+        condition: service_healthy
+      keycloak:
+        condition: service_started
+      openfga:
+        condition: service_started
+    environment:
+      HILTECH_SERVER_PORT: "8080"
+      HILTECH_DB_URL: jdbc:postgresql://hiltech-development-db:5432/hiltech
+      HILTECH_DB_USER: hiltech_app
+      HILTECH_DB_PASSWORD: ${HILTECH_APP_DB_PASSWORD:?Set the isolated application DB secret}
+      HILTECH_OIDC_ENABLED: "true"
+      HILTECH_OIDC_ISSUER_URI: https://${HILTECH_DEV_AUTH_HOST}/realms/hiltech-dev
+      HILTECH_OIDC_AUDIENCE: hiltech-native
+      HILTECH_KEYCLOAK_PROVISIONING_ENABLED: "true"
+      HILTECH_KEYCLOAK_ADMIN_BASE_URI: http://hiltech-development-idp:8080
+      HILTECH_KEYCLOAK_ADMIN_CLIENT_ID: hiltech-dev-provisioning
+      HILTECH_KEYCLOAK_ADMIN_CLIENT_SECRET: ${HILTECH_KEYCLOAK_ADMIN_CLIENT_SECRET:?Set the dev provisioning secret}
+      HILTECH_FGA_ENABLED: "true"
+      HILTECH_FGA_API_URL: http://hiltech-development-fga:8080
+      HILTECH_FGA_AUTHN_METHOD: preshared
+      HILTECH_FGA_PRESHARED_KEY: ${HILTECH_FGA_PRESHARED_KEY:?Set the isolated OpenFGA API key}
+      HILTECH_FGA_STORE_ID: ${HILTECH_FGA_STORE_ID:-}
+      HILTECH_FGA_MODEL_ID: ${HILTECH_FGA_MODEL_ID:-}
+      HILTECH_ACTIVITY_CURSOR_SIGNING_KEY: ${HILTECH_ACTIVITY_CURSOR_SIGNING_KEY:?Set the dev activity signing key}
+      HILTECH_APPROVAL_CURSOR_SIGNING_KEY: ${HILTECH_APPROVAL_CURSOR_SIGNING_KEY:?Set the dev approval signing key}
+      HILTECH_INBOX_CURSOR_SIGNING_KEY: ${HILTECH_INBOX_CURSOR_SIGNING_KEY:?Set the dev inbox signing key}
+      HILTECH_COMMERCIAL_OAUTH_PUBLIC_BASE: https://${HILTECH_DEV_API_HOST}
+      HILTECH_COMMERCIAL_OAUTH_GOOGLE_CLIENT_ID: ${HILTECH_COMMERCIAL_OAUTH_GOOGLE_CLIENT_ID:-}
+      HILTECH_COMMERCIAL_OAUTH_GOOGLE_CLIENT_SECRET: ${HILTECH_COMMERCIAL_OAUTH_GOOGLE_CLIENT_SECRET:-}
+      HILTECH_COMMERCIAL_MAIL_ENCRYPTION_KEY: ${HILTECH_COMMERCIAL_MAIL_ENCRYPTION_KEY:-}
+    labels:
+      traefik.enable: "true"
+      traefik.docker.network: coolify
+      traefik.http.routers.hiltech-development-api.rule: 'Host(`${HILTECH_DEV_API_HOST:?Set the development API hostname}`)'
+      traefik.http.routers.hiltech-development-api.entrypoints: https
+      traefik.http.routers.hiltech-development-api.tls.certresolver: letsencrypt
+      traefik.http.services.hiltech-development-api.loadbalancer.server.port: "8080"
+    networks: [private, proxy]
+
+volumes:
+  pg_data:
+
+networks:
+  private:
+    internal: true
+  proxy:
+    external: true
+    name: coolify

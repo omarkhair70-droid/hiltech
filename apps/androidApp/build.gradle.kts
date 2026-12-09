@@ -7,6 +7,9 @@ val hiltechOidcIssuerUri = providers.gradleProperty("hiltech.oidcIssuerUri")
     .getOrElse("")
 val hiltechOidcClientId = providers.gradleProperty("hiltech.oidcClientId")
     .getOrElse("hiltech-native")
+val developmentPackage = providers.gradleProperty("hiltech.developmentPackage")
+    .map(String::toBooleanStrict)
+    .getOrElse(false)
 
 plugins {
     id("com.hiltech.base")
@@ -22,8 +25,11 @@ android {
         applicationId = "com.hiltech.android"
         minSdk = libs.versions.androidMinSdk.get().toInt()
         targetSdk = libs.versions.androidTargetSdk.get().toInt()
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = providers.gradleProperty("hiltech.releaseVersionCode").map { it.toInt() }.getOrElse(1)
+        versionName = providers.gradleProperty("hiltech.releaseVersion").getOrElse("0.1.0")
+        manifestPlaceholders["hiltechAppName"] = "HILTECH"
+        manifestPlaceholders["hiltechRedirectScheme"] = "com.hiltech.app"
+        buildConfigField("String", "HILTECH_REDIRECT_SCHEME", "\"com.hiltech.app\"")
         buildConfigField(
             "String",
             "HILTECH_API_BASE_URL",
@@ -40,6 +46,20 @@ android {
             hiltechOidcClientId.asBuildConfigString(),
         )
 
+    }
+
+    buildTypes {
+        if (developmentPackage) {
+            require(hiltechApiBaseUrl.startsWith("https://") && hiltechOidcIssuerUri.startsWith("https://")) {
+                "The remote development APK requires HTTPS API and OIDC endpoints."
+            }
+            debug {
+                applicationIdSuffix = ".development"
+                manifestPlaceholders["hiltechAppName"] = "HILTECH Development"
+                manifestPlaceholders["hiltechRedirectScheme"] = "com.hiltech.app.development"
+                buildConfigField("String", "HILTECH_REDIRECT_SCHEME", "\"com.hiltech.app.development\"")
+            }
+        }
     }
 
     buildFeatures {

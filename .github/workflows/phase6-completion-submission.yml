@@ -26,7 +26,7 @@ jobs:
     timeout-minutes: 55
     services:
       postgres:
-        image: postgres:16
+        image: postgres:18.6
         env:
           POSTGRES_DB: hiltech
           POSTGRES_USER: hiltech
@@ -73,11 +73,9 @@ jobs:
             --tests com.hiltech.shared.core.field.FieldEngineeringTestOfflineQueueTest \
             --no-configuration-cache --console=plain
 
-      - name: Compile Android with field and engineering features
+      - name: Compile Android field workspace
         run: |
           ./gradlew :apps:androidApp:compileDebugKotlin \
-            -Philtech.engineeringTestsEnabled=true \
-            -Philtech.assignedAssetLookupEnabled=true \
             --no-configuration-cache --console=plain
 
       - name: Create isolated PostgreSQL contract databases
@@ -89,7 +87,7 @@ jobs:
           CREATE DATABASE hiltech_completion_semantics;
           SQL
 
-      - name: Verify clean database migration through V0038
+      - name: Verify clean migration through current database schema
         env:
           HILTECH_DB_CONTRACT_TEST: "1"
           HILTECH_DB_URL: jdbc:postgresql://localhost:5432/hiltech_completion_migration
@@ -113,8 +111,9 @@ jobs:
             exit 1
           fi
 
-      - name: Verify disabled rollout and patch consistency
+      - name: Verify server availability and incident overrides
         run: |
-          grep -Fq 'enabled: ${HILTECH_FIELD_COMPLETION_ENABLED:false}' \
-            server/application/src/main/resources/application.yml
+          ./gradlew :server:application:test \
+            --tests com.hiltech.server.OperationsProfileTest \
+            --no-configuration-cache --console=plain
           git diff --check HEAD^ HEAD

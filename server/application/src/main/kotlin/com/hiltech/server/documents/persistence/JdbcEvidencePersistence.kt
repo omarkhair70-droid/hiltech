@@ -10,6 +10,8 @@ import com.hiltech.server.documents.SupplierInvoiceDocumentEvidenceReservationIn
 import com.hiltech.server.documents.PoReceivingDeliveryNoteEvidenceReservationInsert
 import com.hiltech.server.documents.FinanceBankStatementEvidenceReservationInsert
 import com.hiltech.server.documents.FinanceExpenseReceiptEvidenceReservationInsert
+import com.hiltech.server.documents.FinanceStocktakeValuationEvidenceReservationInsert
+import com.hiltech.server.documents.FinanceFinancingReceiptEvidenceReservationInsert
 import com.hiltech.server.documents.CommercialEvidenceReservationInsert
 import com.hiltech.server.documents.PrivateDocumentEvidenceReservationInsert
 import com.hiltech.server.documents.WorkOrderEvidencePolicySnapshot
@@ -559,6 +561,54 @@ class JdbcEvidencePersistence(
         createdAt = value.createdAt,
     )
 
+    override fun insertFinanceFinancingReceiptReservation(
+        value: FinanceFinancingReceiptEvidenceReservationInsert,
+    ) = insertRestrictedEvidenceReservation(
+        evidenceId = value.evidenceId,
+        uploadSessionId = value.uploadSessionId,
+        operationId = value.operationId,
+        objectKey = value.objectKey,
+        organizationId = value.organizationId,
+        targetType = "FINANCE_FINANCING_RECEIPT",
+        targetId = value.financingDraftId,
+        requirementKey = "FINANCE_FINANCING_RECEIPT_BINARY",
+        evidenceTypeCode = "FINANCE_FINANCING_RECEIPT",
+        contentType = value.contentType,
+        originalFileName = value.originalFileName,
+        sizeBytes = value.sizeBytes,
+        sha256 = value.sha256,
+        capturedAt = value.capturedAt,
+        clientOccurredAt = value.clientOccurredAt,
+        capturedByUserId = value.capturedByUserId,
+        securityScanClass = value.securityScanClass,
+        uploadExpiresAt = value.uploadExpiresAt,
+        createdAt = value.createdAt,
+    )
+
+    override fun insertFinanceStocktakeValuationReservation(
+        value: FinanceStocktakeValuationEvidenceReservationInsert,
+    ) = insertRestrictedEvidenceReservation(
+        evidenceId = value.evidenceId,
+        uploadSessionId = value.uploadSessionId,
+        operationId = value.operationId,
+        objectKey = value.objectKey,
+        organizationId = value.organizationId,
+        targetType = "FINANCE_STOCKTAKE_VALUATION",
+        targetId = value.adjustmentId,
+        requirementKey = "FINANCE_STOCKTAKE_VALUATION_BINARY",
+        evidenceTypeCode = "FINANCE_STOCKTAKE_VALUATION",
+        contentType = value.contentType,
+        originalFileName = value.originalFileName,
+        sizeBytes = value.sizeBytes,
+        sha256 = value.sha256,
+        capturedAt = value.capturedAt,
+        clientOccurredAt = value.clientOccurredAt,
+        capturedByUserId = value.capturedByUserId,
+        securityScanClass = value.securityScanClass,
+        uploadExpiresAt = value.uploadExpiresAt,
+        createdAt = value.createdAt,
+    )
+
     /** Fixed internal classification for sensitive HR and supplier documents. */
     private fun insertRestrictedEvidenceReservation(
         evidenceId: UUID,
@@ -585,7 +635,7 @@ class JdbcEvidencePersistence(
             "EMPLOYEE_DOCUMENT", "SUPPLIER_QUOTE_DOCUMENT", "SUPPLIER_INVOICE_DOCUMENT",
             "PO_RECEIVING_DELIVERY_NOTE", "SERVICE_QUOTE_DOCUMENT",
             "SERVICE_PURCHASE_DOCUMENT", "FINANCE_EXPENSE_RECEIPT",
-            "FINANCE_BANK_STATEMENT_INTAKE",
+            "FINANCE_BANK_STATEMENT_INTAKE", "FINANCE_FINANCING_RECEIPT", "FINANCE_STOCKTAKE_VALUATION",
         ))
         jdbc.update(
             """
@@ -644,6 +694,21 @@ class JdbcEvidencePersistence(
         require(value.targetType == "SUPPLIER_TECHNICAL_DOCUMENT" && value.evidenceTypeCode == "SUPPLIER_TECHNICAL_SOURCE")
         insertPrivateDocumentReservation(value)
     }
+
+    override fun insertFinanceArDocumentReservation(
+        value: PrivateDocumentEvidenceReservationInsert, sourceSha256: String,
+    ) {
+        require(com.hiltech.server.documents.FinanceArDocumentTarget.from(value.targetType) != null)
+        require(value.evidenceTypeCode == value.targetType && value.contentType == "application/pdf")
+        insertPrivateDocumentReservation(value)
+        jdbc.update("INSERT INTO finance_ar_document_source_binding(evidence_id,source_sha256) VALUES(?,?)",
+            value.evidenceId, sourceSha256)
+    }
+
+    override fun financeArDocumentSourceSha256(evidenceId: UUID): String? = jdbc.query(
+        "SELECT source_sha256 FROM finance_ar_document_source_binding WHERE evidence_id=?",
+        { row, _ -> row.getString(1) }, evidenceId,
+    ).singleOrNull()
 
     private fun insertPrivateDocumentReservation(value: PrivateDocumentEvidenceReservationInsert) {
         require(

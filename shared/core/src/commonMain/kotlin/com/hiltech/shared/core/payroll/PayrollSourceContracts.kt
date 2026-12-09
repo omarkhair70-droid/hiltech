@@ -13,6 +13,7 @@ data class PayrollCapabilitiesDto(
     val financeHandoffAvailable: Boolean = false,
     val financeStatusAvailable: Boolean = false,
     val runReviewConfigured: Boolean = false,
+    val finalPayAvailable: Boolean = false,
 )
 
 /** Explicit, reviewed period inputs. Empty source records require a positive no-input attestation. */

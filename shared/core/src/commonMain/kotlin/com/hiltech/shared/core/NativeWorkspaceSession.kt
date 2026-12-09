@@ -16,7 +16,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateMapOf
@@ -25,6 +27,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.unit.dp
 import com.hiltech.shared.core.design.hiltechRevealModifier
 import com.hiltech.shared.core.design.HiltechLanguage
@@ -52,6 +59,7 @@ internal fun uniqueNativeWorkspaces(workspaces: List<NativeOperationalWorkspace>
 
 internal class NativeWorkspaceSession {
     val availability = mutableStateMapOf<String, WorkspaceAvailability>()
+    val childBack = mutableStateOf<(() -> Unit)?>(null)
     var selectedId by mutableStateOf<String?>(null)
         private set
     var pendingId by mutableStateOf<String?>(null)
@@ -63,15 +71,21 @@ internal class NativeWorkspaceSession {
 
     fun open(id: String) {
         if (availability[id] != WorkspaceAvailability.AVAILABLE) return
+        childBack.value = null
         selectedId = null
         message = null
         pendingId = id
     }
 
     fun close() {
+        childBack.value = null
         pendingId = null
         selectedId = null
         message = null
+    }
+
+    fun back() {
+        childBack.value?.invoke() ?: close()
     }
 
     fun refresh() {
@@ -195,23 +209,32 @@ internal fun NativeWorkspaceDirectory(
 internal fun NativeWorkspacePane(
     workspace: NativeOperationalWorkspace,
     scope: String,
+    childBack: MutableState<(() -> Unit)?>,
     onExit: () -> Unit,
 ) {
     val colors = LocalHiltechOperationalColors.current
-    Column(Modifier.fillMaxSize()) {
+    Column(Modifier.fillMaxSize().onKeyEvent { event ->
+        val child = childBack.value
+        if (child != null && event.key == Key.Escape && event.type == KeyEventType.KeyDown) {
+            child()
+            true
+        } else false
+    }) {
         Surface(color = colors.surface, contentColor = colors.primaryText, modifier = Modifier.fillMaxWidth()) {
             Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = onExit) { Text(hiltechText("استكشف", "‹ Explore")) }
+                TextButton(onClick = { childBack.value?.invoke() ?: onExit() }) { Text(hiltechText("رجوع", "Back")) }
                 Text(nativeWorkspaceTitle(workspace, LocalHiltechLanguage.current), modifier = Modifier.weight(1f).padding(start = 8.dp),
                     style = MaterialTheme.typography.titleMedium)
             }
         }
         Box(Modifier.weight(1f).fillMaxWidth().then(hiltechRevealModifier(scope to workspace.id)).padding(horizontal = 12.dp)) {
             key(scope, workspace.id) {
-                if (workspace.hostOwnsScroll) {
-                    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) { workspace.content(onExit) }
-                } else {
-                    workspace.content(onExit)
+                CompositionLocalProvider(LocalWorkspaceBack provides childBack) {
+                    if (workspace.hostOwnsScroll) {
+                        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) { workspace.content(onExit) }
+                    } else {
+                        workspace.content(onExit)
+                    }
                 }
             }
         }
@@ -275,6 +298,7 @@ fun NativeOperationAreas(title: String, description: String, areas: List<NativeO
 }
 
 internal enum class NativeWorkspaceGroup(val ar: String, val en: String) {
+    Personal("شؤوني الشخصية", "Personal"),
     Management("الإدارة", "Management"),
     Finance("المالية والمحاسبة", "Finance & accounting"),
     Payroll("الرواتب", "Payroll"),
@@ -287,6 +311,7 @@ internal enum class NativeWorkspaceGroup(val ar: String, val en: String) {
 }
 
 internal fun nativeWorkspaceGroup(id: String): NativeWorkspaceGroup = when {
+    id == "my-payslips" -> NativeWorkspaceGroup.Personal
     id.startsWith("executive") || id == "company-administration" -> NativeWorkspaceGroup.Management
     id.startsWith("finance") -> NativeWorkspaceGroup.Finance
     id.contains("payroll") || id.contains("payslip") -> NativeWorkspaceGroup.Payroll
@@ -310,6 +335,8 @@ internal fun nativeWorkspaceTitle(workspace: NativeOperationalWorkspace, languag
         "project-planning" -> "المشاريع وخطط التنفيذ" to "Projects & delivery plans"
         "handover-read" -> "تسليم المشاريع" to "Project handover"
         "service-operations-read" -> "الدعم والصيانة" to "Support & maintenance"
+        "finance-accounting-desk" -> "الحسابات والدفتر" to "Accounts & ledger"
+        "finance-project-sources" -> "السجلات المالية للمشاريع" to "Project finance records"
         "finance-evidence-read" -> "المراجعة المالية" to "Financial review"
         "finance-bank-statement" -> "كشف البنك والتحصيلات" to "Bank statements & collections"
         "finance-invoice-read" -> "فواتير الموردين" to "Supplier invoices"

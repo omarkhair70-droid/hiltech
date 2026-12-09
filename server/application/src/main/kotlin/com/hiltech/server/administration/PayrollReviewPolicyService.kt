@@ -214,7 +214,7 @@ class DomainCompanyReviewCandidateAuthority @Autowired constructor(
     private val company: CompanyEmployeeReviewEligibilityPort? = null,
 ) : CompanyReviewCandidateAuthorityPort {
     override fun canReview(workflow: CompanyReviewWorkflow, actor: UUID, organizationId: UUID): Boolean = when (workflow) {
-        CompanyReviewWorkflow.PAYROLL_SOURCE -> payroll.canReview(actor, organizationId)
+        CompanyReviewWorkflow.PAYROLL_SOURCE, CompanyReviewWorkflow.PAYROLL_FINAL_PAY_SCOPE -> payroll.canReview(actor, organizationId)
         CompanyReviewWorkflow.PAYROLL_RUN -> payroll.canReview(actor, organizationId)
         CompanyReviewWorkflow.FINANCE_PAYROLL_RESULT -> finance.canReview(actor, organizationId)
         CompanyReviewWorkflow.PROCUREMENT_PO -> procurement?.isEligible(actor, organizationId) == true

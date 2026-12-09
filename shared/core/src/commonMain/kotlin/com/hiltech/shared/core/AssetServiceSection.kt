@@ -18,6 +18,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.hiltech.shared.core.design.hiltechText
 import com.hiltech.shared.core.warehouse.AssetServiceDetailDto
 import com.hiltech.shared.core.warehouse.AssetServiceQueueEntryDto
 import com.hiltech.shared.core.warehouse.SafeAssetAvailabilityDto
@@ -85,7 +86,7 @@ private fun AssetServiceQueueRow(
         info.calibrationDueAt?.let { Text("Calibration valid until $it") }
     }
     if (info.maintenanceStatus == "DUE") info.maintenanceDueAt?.let { Text("Maintenance due $it") }
-    info.reasons.map { availabilityReasonLabel(it.code) }.distinct().forEach { Text(it) }
+    info.reasons.map { it.code }.distinct().forEach { Text(availabilityReasonLabel(it)) }
 }
 
 @Composable
@@ -225,15 +226,16 @@ fun SafeAssetAvailability(state: SafeAssetAvailabilityDto) {
 
 private fun statusLabel(value: String) = value.lowercase().replace('_', ' ').replaceFirstChar { it.uppercase() }
 
-private fun availabilityReasonLabel(code: String): String = when (code) {
-    "ASSET_RETIRED" -> "Asset retired"
-    "CONDITION_UNFIT" -> "Asset condition is unfit"
-    "ASSET_TYPE_POLICY_UNAVAILABLE" -> "Asset type policy is unavailable"
-    "CALIBRATION_MISSING" -> "Required calibration is missing"
-    "CALIBRATION_EXPIRED" -> "Required calibration has expired"
-    "CALIBRATION_FAILED" -> "Latest calibration failed"
-    "ACTIVE_INCIDENT" -> "An active incident blocks availability"
-    "ASSET_IN_EMPLOYEE_CUSTODY" -> "Asset is in employee custody"
-    "STORAGE_CUSTODY_UNVERIFIED" -> "Current storage custody is unverified"
+@Composable
+internal fun availabilityReasonLabel(code: String): String = when (code) {
+    "ASSET_RETIRED" -> hiltechText("استُبعد الأصل من الخدمة", "Asset retired")
+    "CONDITION_UNFIT" -> hiltechText("حالة الأصل لا تسمح باستخدامه", "Asset condition is unfit")
+    "ASSET_TYPE_POLICY_UNAVAILABLE" -> hiltechText("سياسة نوع الأصل غير متاحة", "Asset type policy is unavailable")
+    "CALIBRATION_MISSING" -> hiltechText("شهادة المعايرة المطلوبة غير موجودة", "Required calibration is missing")
+    "CALIBRATION_EXPIRED" -> hiltechText("انتهت صلاحية المعايرة المطلوبة", "Required calibration has expired")
+    "CALIBRATION_FAILED" -> hiltechText("لم تنجح آخر معايرة", "Latest calibration failed")
+    "ACTIVE_INCIDENT" -> hiltechText("بلاغ مفتوح يمنع استخدام الأصل", "An active incident blocks availability")
+    "ASSET_IN_EMPLOYEE_CUSTODY" -> hiltechText("الأصل في عهدة موظف", "Asset is in employee custody")
+    "STORAGE_CUSTODY_UNVERIFIED" -> hiltechText("لم يتم التحقق من عهدة المخزن", "Current storage custody is unverified")
     else -> statusLabel(code)
 }

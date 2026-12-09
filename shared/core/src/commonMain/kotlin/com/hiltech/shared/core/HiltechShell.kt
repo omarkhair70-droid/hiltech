@@ -7,12 +7,16 @@ import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
@@ -36,6 +40,8 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.hiltech.shared.core.design.HiltechOperationalTheme
+import com.hiltech.shared.core.design.HiltechDateField
+import com.hiltech.shared.core.design.hiltechDateText
 import com.hiltech.shared.core.design.HiltechLanguage
 import com.hiltech.shared.core.design.HiltechLanguageProvider
 import com.hiltech.shared.core.design.HiltechLanguagePreference
@@ -55,6 +61,7 @@ import com.hiltech.shared.core.people.EmployeeDetailDto
 import com.hiltech.shared.core.people.OnboardingRequirementDto
 import com.hiltech.shared.core.people.OnboardingCaseDto
 import com.hiltech.shared.core.people.OffboardingCaseDto
+import com.hiltech.shared.core.people.offboardingLastWorkingDateAllowed
 import com.hiltech.shared.core.people.EmployeeDocumentListDto
 import com.hiltech.shared.core.people.CertificationListDto
 import com.hiltech.shared.core.people.EmployeeDirectoryDto
@@ -122,6 +129,7 @@ data class HiltechPeopleState(
     val selectedOffboarding:
         OffboardingCaseDto? = null,
     val errorMessage: String? = null,
+    val lastCreatedEmployeeId: String? = null,
 )
 
 @Composable
@@ -183,13 +191,7 @@ fun HiltechShell(
         ) -> Unit = {
             _, _, _, _ -> Unit
         },
-    onCreateEmployee:
-        (
-            displayName: String,
-            employeeCode: String,
-            startDate: String,
-            employmentTypeCode: String?,
-        ) -> Unit = { _, _, _, _ -> },
+    onCreateEmployee: (com.hiltech.shared.core.people.EmployeeCreationDraft) -> Unit = {},
     onRefreshWarehouse: () -> Unit = {},
     onStockAction: (StockAction) -> Unit = {},
     reservationPort: ReservationUiPort? = null,
@@ -300,6 +302,7 @@ fun HiltechShell(
     onCompactNavigationChanged: (canGoBack: Boolean, inWork: Boolean) -> Unit = { _, _ -> },
     peopleOffboardingAvailable: Boolean = true,
     inboxWorkspace: (@Composable () -> Unit)? = null,
+    employeeInitialAssignmentWorkspace: (@Composable (EmployeeDetailDto) -> Unit)? = null,
     employeeAccountWorkspace: (@Composable (EmployeeDetailDto) -> Unit)? = null,
     employeeOnboardingWorkspace: (@Composable (EmployeeDetailDto) -> Unit)? = null,
     desktopFindRequest: Int = 0,
@@ -327,7 +330,7 @@ fun HiltechShell(
             if (inboxWorkspace != null) add(ShellWorkspace.Inbox)
             if (compactNavigation || operationalWorkspaces.isNotEmpty()) add(ShellWorkspace.Explore)
             if (signedIn.projects != null) add(ShellWorkspace.Projects)
-            if (signedIn.people != null) add(ShellWorkspace.People)
+            if (nativePeopleDirectoryAvailable(signedIn.people)) add(ShellWorkspace.People)
             if (signedIn.warehouse != null || signedIn.assetLookup != null || warehouseOperatorAvailable) add(ShellWorkspace.Warehouse)
             if (desktopPurchasingAvailable) add(ShellWorkspace.Purchasing)
             add(ShellWorkspace.Account)
@@ -341,6 +344,17 @@ fun HiltechShell(
         val nativeSession = rememberNativeWorkspaceSession(nativeScope, nativeAuthority, nativeWorkspaces)
         val activeNative = nativeWorkspaces.firstOrNull { it.id == nativeSession.selectedId && nativeSession.availability[it.id] == WorkspaceAvailability.AVAILABLE }
         var requestedWorkspace by remember(shellScrollScope, nativeAuthority) { mutableStateOf(ShellWorkspace.Home) }
+        fun navigateShell(workspace: ShellWorkspace) {
+            if (workspace in destinations) {
+                nativeSession.close()
+                requestedWorkspace = workspace
+            }
+        }
+        fun openCurrentNativeWorkspace(id: String) {
+            if (nativeSession.pendingId == null && nativeSession.availability[id] == WorkspaceAvailability.AVAILABLE) {
+                nativeSession.open(id)
+            }
+        }
         var handledOperationalFocus by remember(shellScrollScope, nativeAuthority) { mutableStateOf<NativeWorkspaceOpenRequest?>(null) }
         val focusedAvailability = operationalFocusRequest?.workspaceId?.let { nativeSession.availability[it] }
         LaunchedEffect(shellScrollScope, nativeAuthority, operationalFocusRequest, focusedAvailability) {
@@ -416,7 +430,7 @@ fun HiltechShell(
         LaunchedEffect(compactBackRequest) {
             if (compactNavigation && compactBackRequest > 0) {
                 if (nativeSession.selectedId != null || nativeSession.pendingId != null) {
-                    nativeSession.close()
+                    nativeSession.back()
                     return@LaunchedEffect
                 }
                 requestedWorkspace = when (selectedWorkspace) {
@@ -446,7 +460,8 @@ fun HiltechShell(
                 }
             }
         }
-        val canFocusPeople = state is HiltechShellState.SignedIn && state.people != null
+        val canFocusPeople = state is HiltechShellState.SignedIn && state.people != null &&
+            (!useWorkspaceNavigation || ShellWorkspace.People in destinations)
         LaunchedEffect(shellScrollScope, peopleFocusRequest, canFocusPeople) {
             if (peopleFocusRequest > 0 && canFocusPeople) {
                 if (useWorkspaceNavigation) {
@@ -469,7 +484,7 @@ fun HiltechShell(
                 { finding = true }
             } else null,
             boundedContent = if (activeNative != null) {
-                { NativeWorkspacePane(activeNative, nativeScope, nativeSession::close) }
+                { NativeWorkspacePane(activeNative, nativeScope, nativeSession.childBack, nativeSession::close) }
             } else null,
         ) {
             Text(
@@ -539,13 +554,15 @@ fun HiltechShell(
                             HiltechPanel(Modifier.fillMaxWidth()) {
                                 Text("HILTECH / " + (primary?.organizationCode ?: "WORKSPACE"),
                                     color = colors.secondaryText, style = MaterialTheme.typography.labelMedium)
-                                Text(state.people?.ownProfile?.displayName?.let { hiltechText("أهلًا، ", "Welcome, ") + it }
+                                val profile = nativeOwnEmployeeProfile(state.people, state.identity.identityId, primary?.organizationId)
+                                Text(profile?.displayName?.let { hiltechText("أهلًا، ", "Welcome, ") + it }
                                     ?: (primary?.displayName ?: "HILTECH"), style = MaterialTheme.typography.headlineMedium)
                                 Text(hiltechText("مساحة عملك", "Your workspace"), style = MaterialTheme.typography.titleMedium)
-                                state.people?.ownWorkforceAssignment?.let { assignment ->
-                                    Text(assignment.roleLabel ?: assignment.roleCode, color = colors.secondaryText)
-                                }
-                                if (state.identity.teams.isNotEmpty()) Text(state.identity.teams.joinToString { it.name },
+                                state.people?.ownWorkforceAssignment?.takeIf {
+                                    profile != null && it.employeeId == profile.employeeId && it.organizationId == profile.organizationId
+                                }?.roleLabel?.takeIf { it.isNotBlank() }?.let { Text(it, color = colors.secondaryText) }
+                                val teams = state.identity.teams.filter { it.organizationId == primary?.organizationId }
+                                if (teams.isNotEmpty()) Text(teams.joinToString { it.name },
                                     color = colors.secondaryText, style = MaterialTheme.typography.bodySmall)
                             }
                             if (nativeSession.availability["executive-home"] == WorkspaceAvailability.AVAILABLE) {
@@ -553,21 +570,21 @@ fun HiltechShell(
                                     title = hiltechText("الشركة اليوم", "Company today"),
                                     detail = hiltechText("القرارات والمشروعات وإشارات التشغيل", "Decisions, projects and operational signals"),
                                     workspace = ShellWorkspace.Home,
-                                    onOpen = { requestedWorkspace = ShellWorkspace.Explore; nativeSession.open("executive-home") },
+                                    onOpen = { openCurrentNativeWorkspace("executive-home") },
                                 )
                             }
                             if (ShellWorkspace.Work in destinations) {
                                 HomeWorkspaceLink(
                                     title = hiltechText("شغلي اليوم", "My work today"),
-                                    detail = hiltechText("التكليفات المعروضة: ", "Visible assignments: ") + (state.field?.today?.size ?: 0),
+                                    detail = state.field?.let { homeFieldDetail(it) } ?: hiltechText("افتح تكليفاتك", "Open your assignments"),
                                     workspace = ShellWorkspace.Work,
-                                    onOpen = { requestedWorkspace = ShellWorkspace.Work },
+                                    onOpen = { navigateShell(ShellWorkspace.Work) },
                                 )
                             }
                             if (ShellWorkspace.Inbox in destinations) {
                                 HomeWorkspaceLink(hiltechText("الوارد والقرارات", "Inbox & decisions"),
                                     hiltechText("المراجعات والطلبات الموجهة إليك", "Reviews and requests assigned to you"),
-                                    ShellWorkspace.Inbox) { requestedWorkspace = ShellWorkspace.Inbox }
+                                    ShellWorkspace.Inbox) { navigateShell(ShellWorkspace.Inbox) }
                             }
                             val areas = destinations.filter { it in setOf(ShellWorkspace.Projects, ShellWorkspace.People, ShellWorkspace.Warehouse, ShellWorkspace.Purchasing) }
                             if (areas.isNotEmpty()) {
@@ -579,13 +596,22 @@ fun HiltechShell(
                                         ShellWorkspace.Warehouse -> hiltechText("الأصناف والمعدات والحركات", "Stock, equipment and movements")
                                         else -> hiltechText("طلبات التوريد والموردون", "Supply requests and suppliers")
                                     }
-                                    HomeWorkspaceLink(language.text(area.displayLabel, area.label), detail, area) { requestedWorkspace = area }
+                                    HomeWorkspaceLink(language.text(area.displayLabel, area.label), detail, area) { navigateShell(area) }
                                 }
                             }
+                            NativeHomeOperationalWorkspaces(nativeWorkspaces, nativeSession, ::openCurrentNativeWorkspace)
+                            if (ShellWorkspace.Account in destinations) {
+                                Text(hiltechText("شؤوني الشخصية", "Personal"), style = MaterialTheme.typography.titleLarge)
+                                HomeWorkspaceLink(hiltechText("ملفي وحسابي", "My profile & account"),
+                                    hiltechText("بيانات وظيفتي وحساب العمل", "Employment profile and work account"),
+                                    ShellWorkspace.Account) { navigateShell(ShellWorkspace.Account) }
+                                NativeHomePersonalWorkspaces(nativeWorkspaces, nativeSession, ::openCurrentNativeWorkspace)
+                            }
+                            NativeHomeRouteFeedback(nativeSession)
                             if (ShellWorkspace.Explore in destinations) HomeWorkspaceLink(
                                 hiltechText("استكشف الشركة", "Explore the company"),
-                                hiltechText("باقي المساحات المتاحة لحسابك", "Other workspaces available to your account"),
-                                ShellWorkspace.Explore) { requestedWorkspace = ShellWorkspace.Explore }
+                                hiltechText("كل المساحات وحالة الاتصال بالمصادر", "All workspaces and source availability"),
+                                ShellWorkspace.Explore) { navigateShell(ShellWorkspace.Explore) }
                         }
                     }
 
@@ -655,6 +681,24 @@ fun HiltechShell(
                         }
 
                     if (show(ShellWorkspace.Account)) {
+                        if (useWorkspaceNavigation) {
+                            val own = nativeOwnEmployeeProfile(state.people, state.identity.identityId, primary?.organizationId)
+                            if (own != null) {
+                                PersonalEmployeeProfilePanel(own, state.people?.ownWorkforceAssignment)
+                            } else {
+                                HiltechPanel(Modifier.fillMaxWidth()) {
+                                    Text(hiltechText("ملفي الشخصي", "My profile"), style = MaterialTheme.typography.titleMedium)
+                                    Text(if (state.people?.loading == true)
+                                        hiltechText("جارٍ تحميل ملفك…", "Loading your profile…")
+                                    else hiltechText("لم يتأكد ملف موظف مرتبط بحسابك بعد.", "A linked employee profile has not been confirmed."))
+                                }
+                            }
+                            androidx.compose.material3.TextButton(onClick = onRefreshPeople, enabled = state.people?.loading != true) {
+                                Text(hiltechText("تحديث الملف", "Refresh profile"))
+                            }
+                            NativeHomePersonalWorkspaces(nativeWorkspaces, nativeSession, ::openCurrentNativeWorkspace)
+                            NativeHomeRouteFeedback(nativeSession)
+                        }
                         HiltechLanguagePreference(language, onLanguageChange)
                         Text(
                             hiltechText("حسابي والأجهزة", "Me / Sessions"),
@@ -785,8 +829,10 @@ fun HiltechShell(
                             onCreateEmployee =
                                 onCreateEmployee,
                             offboardingAvailable = peopleOffboardingAvailable,
+                            initialAssignmentWorkspace = employeeInitialAssignmentWorkspace,
                             accountWorkspace = employeeAccountWorkspace,
                             onboardingWorkspace = employeeOnboardingWorkspace,
+                            showOwnProfile = !useWorkspaceNavigation,
                             relatedProjects = state.projects?.list?.items.orEmpty().filter { it.organizationId == primary?.organizationId },
                             openRelatedProject = if (useWorkspaceNavigation && ShellWorkspace.Projects in destinations) { projectId ->
                                 nativeSession.close()
@@ -1349,16 +1395,12 @@ private fun PeopleSection(
             baseEmployeeVersion: Long,
             baseEmploymentVersion: Long,
         ) -> Unit,
-    onCreateEmployee:
-        (
-            displayName: String,
-            employeeCode: String,
-            startDate: String,
-            employmentTypeCode: String?,
-        ) -> Unit,
+    onCreateEmployee: (com.hiltech.shared.core.people.EmployeeCreationDraft) -> Unit,
     offboardingAvailable: Boolean,
+    initialAssignmentWorkspace: (@Composable (EmployeeDetailDto) -> Unit)?,
     accountWorkspace: (@Composable (EmployeeDetailDto) -> Unit)?,
     onboardingWorkspace: (@Composable (EmployeeDetailDto) -> Unit)?,
+    showOwnProfile: Boolean = true,
     relatedProjects: List<com.hiltech.shared.core.projects.ProjectSummaryDto> = emptyList(),
     openRelatedProject: ((String) -> Unit)? = null,
 ) {
@@ -1369,6 +1411,13 @@ private fun PeopleSection(
     val employee = state.selectedEmployee
     var showDetail by remember(employee?.employeeId) { mutableStateOf(employee != null) }
     var tab by remember(employee?.employeeId) { mutableStateOf(PeopleWorkspaceTab.Profile) }
+    LaunchedEffect(state.lastCreatedEmployeeId, employee?.employeeId) {
+        if (employee != null && state.lastCreatedEmployeeId == employee.employeeId) {
+            creating = false
+            showDetail = true
+            tab = if (initialAssignmentWorkspace != null) PeopleWorkspaceTab.Assignment else PeopleWorkspaceTab.Profile
+        }
+    }
 
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
@@ -1405,7 +1454,8 @@ private fun PeopleSection(
                             }
                         }
                         if (creating && directory.canManagePeople) HiltechPanel(Modifier.fillMaxWidth()) {
-                            PeopleCreateForm(onCreateEmployee = onCreateEmployee, canSubmit = !state.loading)
+                            PeopleCreateForm(onCreateEmployee = onCreateEmployee, canSubmit = !state.loading,
+                                employmentTypes = com.hiltech.shared.core.people.observedEmploymentTypes(directory))
                         }
                         OutlinedTextField(value = query, onValueChange = { query = it }, modifier = Modifier.fillMaxWidth(),
                             label = { Text(hiltechText("الاسم أو كود الموظف", "Employee name or code")) }, singleLine = true)
@@ -1479,6 +1529,10 @@ private fun PeopleSection(
                                 it.teamName?.let { name -> Text(name, color = colors.secondaryText) }
                             }
                         }
+                        if (state.lastCreatedEmployeeId == employee.employeeId) {
+                            Text(hiltechText("تم حفظ سجل الموظف. أكمل التعيين ثم حساب العمل.", "Employee record saved. Continue with assignment and work account."),
+                                style = MaterialTheme.typography.bodyMedium)
+                        }
                         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                             horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             PeopleWorkspaceTab.entries.filter {
@@ -1527,7 +1581,10 @@ private fun PeopleSection(
                                 if (assignment != null) WorkforceAssignmentChangeSection(employee = employee, current = assignment,
                                     structure = state.workforceStructure, history = state.selectedWorkforceHistory,
                                     onChange = onChangeWorkforceAssignment)
+                                else if (!state.loading && initialAssignmentWorkspace != null &&
+                                    employee.employeeState in setOf("ACTIVE", "PREBOARDING")) initialAssignmentWorkspace(employee)
                                 else Text(hiltechText("لم تتوفر بيانات التعيين الحالي.", "Current assignment data is unavailable."))
+                                if (!state.loading && accountWorkspace != null) TextButtonForEmployeeAccount { tab = PeopleWorkspaceTab.Account }
                             }
                             // A refresh of this employee must not discard a one-time account handoff.
                             // The host clears the selection when changing employees; the workspace
@@ -1560,21 +1617,36 @@ private fun PeopleSection(
             }
         }
 
-        state.ownProfile?.let { own ->
-            HiltechPanel(Modifier.fillMaxWidth()) {
-                Text(hiltechText("ملفي الشخصي", "My profile"), style = MaterialTheme.typography.titleMedium)
-                Text(own.displayName, style = MaterialTheme.typography.titleLarge)
-                Text(own.employeeCode, color = colors.secondaryText)
-                HiltechStateTag(employeeStateLabel(own.employeeState), HiltechStateTone.NEUTRAL)
-                own.employmentTypeCode?.let { Text(it) }
-                state.ownWorkforceAssignment?.let { assignment ->
-                    com.hiltech.shared.core.design.HiltechKeyValue(hiltechText("المسؤولية", "Responsibility"), assignment.roleLabel ?: assignment.roleCode)
-                    assignment.teamName?.let { com.hiltech.shared.core.design.HiltechKeyValue(hiltechText("الفريق", "Team"), it) }
-                    assignment.reportsToDisplayName?.let { com.hiltech.shared.core.design.HiltechKeyValue(hiltechText("المسؤول المباشر", "Reports to"), it) }
-                    Text(assignment.effectiveFrom, style = MaterialTheme.typography.labelSmall, color = colors.secondaryText)
-                }
-            }
+        if (showOwnProfile) state.ownProfile?.let { own ->
+            PersonalEmployeeProfilePanel(own, state.ownWorkforceAssignment)
         }
+    }
+}
+
+@Composable
+private fun PersonalEmployeeProfilePanel(own: EmployeeDetailDto, assignment: WorkforceAssignmentDto?) {
+    val colors = com.hiltech.shared.core.design.LocalHiltechOperationalColors.current
+    HiltechPanel(Modifier.fillMaxWidth()) {
+        Text(hiltechText("ملفي الشخصي", "My profile"), style = MaterialTheme.typography.titleMedium)
+        Text(own.displayName, style = MaterialTheme.typography.titleLarge)
+        Text(own.employeeCode, color = colors.secondaryText)
+        HiltechStateTag(employeeStateLabel(own.employeeState), HiltechStateTone.NEUTRAL)
+        own.employmentTypeCode?.let { Text(it) }
+        assignment?.takeIf { it.employeeId == own.employeeId && it.organizationId == own.organizationId }?.let { current ->
+            current.roleLabel?.takeIf { it.isNotBlank() }?.let {
+                com.hiltech.shared.core.design.HiltechKeyValue(hiltechText("التعيين الوظيفي", "Workforce assignment"), it)
+            }
+            current.teamName?.let { com.hiltech.shared.core.design.HiltechKeyValue(hiltechText("الفريق", "Team"), it) }
+            current.reportsToDisplayName?.let { com.hiltech.shared.core.design.HiltechKeyValue(hiltechText("المسؤول المباشر", "Reports to"), it) }
+            Text(current.effectiveFrom, style = MaterialTheme.typography.labelSmall, color = colors.secondaryText)
+        }
+    }
+}
+
+@Composable
+private fun TextButtonForEmployeeAccount(onClick: () -> Unit) {
+    androidx.compose.material3.TextButton(onClick = onClick) {
+        Text(hiltechText("متابعة إلى حساب العمل", "Continue to work account"))
     }
 }
 
@@ -1594,8 +1666,9 @@ private fun employeeStateLabel(state: String): String = when (state) {
 }
 
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun OffboardingAdminSection(
+fun OffboardingAdminSection(
     employee: EmployeeDetailDto,
     offboarding: OffboardingCaseDto?,
     onStart:
@@ -1628,7 +1701,7 @@ private fun OffboardingAdminSection(
         ) -> Unit,
 ) {
     Text(
-        "Offboarding",
+        hiltechText("إنهاء الخدمة", "Offboarding"),
         style =
             MaterialTheme.typography.titleSmall,
     )
@@ -1650,23 +1723,30 @@ private fun OffboardingAdminSection(
             remember(employee.employeeId) {
                 mutableStateOf("")
             }
+        val hasEmployment = employee.currentEmploymentId != null && employee.employmentStartDate != null
+        val dateAllowed = hasEmployment &&
+            offboardingLastWorkingDateAllowed(lastWorkingDate, employee.employmentStartDate, employee.hireDate)
+        val reasonAllowed = Regex("[A-Z][A-Z0-9_-]{0,79}").matches(reasonCode.trim().uppercase())
 
         Text(
-            "Start only when the employee is actually leaving HILTECH. " +
-                "Starting offboarding does not erase employment history or automatically settle other modules.",
+            hiltechText("سجّل آخر يوم عمل متفق عليه لبدء إجراءات إنهاء الخدمة.",
+                "Record the agreed last working day to start offboarding."),
         )
-        OutlinedTextField(
+        HiltechDateField(
+            label = hiltechText("آخر يوم عمل", "Last working date"),
             value = lastWorkingDate,
-            onValueChange = {
-                lastWorkingDate = it
-            },
-            label = {
-                Text(
-                    "Last working date (YYYY-MM-DD)",
-                )
-            },
-            singleLine = true,
+            onValueChange = { lastWorkingDate = it },
+            optional = false,
+            enabled = hasEmployment,
         )
+        if (!hasEmployment) {
+            Text(hiltechText("يلزم وجود سجل توظيف نشط بتاريخ بدء محدد.", "An active employment record with a start date is required."),
+                color = MaterialTheme.colorScheme.error)
+        } else if (lastWorkingDate.isNotBlank() && !dateAllowed) {
+            Text(hiltechText("اختر تاريخًا يوافق تاريخ التعيين وبداية التوظيف الحالي أو يأتي بعدهما.",
+                "Choose a date on or after the hire date and current employment start."),
+                color = MaterialTheme.colorScheme.error)
+        }
         OutlinedTextField(
             value = reasonCode,
             onValueChange = {
@@ -1674,10 +1754,15 @@ private fun OffboardingAdminSection(
             },
             label = {
                 Text(
-                    "Reason category code",
+                    hiltechText("رمز سبب إنهاء الخدمة", "Reason category code"),
                 )
             },
             singleLine = true,
+            isError = reasonCode.isNotBlank() && !reasonAllowed,
+            supportingText = if (reasonCode.isNotBlank() && !reasonAllowed) {
+                { Text(hiltechText("ابدأ بحرف إنجليزي. استخدم الحروف والأرقام والشرطة والشرطة السفلية حتى ٨٠ حرفًا.",
+                    "Start with a letter. Use letters, numbers, hyphens or underscores, up to 80 characters.")) }
+            } else null,
         )
         OutlinedTextField(
             value = note,
@@ -1685,8 +1770,12 @@ private fun OffboardingAdminSection(
                 note = it
             },
             label = {
-                Text("Safe note (optional)")
+                Text(hiltechText("ملاحظة (اختياري)", "Note (optional)"))
             },
+            isError = note.trim().length > 500,
+            supportingText = if (note.trim().length > 500) {
+                { Text(hiltechText("الحد الأقصى للملاحظة ٥٠٠ حرف.", "Use up to 500 characters.")) }
+            } else null,
         )
         Button(
             onClick = {
@@ -1701,11 +1790,9 @@ private fun OffboardingAdminSection(
                         },
                 )
             },
-            enabled =
-                lastWorkingDate.isNotBlank() &&
-                    reasonCode.isNotBlank(),
+            enabled = dateAllowed && reasonAllowed && note.trim().length <= 500,
         ) {
-            Text("Start offboarding")
+            Text(hiltechText("بدء إجراءات إنهاء الخدمة", "Start offboarding"))
         }
         return
     }
@@ -1715,186 +1802,112 @@ private fun OffboardingAdminSection(
             employee.employeeState ==
             "FORMER"
         ) {
-            Text(
-                "Former employee. Historical People records remain preserved.",
-            )
+            Text(hiltechText("موظف سابق", "Former employee"))
         } else {
-            Text(
-                "No offboarding case is available for this employee.",
-            )
+            Text(hiltechText("لا توجد حالة إنهاء خدمة لهذا الموظف.", "No offboarding case is available for this employee."))
         }
         return
     }
 
-    Text(
-        offboarding.employeeDisplayName +
-            " · " +
-            offboarding.state +
-            " · last working " +
-            offboarding.lastWorkingDate,
-    )
-    Text(
-        "Reason: " +
-            offboarding.reasonCategoryCode,
-    )
-    offboarding.note?.let {
-        Text("Note: $it")
+    val isOpen = offboarding.state == "OPEN"
+    HiltechPanel(Modifier.fillMaxWidth()) {
+        Text(offboarding.employeeDisplayName, style = MaterialTheme.typography.titleMedium)
+        HiltechStateTag(
+            if (isOpen) hiltechText("قيد الإخلاء", "Clearance in progress") else hiltechText("مكتمل", "Completed"),
+            if (isOpen) HiltechStateTone.ATTENTION else HiltechStateTone.CURRENT,
+        )
+        Text(hiltechText("آخر يوم عمل", "Last working date") + " · " + hiltechDateText(offboarding.lastWorkingDate))
+        Text(hiltechText("سبب إنهاء الخدمة", "Reason category") + " · " + offboarding.reasonCategoryCode)
+        offboarding.note?.let { Text(it) }
     }
 
-    Text(
-        "Project / Asset / Finance / Payroll clearances are coordination records here; " +
-            "their business transactions remain in their own HILTECH modules.",
-    )
-
-    Text(
-        "Access facts: memberships " +
-            offboarding.accessFacts
-                .activeOrganizationMemberships +
-            " · sessions " +
-            offboarding.accessFacts
-                .activeSessions +
-            " · current assignment " +
-            if (
-                offboarding.accessFacts
-                    .currentWorkforceAssignmentPresent
-            ) {
-                "yes"
-            } else {
-                "no"
-            },
-    )
-
-    if (
-        !offboarding.accessFacts.clear &&
-        offboarding.state == "OPEN"
-    ) {
-        Button(
-            onClick = {
-                onRevokeAccess(
-                    offboarding.caseId,
-                    offboarding.caseVersion,
-                )
-            },
-        ) {
-            Text("Revoke HILTECH access")
-        }
-    } else if (
-        offboarding.accessFacts.clear
-    ) {
-        Text("ACCESS · system verified CLEAR")
-    }
-
-    var exceptionReason by
-        remember(offboarding.caseId) {
-            mutableStateOf("")
-        }
-
-    offboarding.clearances
-        .forEach {
-            clearance ->
-            Text(
-                clearance.type +
-                    " · " +
-                    clearance.state +
-                    " · source " +
-                    clearance.source,
-            )
-
-            if (
-                offboarding.state == "OPEN" &&
-                clearance.type != "ACCESS" &&
-                clearance.state == "PENDING"
-            ) {
-                Row(
-                    horizontalArrangement =
-                        Arrangement.spacedBy(8.dp),
-                ) {
-                    Button(
-                        onClick = {
-                            onResolveClearance(
-                                offboarding.caseId,
-                                offboarding.caseVersion,
-                                clearance.type,
-                                "CLEAR",
-                                null,
-                            )
-                        },
-                    ) {
-                        Text("Clear")
-                    }
-                    OutlinedButton(
-                        onClick = {
-                            onResolveClearance(
-                                offboarding.caseId,
-                                offboarding.caseVersion,
-                                clearance.type,
-                                "NOT_APPLICABLE",
-                                null,
-                            )
-                        },
-                    ) {
-                        Text("Not applicable")
-                    }
+    HiltechPanel(Modifier.fillMaxWidth()) {
+        Text(hiltechText("صلاحيات الوصول", "System access"), style = MaterialTheme.typography.titleSmall)
+        if (offboarding.accessFacts.clear) {
+            HiltechStateTag(hiltechText("تم التحقق من إلغاء الوصول", "Access revocation verified"), HiltechStateTone.CURRENT)
+        } else {
+            Text(hiltechText("العضويات النشطة", "Active memberships") + " · " + offboarding.accessFacts.activeOrganizationMemberships)
+            Text(hiltechText("الجلسات النشطة", "Active sessions") + " · " + offboarding.accessFacts.activeSessions)
+            if (offboarding.accessFacts.currentWorkforceAssignmentPresent) {
+                Text(hiltechText("يوجد تكليف وظيفي قائم", "A workforce assignment is active"))
+            }
+            if (isOpen) {
+                Button(onClick = { onRevokeAccess(offboarding.caseId, offboarding.caseVersion) }) {
+                    Text(hiltechText("إلغاء الوصول إلى هيلتك", "Revoke HILTECH access"))
                 }
             }
         }
+    }
 
-    if (
-        offboarding.state == "OPEN" &&
-        offboarding.clearances.any {
-            it.type != "ACCESS" &&
-                it.state == "PENDING"
-        }
-    ) {
-        OutlinedTextField(
-            value = exceptionReason,
-            onValueChange = {
-                exceptionReason = it
-            },
-            label = {
-                Text(
-                    "Exception reason (for the selected pending clearance)",
-                )
-            },
-        )
-        val firstPending =
-            offboarding.clearances
-                .firstOrNull {
-                    it.type != "ACCESS" &&
-                        it.state == "PENDING"
-                }
-        if (firstPending != null) {
-            OutlinedButton(
-                onClick = {
-                    onResolveClearance(
-                        offboarding.caseId,
-                        offboarding.caseVersion,
-                        firstPending.type,
-                        "EXCEPTION_ACCEPTED",
-                        exceptionReason
-                            .trim(),
+    var exceptionType by remember(offboarding.caseId, offboarding.caseVersion) { mutableStateOf<String?>(null) }
+    var exceptionReason by remember(offboarding.caseId, offboarding.caseVersion, exceptionType) { mutableStateOf("") }
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val gap = 12.dp
+        val clearanceWidth = if (maxWidth >= 680.dp) (maxWidth - gap) / 2 else maxWidth
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(gap), verticalArrangement = Arrangement.spacedBy(gap)) {
+            for (clearance in offboarding.clearances.filter { it.type != "ACCESS" }) {
+                val title = offboardingClearanceLabel(clearance.type)
+                val sourceBlocker = "SOURCE_${clearance.type}_OBLIGATIONS_REMAIN".takeIf { it in offboarding.blockers }
+                HiltechPanel(Modifier.width(clearanceWidth)) {
+                    Text(title, style = MaterialTheme.typography.titleSmall)
+                    HiltechStateTag(
+                        when (clearance.state) {
+                            "CLEAR" -> hiltechText("تم الإخلاء", "Cleared")
+                            "NOT_APPLICABLE" -> hiltechText("لا ينطبق", "Not applicable")
+                            "EXCEPTION_ACCEPTED" -> hiltechText("استثناء مقبول", "Exception accepted")
+                            else -> hiltechText("بانتظار المراجعة", "Pending review")
+                        },
+                        when {
+                            sourceBlocker != null -> HiltechStateTone.BLOCKED
+                            clearance.state == "CLEAR" -> HiltechStateTone.CURRENT
+                            clearance.state == "NOT_APPLICABLE" -> HiltechStateTone.NEUTRAL
+                            else -> HiltechStateTone.ATTENTION
+                        },
                     )
-                },
-                enabled =
-                    exceptionReason.isNotBlank(),
-            ) {
-                Text(
-                    "Accept exception for " +
-                        firstPending.type,
-                )
+                    clearance.reason?.let { Text(it) }
+                    if (sourceBlocker != null) Text(offboardingBlockerLabel(sourceBlocker), color = MaterialTheme.colorScheme.error)
+                    if (isOpen && clearance.state == "PENDING") {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (sourceBlocker == null) {
+                                Button(onClick = { onResolveClearance(offboarding.caseId, offboarding.caseVersion, clearance.type, "CLEAR", null) }) {
+                                    Text(hiltechText("تأكيد الإخلاء", "Confirm clearance"))
+                                }
+                                OutlinedButton(onClick = { onResolveClearance(offboarding.caseId, offboarding.caseVersion, clearance.type, "NOT_APPLICABLE", null) }) {
+                                    Text(hiltechText("لا ينطبق", "Not applicable"))
+                                }
+                            }
+                            if (exceptionType != clearance.type) OutlinedButton(onClick = { exceptionType = clearance.type }) {
+                                Text(hiltechText("تسجيل استثناء", "Record exception"))
+                            }
+                        }
+                        if (exceptionType == clearance.type) {
+                            OutlinedTextField(
+                                value = exceptionReason,
+                                onValueChange = { exceptionReason = it },
+                                label = { Text(hiltechText("سبب الاستثناء", "Exception reason")) },
+                                modifier = Modifier.fillMaxWidth(),
+                                isError = exceptionReason.trim().length > 500,
+                            )
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Button(
+                                    onClick = { onResolveClearance(offboarding.caseId, offboarding.caseVersion, clearance.type,
+                                        "EXCEPTION_ACCEPTED", exceptionReason.trim()) },
+                                    enabled = exceptionReason.trim().length in 1..500,
+                                ) { Text(hiltechText("اعتماد استثناء $title", "Accept exception for $title")) }
+                                OutlinedButton(onClick = { exceptionType = null }) { Text(hiltechText("إلغاء", "Cancel")) }
+                            }
+                        }
+                    }
+                }
             }
+
         }
     }
 
-    if (offboarding.blockers.isNotEmpty()) {
-        Text(
-            "Completion blockers",
-            style =
-                MaterialTheme.typography.titleSmall,
-        )
-        offboarding.blockers.forEach {
-            Text("• $it")
-        }
+    val completionBlockers = offboarding.blockers.filterNot { it.startsWith("SOURCE_") || it.startsWith("CLEARANCE_") }
+    if (isOpen && completionBlockers.isNotEmpty()) {
+        Text(hiltechText("متطلبات الإنهاء", "Completion requirements"), style = MaterialTheme.typography.titleSmall)
+        completionBlockers.forEach { Text(offboardingBlockerLabel(it)) }
     }
 
     val employmentVersion =
@@ -1920,22 +1933,37 @@ private fun OffboardingAdminSection(
                 offboarding.state ==
                 "COMPLETED"
             ) {
-                "Offboarding completed"
+                hiltechText("اكتملت إجراءات إنهاء الخدمة", "Offboarding completed")
             } else {
-                "Complete offboarding"
+                hiltechText("إتمام إنهاء الخدمة", "Complete offboarding")
             },
         )
     }
 
-    if (
-        offboarding.state == "COMPLETED"
-    ) {
-        Text(
-            "Employee is FORMER. Employment and assignment history remain preserved.",
-        )
-    }
 }
 
+@Composable
+private fun offboardingClearanceLabel(type: String): String = when (type) {
+    "HR" -> hiltechText("الموارد البشرية", "People")
+    "PROJECT" -> hiltechText("المشاريع", "Projects")
+    "ASSET" -> hiltechText("الأصول والعهد", "Assets and custody")
+    "FINANCE" -> hiltechText("المالية", "Finance")
+    "PAYROLL" -> hiltechText("الرواتب", "Payroll")
+    else -> type
+}
+
+@Composable
+private fun offboardingBlockerLabel(blocker: String): String = when (blocker) {
+    "LAST_WORKING_DATE_NOT_REACHED" -> hiltechText("لم يأتِ آخر يوم عمل بعد.", "The last working date has not arrived.")
+    "ACTIVE_EMPLOYMENT_REQUIRED" -> hiltechText("يلزم سجل توظيف نشط.", "An active employment record is required.")
+    "EMPLOYEE_NOT_OFFBOARDING" -> hiltechText("الموظف ليس قيد إنهاء الخدمة.", "The employee is not in offboarding.")
+    "ACCESS_NOT_CLEAR" -> hiltechText("يلزم إلغاء صلاحيات الوصول لإتمام الإخلاء.", "Revoke system access to complete offboarding.")
+    "SOURCE_PROJECT_OBLIGATIONS_REMAIN" -> hiltechText("توجد مسؤوليات مشروع مفتوحة.", "Open project responsibilities remain.")
+    "SOURCE_ASSET_OBLIGATIONS_REMAIN" -> hiltechText("توجد أصول أو مواد في عهدة الموظف.", "Assets or issued materials remain in employee custody.")
+    "SOURCE_FINANCE_OBLIGATIONS_REMAIN" -> hiltechText("توجد عهدة مالية أو سلفة غير مسوّاة.", "An employee advance or cash custody balance remains.")
+    "SOURCE_PAYROLL_OBLIGATIONS_REMAIN" -> hiltechText("توجد مستحقات أو تسويات رواتب مفتوحة.", "Payroll obligations remain unsettled.")
+    else -> blocker
+}
 
 @Composable
 private fun WorkforceAssignmentChangeSection(
@@ -2341,91 +2369,92 @@ private fun WorkforceAssignmentChangeSection(
 
 @Composable
 private fun PeopleCreateForm(
-    onCreateEmployee:
-        (
-            displayName: String,
-            employeeCode: String,
-            startDate: String,
-            employmentTypeCode: String?,
-        ) -> Unit,
+    onCreateEmployee: (com.hiltech.shared.core.people.EmployeeCreationDraft) -> Unit,
     canSubmit: Boolean,
+    employmentTypes: List<String>,
 ) {
-    var displayName by
-        remember {
-            mutableStateOf("")
+    var draft by remember { mutableStateOf(com.hiltech.shared.core.people.EmployeeCreationDraft()) }
+    var reviewing by remember { mutableStateOf(false) }
+    var typeMenu by remember { mutableStateOf(false) }
+    var customType by remember { mutableStateOf(false) }
+    val colors = com.hiltech.shared.core.design.LocalHiltechOperationalColors.current
+    val value = draft.normalized()
+    val sourceTypeValid = customType || value.employmentTypeCode == null || value.employmentTypeCode in employmentTypes
+    Text(hiltechText("إضافة موظف", "New employee"), style = MaterialTheme.typography.titleLarge)
+    Text(hiltechText("١. بيانات الموظف  ·  ٢. التعيين  ·  ٣. حساب العمل", "1. Employee details  ·  2. Assignment  ·  3. Work account"),
+        color = colors.secondaryText, style = MaterialTheme.typography.bodySmall)
+    if (reviewing) {
+        Text(hiltechText("راجع البيانات قبل الحفظ", "Review before saving"), style = MaterialTheme.typography.titleMedium)
+        com.hiltech.shared.core.design.HiltechKeyValue(hiltechText("الاسم", "Name"), value.displayName)
+        com.hiltech.shared.core.design.HiltechKeyValue(hiltechText("رقم الموظف", "Employee number"), value.employeeCode)
+        com.hiltech.shared.core.design.HiltechKeyValue(hiltechText("بداية العمل", "Start date"), value.startDate)
+        listOf(
+            hiltechText("الاسم الرسمي", "Legal name") to value.legalName,
+            hiltechText("الهاتف", "Phone") to value.mobile,
+            hiltechText("البريد", "Email") to value.email,
+            hiltechText("نوع التوظيف", "Employment type") to value.employmentTypeCode.orEmpty(),
+        ).filter { it.second.isNotEmpty() }.forEach { (label, text) ->
+            com.hiltech.shared.core.design.HiltechKeyValue(label, text)
         }
-    var employeeCode by
-        remember {
-            mutableStateOf("")
+        Text(hiltechText("سيتم إنشاء سجل الموظف فقط. بعد الحفظ اختر التعيين وجهّز حساب العمل؛ لا تُرسل دعوة تلقائيًا.",
+            "This creates the employee record only. Set the assignment and prepare the work account after saving; no invitation is sent automatically."),
+            style = MaterialTheme.typography.bodySmall)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(enabled = canSubmit, onClick = { reviewing = false }) { Text(hiltechText("تعديل", "Edit")) }
+            Button(enabled = canSubmit && value.isValid() && sourceTypeValid, onClick = { onCreateEmployee(value) }) {
+                Text(hiltechText("حفظ الموظف", "Save employee"))
+            }
         }
-    var startDate by
-        remember {
-            mutableStateOf("")
+    } else {
+        OutlinedTextField(draft.displayName, { draft = draft.copy(displayName = it) }, modifier = Modifier.fillMaxWidth(),
+            enabled = canSubmit, singleLine = true, label = { Text(hiltechText("اسم الموظف", "Display name")) })
+        OutlinedTextField(draft.legalName, { draft = draft.copy(legalName = it) }, modifier = Modifier.fillMaxWidth(),
+            enabled = canSubmit, singleLine = true, label = { Text(hiltechText("الاسم الرسمي (اختياري)", "Legal name (optional)")) })
+        OutlinedTextField(draft.employeeCode, { draft = draft.copy(employeeCode = it) }, modifier = Modifier.fillMaxWidth(),
+            enabled = canSubmit, singleLine = true, label = { Text(hiltechText("رقم الموظف", "Employee number")) })
+        OutlinedTextField(draft.mobile, { draft = draft.copy(mobile = it) }, modifier = Modifier.fillMaxWidth(),
+            enabled = canSubmit, singleLine = true, label = { Text(hiltechText("الهاتف (اختياري)", "Phone (optional)")) })
+        OutlinedTextField(draft.email, { draft = draft.copy(email = it) }, modifier = Modifier.fillMaxWidth(),
+            enabled = canSubmit, singleLine = true, label = { Text(hiltechText("البريد الإلكتروني (اختياري)", "Email (optional)")) })
+        com.hiltech.shared.core.design.HiltechDateField(
+            label = hiltechText("بداية العمل", "Employment start date"),
+            value = draft.startDate, onValueChange = { draft = draft.copy(startDate = it) },
+            optional = false, enabled = canSubmit,
+        )
+        if (!customType) {
+            Text(hiltechText("نوع التوظيف (اختياري)", "Employment type (optional)"))
+            Box {
+                OutlinedButton(enabled = canSubmit, onClick = { typeMenu = true }) {
+                    Text(draft.employmentTypeCode?.replace('_', ' ') ?: hiltechText("بدون تحديد", "Not specified"))
+                }
+                DropdownMenu(expanded = typeMenu, onDismissRequest = { typeMenu = false }) {
+                    DropdownMenuItem(text = { Text(hiltechText("بدون تحديد", "Not specified")) },
+                        onClick = { draft = draft.copy(employmentTypeCode = null); typeMenu = false })
+                    employmentTypes.forEach { code ->
+                        DropdownMenuItem(text = { Text(code.replace('_', ' ')) },
+                            onClick = { draft = draft.copy(employmentTypeCode = code); typeMenu = false })
+                    }
+                    DropdownMenuItem(text = { Text(hiltechText("نوع توظيف جديد", "New employment type")) },
+                        onClick = { customType = true; draft = draft.copy(employmentTypeCode = null); typeMenu = false })
+                }
+            }
+            Text(hiltechText("أنواع مستخدمة في سجلات الموظفين الحالية.", "Types observed in the current employee records."),
+                style = MaterialTheme.typography.bodySmall, color = colors.secondaryText)
+        } else {
+            OutlinedTextField(draft.employmentTypeCode.orEmpty(), {
+                draft = draft.copy(employmentTypeCode = it)
+            }, modifier = Modifier.fillMaxWidth(), enabled = canSubmit, singleLine = true,
+                label = { Text(hiltechText("نوع التوظيف المعتمد (بالإنجليزية)", "Company employment type (English)")) })
+            androidx.compose.material3.TextButton(enabled = canSubmit, onClick = {
+                customType = false; draft = draft.copy(employmentTypeCode = null)
+            }) { Text(hiltechText("الاختيار من السجلات", "Choose from existing records")) }
         }
-    var employmentTypeCode by
-        remember {
-            mutableStateOf("")
+        if (!value.isValid() && value.email.isNotEmpty()) {
+            Text(hiltechText("راجع الاسم والرقم والتاريخ وبيانات التواصل.", "Check name, number, date and contact details."),
+                color = colors.secondaryText, style = MaterialTheme.typography.bodySmall)
         }
-
-    Text(
-        hiltechText("إضافة موظف", "Create employee"),
-        style = MaterialTheme.typography.titleSmall,
-    )
-    OutlinedTextField(
-        value = displayName,
-        onValueChange = {
-            displayName = it
-        },
-        label = {
-            Text(hiltechText("اسم الموظف", "Display name"))
-        },
-        singleLine = true,
-    )
-    OutlinedTextField(
-        value = employeeCode,
-        onValueChange = {
-            employeeCode = it
-        },
-        label = {
-            Text(hiltechText("كود الموظف", "Employee code"))
-        },
-        singleLine = true,
-    )
-    com.hiltech.shared.core.design.HiltechDateField(
-        label = hiltechText("بداية العمل", "Employment start date"),
-        value = startDate,
-        onValueChange = { startDate = it },
-        optional = false,
-        enabled = canSubmit,
-    )
-    OutlinedTextField(
-        value = employmentTypeCode,
-        onValueChange = {
-            employmentTypeCode = it
-        },
-        label = {
-            Text(hiltechText("كود نوع التوظيف (اختياري)", "Employment type code (optional)"))
-        },
-        singleLine = true,
-    )
-    Button(
-        onClick = {
-            onCreateEmployee(
-                displayName.trim(),
-                employeeCode.trim(),
-                startDate.trim(),
-                employmentTypeCode
-                    .trim()
-                    .takeIf {
-                        it.isNotEmpty()
-                    },
-            )
-        },
-        enabled =
-            canSubmit && displayName.isNotBlank() &&
-                employeeCode.isNotBlank() &&
-                com.hiltech.shared.core.design.isValidOptionalHiltechDate(startDate) && startDate.isNotBlank(),
-    ) {
-        Text(hiltechText("إضافة الموظف", "Create employee"))
+        Button(enabled = canSubmit && value.isValid() && sourceTypeValid, onClick = { reviewing = true }) {
+            Text(hiltechText("مراجعة البيانات", "Review details"))
+        }
     }
 }

@@ -25,6 +25,10 @@ class ServiceDeliveryProjectController(private val service: ServiceDeliveryServi
     @GetMapping
     fun workspace(http: HttpServletRequest, @PathVariable projectId: UUID) = service.workspace(deliveryActor(http), projectId)
 
+    @GetMapping("/status")
+    fun status(http: HttpServletRequest, @PathVariable projectId: UUID) = org.springframework.http.ResponseEntity.ok()
+        .cacheControl(org.springframework.http.CacheControl.noStore()).body(service.status(deliveryActor(http), projectId))
+
     @PostMapping("/documents")
     fun document(http: HttpServletRequest, @PathVariable projectId: UUID, @RequestHeader("Idempotency-Key") key: String,
         @RequestBody body: ServiceDeliveryDocumentRequest): ServiceDeliveryDocumentSlotDto {

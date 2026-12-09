@@ -41,7 +41,15 @@ data class CommercialOAuthFinishRequestDto(val organizationId: String,val pendin
 data class CommercialOAuthDisconnectRequestDto(val organizationId: String,val version: Long)
 
 @Serializable
-data class CommercialMailConnectionDto(val configured: Boolean, val setupAvailable: Boolean, val allowedHosts: List<String>, val host: String? = null, val username: String? = null, val version: Long = 0)
+data class CommercialMailConnectionDto(
+    val configured: Boolean,
+    val setupAvailable: Boolean,
+    val allowedHosts: List<String>,
+    val host: String? = null,
+    val username: String? = null,
+    val version: Long = 0,
+    val deploymentFallbackAvailable: Boolean = false,
+)
 @Serializable
 class ConnectCommercialMailDto(val organizationId: String, val host: String, val username: String, val appPassword: String, val baseVersion: Long)
 @Serializable
@@ -96,6 +104,30 @@ data class CreateCommercialOpportunityDto(
     val expectedDecisionDate: String? = null,
 )
 @Serializable
+data class CreateCommercialServiceRenewalDto(
+    val operationId: String,
+    val sourceContractId: String,
+    val title: String,
+    val expectedDecisionDate: String? = null,
+)
+
+@Serializable
+data class CommercialRenewalSourceDto(
+    @SerialName("contract_id") val contractId: String,
+    @SerialName("contract_code") val contractCode: String,
+    @SerialName("end_date") val endDate: String? = null,
+    @SerialName("can_start") val canStart: Boolean,
+)
+
+@Serializable
+data class CommercialRenewalLinkDto(
+    val id: String,
+    val title: String,
+    val state: String,
+    @SerialName("contract_code") val contractCode: String,
+)
+
+@Serializable
 data class CommercialDealDetailDto(
     val opportunity: CommercialOpportunityDetailDto,
     val qualification: List<CommercialQualificationDto> = emptyList(),
@@ -107,6 +139,9 @@ data class CommercialDealDetailDto(
     val clientPurchaseOrders: List<CommercialClientPoSummaryDto> = emptyList(),
     val handoff: List<CommercialHandoffSummaryDto> = emptyList(),
     val boqVersions: List<CommercialBoqVersionRefDto> = emptyList(),
+    val renewalSources: List<CommercialRenewalSourceDto> = emptyList(),
+    val renewals: List<CommercialRenewalLinkDto> = emptyList(),
+    val renewedFrom: List<CommercialRenewalLinkDto> = emptyList(),
 )
 
 @Serializable
@@ -199,6 +234,11 @@ data class CommercialContractSummaryDto(
     @SerialName("quote_version_id") val quoteVersionId: String,
     @SerialName("contract_code") val contractCode: String,
     val state: String,
+    val currency: String? = null,
+    @SerialName("original_awarded_value") val originalAwardedValue: JsonPrimitive? = null,
+    @SerialName("issued_variation_count") val issuedVariationCount: Long? = null,
+    @SerialName("signed_contract_value_change") val signedContractValueChange: JsonPrimitive? = null,
+    @SerialName("current_signed_value") val currentSignedValue: JsonPrimitive? = null,
 )
 
 @Serializable
@@ -215,6 +255,9 @@ data class CommercialHandoffSummaryDto(
     @SerialName("quote_version_id") val quoteVersionId: String,
     @SerialName("contract_id") val contractId: String,
     @SerialName("client_po_id") val clientPoId: String,
+    @SerialName("project_code") val projectCode: String? = null,
+    @SerialName("project_name") val projectName: String? = null,
+    @SerialName("contract_state") val contractState: String? = null,
 )
 
 @Serializable
@@ -497,6 +540,10 @@ class CommercialApiClient(
             "/v1/commercial/opportunities", request.operationId, installationId,
             json.encodeToString(CreateCommercialOpportunityDto.serializer(), request),
         )
+
+    suspend fun createServiceRenewal(original: String, request: CreateCommercialServiceRenewalDto, installationId: String) =
+        command("/v1/commercial/opportunities/$original/service-renewals", request.operationId, installationId,
+            json.encodeToString(CreateCommercialServiceRenewalDto.serializer(), request))
 
     suspend fun closeOpportunity(
         opportunityId: String, request: CommercialCloseOpportunityDto, installationId: String,

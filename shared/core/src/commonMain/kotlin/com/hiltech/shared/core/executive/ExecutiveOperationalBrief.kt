@@ -1,5 +1,7 @@
 package com.hiltech.shared.core.executive
 
+import com.hiltech.shared.core.design.HiltechLanguage
+
 /**
  * Phase 13B: an on-demand operating brief over the SAME permitted 13A source
  * snapshot. No persisted read model, generated narrative, background delivery,
@@ -46,6 +48,7 @@ data class ExecutiveOperationalBrief(
 fun buildExecutiveOperationalBrief(
     home: ExecutiveHomeDto,
     maxPerLane: Int = 3,
+    language: HiltechLanguage = HiltechLanguage.Arabic,
 ): ExecutiveOperationalBrief {
     require(maxPerLane in 1..10) { "A bounded number of preview items is required." }
 
@@ -83,11 +86,11 @@ fun buildExecutiveOperationalBrief(
                 ExecutiveBriefEntry(
                     kind = ExecutiveBriefKind.PROJECT_RISK,
                     title = project.projectCode + " · " + project.name,
-                    detail = "صحة المشروع: " + project.healthState +
+                    detail = language.text("صحة المشروع: ", "Project health: ") + project.healthState +
                         (if (project.reasonCodes.isEmpty()) "" else
-                            " · أسباب المصدر: " + project.reasonCodes.joinToString("، ")) +
+                            language.text(" · أسباب المصدر: ", " · Source reasons: ") + project.reasonCodes.joinToString("، ")) +
                         (project.signals.firstOrNull()?.let { signal ->
-                            " · إشارة المصدر: " + signal.code + " — " + signal.summary
+                            language.text(" · إشارة المصدر: ", " · Source signal: ") + signal.code + " — " + signal.summary
                         } ?: ""),
                     priority = priority,
                     sourceType = project.reference.sourceType,
@@ -105,11 +108,11 @@ fun buildExecutiveOperationalBrief(
             ExecutiveBriefEntry(
                 kind = ExecutiveBriefKind.ASSET_SERVICE,
                 title = asset.assetCode + (asset.name?.let { " · " + it } ?: ""),
-                detail = "الإتاحة: " + asset.availabilityState +
-                    " · المعايرة: " + asset.calibrationStatus +
-                    " · الصيانة: " + asset.maintenanceStatus +
+                detail = language.text("الإتاحة: ", "Availability: ") + asset.availabilityState +
+                    language.text(" · المعايرة: ", " · Calibration: ") + asset.calibrationStatus +
+                    language.text(" · الصيانة: ", " · Maintenance: ") + asset.maintenanceStatus +
                     (if (asset.reasonCodes.isEmpty()) "" else
-                        " · أسباب المصدر: " + asset.reasonCodes.joinToString("، ")),
+                        language.text(" · أسباب المصدر: ", " · Source reasons: ") + asset.reasonCodes.joinToString("، ")),
                 // The asset service queue itself defines exception membership;
                 // do not invent a criticality score across source domains.
                 priority = ExecutiveBriefPriority.ACTION_VISIBLE,
@@ -152,15 +155,15 @@ fun buildExecutiveOperationalBrief(
         needsYouScope = home.needsYouScope,
         lanes = listOf(
             lane(
-                ExecutiveBriefKind.NEEDS_YOU, "قراراتك الظاهرة", needs, EXECUTIVE_INBOX_SOURCE,
+                ExecutiveBriefKind.NEEDS_YOU, language.text("قراراتك الظاهرة", "Your visible decisions"), needs, EXECUTIVE_INBOX_SOURCE,
                 needsEntries, additionalScopeTrusted = home.needsYouScope == EXECUTIVE_ACTOR_SCOPE,
             ),
             lane(
-                ExecutiveBriefKind.PROJECT_RISK, "مخاطر المشاريع الظاهرة",
+                ExecutiveBriefKind.PROJECT_RISK, language.text("مخاطر المشاريع الظاهرة", "Visible project risks"),
                 projects, EXECUTIVE_PROJECT_SOURCE, projectEntries,
             ),
             lane(
-                ExecutiveBriefKind.ASSET_SERVICE, "استثناءات المعدات الظاهرة",
+                ExecutiveBriefKind.ASSET_SERVICE, language.text("استثناءات المعدات الظاهرة", "Visible equipment exceptions"),
                 assets, EXECUTIVE_ASSET_SOURCE, assetEntries,
             ),
         ),

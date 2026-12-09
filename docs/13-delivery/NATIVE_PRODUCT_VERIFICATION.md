@@ -6,10 +6,11 @@ Status: active engineering contract; acceptance remains open
 
 ## Source and publication
 
-PR #242 is the reviewed integrated candidate. PR #243 contains follow-up code,
-tests and sanitized engineering documentation and targets the candidate branch.
-Always fetch and inspect their current heads. Reconcile unique work in other
-checkouts before merging; preserve dirty files, local history and evidence.
+PR #242 is the reviewed integrated candidate, including the fast-forwarded
+PR #243 source. Always fetch and inspect its current head. Keep new work on
+short-lived review branches based on this candidate. Preserve dirty files,
+local history and evidence in other checkouts; do not treat source consolidation
+as release acceptance.
 
 This repository is public. Detailed internal audits, company-specific matrices,
 role assignments, deployment evidence and the canonical closeout register remain
@@ -56,6 +57,156 @@ failure when capture fails. Registry publication is not deployment.
   and scopes; do not infer power to grant a responsibility from merely holding it.
 - Preserve source guards, independent approvals, current membership, audit and
   idempotency. No bypass is justified by making a screen easier to reach.
+
+## Accounting desk
+
+The shared native Accounts & ledger workspace exposes current supplier/customer
+obligations and exact posted period movements and journal lines. The underlying
+read projections use the existing AP/AR/reversal ledger and recognized allocation
+balance view, with existing financial reporting authority (both legacy reporting
+checks for ledger reads), no new feature switches or write actions. Period
+movement is not a company-wide trial balance, opening/closing balance, cash
+balance or financial statement. Keep currencies separate and disclose missing
+due dates and allocation exceptions. The mixed bank/cash PostgreSQL fixture
+exercises the new read store against the same independently posted/allocated
+source; the native client tests scope and source contracts.
+
+### Project finance records
+
+Finance readers can search named projects and read one project's source records
+on both native hosts. The report uses the existing project-source availability
+and Finance reader authority. The server rechecks organization membership and
+reader authority for both the project choices and the selected report.
+Executive project detail offers the same Finance source for the exact project
+after its independent Finance read succeeds. Returning to the project keeps
+the original Executive selection.
+
+Each row retains its source amount and currency. Posted receivables, payables,
+stock consumption and project-linked employee expense reimbursements show their
+journal and fiscal period. Reversed payables retain the reversal journal, and
+changed inventory cost sources retain the posted journal plus the source
+exception. A recorded bank debit and a posted reimbursement are distinct.
+The report does not aggregate these distinct events into project profitability
+or treat payment evidence as reconciliation.
+
+Project readers with current AP/AR reporting authority can also see the
+outstanding balance and recorded due date of the exact posted invoice or
+payable. The values follow the shared obligation balance source, including
+recorded allocations and corrections. A reversed or overallocated item does
+not present an amount as collectible or payable. Overallocations and
+reversed items with unmatched allocations surface a review state.
+
+Finance readers who can also prepare or review payroll can reconcile posted
+period expenses to project attribution from Account balances. The report reads
+the same expense lines as the company ledger, groups amounts by account and
+currency, and exposes unassigned debits and credits separately. It does not
+grant project allocation authority or certify complete profit and loss.
+
+New exact AP reversals carry the original approved project shares with the
+opposite sign in the reversal period. Reversed lines and their source shares
+are then unavailable for a second distribution. Previously posted reversals
+and existing approved allocations retain their historical treatment.
+
+### Signed contract billing actions
+
+The Finance invoice preparation workspace uses the same approved award,
+certificate, invoice and actual collection records for these actions.
+
+- For a renewal, select the released certificate and its verified milestone
+  document. Record a completed milestone in the signed, non-overlapping term.
+  The configured independent reviewer decides the exact packet. Finance
+  activates the approved milestone and prepares an invoice through the existing
+  issuance and posting steps. Drafting and issuance both check current evidence.
+- For termination, use the signed agreement, its effective date and either the
+  exact settled final invoice or an explicit no-additional-effect treatment.
+  Unresolved scoped work, issued or unposted receivables, and held retention
+  prevent recording. Recording the approved termination closes subsequent
+  billing and preserves prior invoices, journals and receipts. Existing unissued
+  drafts remain in history, and their issuance is closed with the contract.
+- For a signed variation, select the exact issued client change and its billing
+  evidence. Issuance consumes the outstanding variation value and checks the
+  signed contract ceiling again under the same opportunity lock.
+- For retention, identify the part of an existing certified deduction evidenced
+  as retention and submit the signed release terms and amount. Approved release
+  installments cannot exceed the recorded held amount. A released installment
+  supports one supplemental invoice without using the progress quantity again.
+
+Verify these commands with their separate company review bindings and named
+preparer and reviewer sessions. The source ships with no active reviewer or
+company monetary treatment preconfigured.
+
+## Settlement journal coverage
+
+Period reconciliation has its own independent company approval and recording
+step. Finance records the reviewed reconciliation for the exact period ledger,
+inventory valuation, prior periods, asset certification, and AP, AR, employee,
+payroll, bank and cash evidence. A new close request requires a current recorded
+certificate. The close operation checks it again under the fiscal-period lock
+and returns its reference on the immutable close receipt. Accepted nonzero
+purchase services without source-bound postings block certification and close.
+The full-ledger readiness gate remains subject to separate posting verification.
+
+The existing daily finance desk now includes source-bound settlement posting.
+Company settings create an approved bank/cashbox ledger account tied to its
+actual instrument and currency. AP/AR allocations, physical vouchers and
+corrections of already-posted bank matches can produce exactly two immutable
+GL lines in the current open period, with unique source keys and an exact
+receipt. Existing source and GL operator responsibilities are checked, and
+posting never initiates a payment or claims a bank refund. Settlement journals
+participate in the existing period-close snapshot. The wider ledger query is
+explicitly requested by the current client; older readers retain the earlier
+partial view. Opening balances, payroll, employee advances, expenses, other
+unallocated bank movements and a full financial-statement ledger remain
+outside this coverage. Do not enable the full-ledger-ready closure switch on
+the strength of this increment alone.
+
+## Employee custody and paid-cost journals
+
+The same daily posting desk can now record approved bank-backed advance and
+imprest funding as assets, and return settlements against the original posted
+custody account. Accepted imprest receipts and bank-confirmed expense
+reimbursement support an explicit company accounting treatment for first
+recognition into a single approved expense or asset account. The operator
+must verify that the amount was not already recognized; split treatments and
+settlement of a previously accrued expense liability are not supported by this
+flow. Source amount, approval, organization, account classification and
+currency are independently guarded in PostgreSQL. No automatic cost
+classification, payroll posting, tax calculation or additional money transfer
+is inferred. The previous native report and queue contracts remain available
+without the new opt-in query parameter. The full-ledger close readiness gate
+remains unchanged. The mixed bank/cash test now exercises the independently
+approved custody, return, accepted receipts and reimbursement sources with
+transaction-local synthetic data.
+
+## Native home and personal context
+
+The shared native home exposes specialized workspaces only after a successful
+current source authorization read. One account can reach all of its available
+operational groups; job titles and team labels never grant access. Personal
+employee details and own payslips belong to Account rather than People or
+payroll administration. The employee directory needs its own authorized read.
+Direct home/account routes use the existing current-source preflight and
+return to their originating context. Loading, failed reads, cached assignments
+and a confirmed empty assignment list are distinct presentation states.
+
+The shared tests verify route selection, revoked and duplicate routes, personal
+profile scope and assignment source states. Device rendering and authenticated
+role acceptance remain separate from these source checks.
+
+## People offboarding clearance
+
+People reads payroll obligations from the current released run in each payroll
+period. A positive entitlement remains open until the exact payroll instruction
+reconciles to independently matched and posted net payments. Missing posting,
+pending bank-result review and a returned payment keep or reopen the blocker.
+Existing opening and recovery balances also remain in scope. Source obligations
+prevent recording a normal clearance; the existing authorized exception still
+requires its own reason and leaves the financial records intact.
+
+The shared native workspace shows the outstanding obligation on its clearance
+card and binds an exception to the specific clearance selected by the operator.
+The Desktop render fixture uses that same component with synthetic cases at
+desktop and phone widths in Arabic and English.
 
 ## Internal support notes
 

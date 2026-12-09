@@ -36,22 +36,22 @@ def public_https_host(url: str) -> str:
     parsed = urlsplit(url)
     if parsed.scheme.lower() != "https" or not parsed.hostname:
         raise ValueError("requires a fully qualified HTTPS URL")
-    if parsed.username or parsed.password or parsed.fragment:
-        raise ValueError("must not contain credentials or a fragment")
+    if parsed.username is not None or parsed.password is not None or "?" in url or "#" in url:
+        raise ValueError("must not contain credentials, a query, or a fragment")
     if parsed.port not in (None, 443):
         raise ValueError("public production ingress must use HTTPS port 443")
     host = parsed.hostname.rstrip(".").lower()
-    if "." not in host or host.endswith((".local", ".localhost", ".internal", ".test")):
-        raise ValueError("requires a public DNS hostname, not an internal address")
+    if not re.fullmatch(r"(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", host):
+        raise ValueError("requires a fully qualified DNS hostname")
+    if host.endswith((".local", ".localhost", ".internal", ".test", ".invalid", ".example")):
+        raise ValueError("requires a public DNS hostname")
     if any(host.endswith(suffix) for suffix in (".sslip.io", ".nip.io")):
         raise ValueError("temporary wildcard-IP domains are not production identity domains")
     try:
         ipaddress.ip_address(host)
-        raise ValueError("use an approved production DNS name, not a raw IP")
-    except ValueError as exc:
-        if "approved production DNS" in str(exc):
-            raise
-    return host
+    except ValueError:
+        return host
+    raise ValueError("use an approved production DNS name, not a raw IP")
 
 def validate_config(environ: dict[str, str]) -> list[str]:
     errors: list[str] = []

@@ -18,12 +18,17 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -52,6 +57,19 @@ data class NativeOperationalWorkspace(
     val hostOwnsScroll: Boolean = false,
     val content: @Composable (onExit: () -> Unit) -> Unit,
 )
+
+internal val LocalWorkspaceBack = compositionLocalOf<MutableState<(() -> Unit)?>?> { null }
+
+@Composable
+internal fun OperationalWorkspaceBack(onBack: () -> Unit) {
+    val owner = LocalWorkspaceBack.current
+    val current by rememberUpdatedState(onBack)
+    DisposableEffect(owner) {
+        val callback = { current() }
+        owner?.value = callback
+        onDispose { if (owner != null && owner.value === callback) owner.value = null }
+    }
+}
 
 /** A flag or successful sign-in alone must never reveal a restricted route. */
 fun nativeWorkspaceMayBeShown(
@@ -178,9 +196,13 @@ fun NativeOperationalWorkspaceHub(
     }
 
     if (selected != null) {
+        val childBack = remember(scopeKey, authorityRevisionKey, selected.id) {
+            mutableStateOf<(() -> Unit)?>(null)
+        }
+        val navigateBack = { childBack.value?.invoke() ?: run { selectedId = null } }
         Dialog(
-            onDismissRequest = { selectedId = null },
-            properties = DialogProperties(usePlatformDefaultWidth = false),
+            onDismissRequest = navigateBack,
+            properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = false),
         ) {
             Surface(
                 modifier = Modifier.widthIn(max = 1000.dp).fillMaxWidth(0.97f).fillMaxHeight(0.95f),
@@ -200,18 +222,20 @@ fun NativeOperationalWorkspaceHub(
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                         )
-                        OutlinedButton(onClick = { selectedId = null }) {
+                        OutlinedButton(onClick = navigateBack) {
                             Text(hiltechText("رجوع", "Back"))
                         }
                     }
                     Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
-                        key(scopeKey, selected.id) {
-                            if (selected.hostOwnsScroll) {
-                                Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+                        key(scopeKey, authorityRevisionKey, selected.id) {
+                            CompositionLocalProvider(LocalWorkspaceBack provides childBack) {
+                                if (selected.hostOwnsScroll) {
+                                    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+                                        selected.content { selectedId = null }
+                                    }
+                                } else {
                                     selected.content { selectedId = null }
                                 }
-                            } else {
-                                selected.content { selectedId = null }
                             }
                         }
                     }

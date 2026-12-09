@@ -69,6 +69,7 @@ import com.hiltech.shared.core.identity.ProductOperation
 import com.hiltech.shared.core.identity.operationAvailable
 import com.hiltech.shared.core.identity.IdentityBootstrapDto
 import com.hiltech.shared.core.identity.auth.NativeOidcException
+import com.hiltech.shared.core.inbox.InboxApprovalLink
 import com.hiltech.shared.core.inbox.InboxWorkspace
 import com.hiltech.shared.core.people.EmployeeWarehouseResponsibilitiesWorkspace
 import com.hiltech.shared.core.people.EmployeeAccountWorkspace
@@ -576,6 +577,7 @@ fun main() {
                     loading = true,
                     errorMessage = null,
                     selectedEmployee = existingPeople.selectedEmployee.takeIf { sameEmployee },
+                    lastCreatedEmployeeId = null,
                     selectedWorkforceAssignment = existingPeople.selectedWorkforceAssignment.takeIf { sameEmployee },
                     selectedWorkforceHistory = existingPeople.selectedWorkforceHistory.takeIf { sameEmployee },
                     selectedOffboarding = existingPeople.selectedOffboarding.takeIf { sameEmployee },
@@ -1038,109 +1040,44 @@ fun main() {
         }
     }
 
-    fun createEmployee(
-        displayName: String,
-        employeeCode: String,
-        startDate: String,
-        employmentTypeCode: String?,
-    ) {
-        val signed =
-            shellState.value as?
-                HiltechShellState.SignedIn
-                ?: return
-        val organizationId =
-            signed.identity.organizations
-                .firstOrNull {
-                    it.primary
-                }
-                ?.organizationId
-                ?: signed.identity
-                    .organizations
-                    .firstOrNull()
-                    ?.organizationId
-                ?: return
-
-        setState(
-            signed.copy(
-                people =
-                    (signed.people
-                        ?: HiltechPeopleState())
-                        .copy(
-                            loading = true,
-                            errorMessage = null,
-                        ),
-            ),
-        )
-
+    fun createEmployee(draft: com.hiltech.shared.core.people.EmployeeCreationDraft) {
+        val signed = shellState.value as? HiltechShellState.SignedIn ?: return
+        val people = signed.people ?: return
+        if (people.loading || people.directory?.canManagePeople != true || !draft.isValid()) return
+        val organizationId = (signed.identity.organizations.firstOrNull { it.primary }
+            ?: signed.identity.organizations.firstOrNull())?.organizationId ?: return
+        val expectedSession = planningSessionScope(signed)
+        val sequence = ++employeeReadSequence
+        fun currentSession(): Boolean =
+            (shellState.value as? HiltechShellState.SignedIn)?.let { planningSessionScope(it) == expectedSession } == true &&
+                employeeReadSequence == sequence
+        val client = com.hiltech.shared.core.people.PeopleApiClient(runtime.productApiForSession(::currentSession))
+        val operationId = java.util.UUID.nameUUIDFromBytes(draft.operationSeed(signed.identity.identityId, organizationId).encodeToByteArray()).toString()
+        setState(signed.copy(people = people.copy(loading = true, errorMessage = null, selectedEmployee = null,
+            lastCreatedEmployeeId = null, selectedWorkforceAssignment = null, selectedWorkforceHistory = null, selectedOffboarding = null)))
         scope.launch {
-            runCatching {
-                runtime.createEmployee(
-                    organizationId =
-                        organizationId,
-                    displayName =
-                        displayName,
-                    employeeCode =
-                        employeeCode,
-                    startDate =
-                        startDate,
-                    employmentTypeCode =
-                        employmentTypeCode,
-                )
-            }.onSuccess { created ->
-                runCatching {
-                    runtime.peopleDirectory(
-                        organizationId,
-                    )
-                }.onSuccess { directory ->
-                    val current =
-                        shellState.value as?
-                            HiltechShellState.SignedIn
-                    if (current != null) {
-                        setState(
-                            current.copy(
-                                people =
-                                    HiltechPeopleState(
-                                        ownProfile =
-                                            current.people
-                                                ?.ownProfile,
-                                        ownWorkforceAssignment =
-                                            current.people
-                                                ?.ownWorkforceAssignment,
-                                        directory =
-                                            directory,
-                                        workforceStructure =
-                                            current.people
-                                                ?.workforceStructure,
-                                        selectedEmployee =
-                                            created.employee,
-                                        selectedWorkforceAssignment =
-                                            null,
-                                        selectedWorkforceHistory =
-                                            null,
-                                    ),
-                            ),
-                        )
-                    }
-                }.onFailure(::showFailure)
-            }.onFailure { failure ->
-                val current =
-                    shellState.value as?
-                        HiltechShellState.SignedIn
-                if (current != null) {
-                    setState(
-                        current.copy(
-                            people =
-                                (current.people
-                                    ?: HiltechPeopleState())
-                                    .copy(
-                                        loading = false,
-                                        errorMessage =
-                                            failure.message
-                                                ?: "Employee could not be created.",
-                                    ),
-                        ),
-                    )
-                }
+            val result = runCatching {
+                client.create(draft.request(operationId, organizationId), runtime.physicalWarehouseInstallationId)
+                    .employee.also { check(draft.matches(it, organizationId)) { "Employee receipt scope mismatch" } }
+            }
+            if (!currentSession()) return@launch
+            val employee = result.getOrNull()
+            val directoryResult = if (employee != null) runCatching {
+                client.directory(organizationId, runtime.physicalWarehouseInstallationId)
+            } else null
+            if (!currentSession()) return@launch
+            SwingUtilities.invokeLater {
+                if (!currentSession()) return@invokeLater
+                val current = shellState.value as? HiltechShellState.SignedIn ?: return@invokeLater
+                val directory = if (directoryResult == null) current.people?.directory else directoryResult.getOrNull()
+                shellState.value = current.copy(people = (current.people ?: HiltechPeopleState()).copy(
+                    loading = false, directory = directory,
+                    selectedEmployee = employee.takeIf { directory?.canManagePeople == true },
+                    lastCreatedEmployeeId = employee?.employeeId?.takeIf { directory?.canManagePeople == true },
+                    selectedWorkforceAssignment = null, selectedWorkforceHistory = null, selectedOffboarding = null,
+                    errorMessage = result.exceptionOrNull()?.let { it.message ?: "Employee could not be created. Retry the same details." }
+                        ?: directoryResult?.exceptionOrNull()?.let { "Employee recorded. Refresh People to load the current directory." },
+                ))
             }
         }
     }
@@ -2813,6 +2750,30 @@ fun main() {
                     current != null && planningSessionScope(current) == employeeSessionScope
                 }
             }
+            val settlementLedger = remember(workspaceApi) {
+                com.hiltech.shared.core.finance.FinanceSettlementLedgerApiClient(workspaceApi)
+            }
+            val accountingDesk = remember(workspaceApi) {
+                com.hiltech.shared.core.finance.FinanceAccountingDeskApiClient(workspaceApi)
+            }
+            val projectFinance = remember(workspaceApi) {
+                com.hiltech.shared.core.finance.FinanceProjectSourceApiClient(workspaceApi)
+            }
+            val servicePayableSession = remember(workspaceApi) {
+                com.hiltech.shared.core.finance.ServicePayableCommandSession()
+            }
+            val sessionFinanceEvidence = remember(workspaceApi) {
+                com.hiltech.shared.core.finance.FinanceEvidenceReadApis(workspaceApi)
+            }
+            val projectCostDistributionSession = remember(projectFinance) {
+                com.hiltech.shared.core.finance.ProjectCostDistributionSession()
+            }
+            val periodCloseReviews = remember(workspaceApi) {
+                com.hiltech.shared.core.finance.FinanceGlPeriodCloseApiClient(workspaceApi)
+            }
+            val sessionWorkforce = remember(workspaceApi) {
+                com.hiltech.shared.core.people.WorkforceAssignmentApiClient(workspaceApi)
+            }
             val sessionOnboarding = remember(workspaceApi) {
                 com.hiltech.shared.core.people.OnboardingApiClient(workspaceApi)
             }
@@ -2821,6 +2782,9 @@ fun main() {
             }
             val sessionApprovals = remember(workspaceApi) {
                 com.hiltech.shared.core.approval.ApprovalApiClient(workspaceApi)
+            }
+            val executiveProjectHealth = remember(workspaceApi) {
+                com.hiltech.shared.core.work.ReviewProgressHealthApiClient(workspaceApi)
             }
             val purchaseReviews = remember(workspaceApi) {
                 com.hiltech.shared.core.procurement.PurchaseOrderReviewApiClient(workspaceApi)
@@ -2834,6 +2798,7 @@ fun main() {
             val supportWarranty = remember(workspaceApi) { com.hiltech.shared.core.service.WarrantyCoverageReadinessApiClient(workspaceApi) }
             val supportTime = remember(workspaceApi) { com.hiltech.shared.core.service.SupportTimeApiClient(workspaceApi) }
             val supportAgenda = remember(workspaceApi) { com.hiltech.shared.core.service.MaintenanceAgendaApiClient(workspaceApi) }
+            val maintenanceSource = remember(workspaceApi) { com.hiltech.shared.core.service.MaintenanceApiClient(workspaceApi) }
             val serviceDelivery = remember(workspaceApi) {
                 com.hiltech.shared.core.service.ServiceDeliveryApiClient(workspaceApi)
             }
@@ -2842,6 +2807,9 @@ fun main() {
             }
             val serviceReviews = remember(workspaceApi) {
                 com.hiltech.shared.core.service.HandoverReviewApiClient(workspaceApi)
+            }
+            val financingReviews = remember(workspaceApi) {
+                com.hiltech.shared.core.finance.FinanceFinancingReviewApiClient(workspaceApi)
             }
             val serviceEvidence = remember(workspaceApi) {
                 runtime.evidenceApiForSession(workspaceApi)
@@ -2878,6 +2846,23 @@ fun main() {
                     current != null && planningSessionScope(current) == employeeSessionScope
                 }
             }
+            val inboxContent: @androidx.compose.runtime.Composable (InboxApprovalLink?, () -> Unit) -> Unit = { link, back ->
+                InboxWorkspace(
+                    sessionScope = employeeSessionScope,
+                    inbox = sessionInbox,
+                    approvals = sessionApprovals,
+                    purchaseReviews = purchaseReviews,
+                    financingReviews = financingReviews,
+                    stockConsumptionReviews = accountingDesk,
+                    periodCloseReviews = periodCloseReviews,
+                    exportFinancingDocument = { name, type, bytes, digest -> serviceDocuments.exportDocument(name,type,bytes,digest) },
+                    onReauthenticate = { signIn(true) },
+                    installationId = runtime.physicalWarehouseInstallationId,
+                    newOperationId = { java.util.UUID.randomUUID().toString() },
+                    approvalLink = link,
+                    onExitApproval = back,
+                )
+            }
             HiltechShell(
                 state = shellState.value,
                 operationalFocusRequest = com.hiltech.shared.core.NativeWorkspaceOpenRequest("company-administration", companySettingsFocusRequest),
@@ -2895,6 +2880,18 @@ fun main() {
                     ProductOperation.PROCUREMENT_OFFICE_STOCK, ProductOperation.PROCUREMENT_WAREHOUSE_REPLENISHMENT,
                     ProductOperation.PROCUREMENT_PO_RECEIVING, ProductOperation.PROCUREMENT_SUPPLIER_INVOICES,
                 ).any(::operationAvailable),
+                employeeInitialAssignmentWorkspace = { employee ->
+                    employeeDrafts.SaveableStateProvider("initial-assignment:$employeeSessionScope:${employee.employeeId}") {
+                        com.hiltech.shared.core.people.EmployeeInitialAssignmentWorkspace(
+                            employee = employee, sessionScope = employeeSessionScope,
+                            client = sessionWorkforce, installationId = runtime.physicalWarehouseInstallationId,
+                            newOperationId = { java.util.UUID.randomUUID().toString() },
+                            nowUtc = { java.time.Instant.now().toString() },
+                            onAssignmentReady = { selectEmployee(employee.employeeId) },
+                            onReauthenticate = { signIn(true) },
+                        )
+                    }
+                },
                 employeeAccountWorkspace = { employee ->
                     navigationIdentity?.let { identity ->
                         employeeDrafts.SaveableStateProvider("$employeeSessionScope:${employee.employeeId}") {
@@ -2952,17 +2949,7 @@ fun main() {
                     }
                 },
                 inboxWorkspace = {
-                    navigationIdentity?.let { identity ->
-                        InboxWorkspace(
-                            sessionScope = employeeSessionScope,
-                            inbox = sessionInbox,
-                            approvals = sessionApprovals,
-                            purchaseReviews = purchaseReviews,
-                            onReauthenticate = { signIn(true) },
-                            installationId = runtime.physicalWarehouseInstallationId,
-                            newOperationId = { java.util.UUID.randomUUID().toString() },
-                        )
-                    }
+                    if (navigationIdentity != null) inboxContent(null) {}
                 },
                 operationalWorkspaces = (shellState.value as? HiltechShellState.SignedIn)?.let { signed ->
                     val org = signed.identity.organizations.firstOrNull { it.primary }
@@ -2982,6 +2969,12 @@ fun main() {
                                     selectProject(projectId)
                                     executiveProjectFocus += 1
                                 },
+                                warehouse = runtime.physicalWarehouseApi,
+                                approvalDetail = { link, back -> inboxContent(link, back) },
+                                projectDetails = serviceProjects,
+                                projectHealth = executiveProjectHealth,
+                                projectFinance = projectFinance.takeIf { operationAvailable(ProductOperation.FINANCE_PROJECT_SOURCES) },
+                                onReauthenticate = { signIn(true) },
                             ))
                         }
                         if (operationAvailable(ProductOperation.PAYROLL_PAYSLIPS)) {
@@ -3099,6 +3092,8 @@ fun main() {
                                 organizationId = org.organizationId,
                                 installationId = runtime.physicalWarehouseInstallationId,
                                 newOperationId = { java.util.UUID.randomUUID().toString() },
+                                projectFinance = projectFinance.takeIf { operationAvailable(ProductOperation.FINANCE_PROJECT_SOURCES) },
+                                onReauthenticate = { signIn(true) },
                                 pickLogo = {
                                     kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                                         val chosen = java.util.concurrent.atomic.AtomicReference<java.io.File?>()
@@ -3150,6 +3145,7 @@ fun main() {
                                 warrantyApi = supportWarranty,
                                 timeApi = supportTime,
                                 agendaApi = supportAgenda,
+                                maintenanceApi = maintenanceSource,
                                 identityId = signed.identity.identityId,
                                 organizationId = org.organizationId,
                                 installationId = runtime.physicalWarehouseInstallationId,
@@ -3174,6 +3170,8 @@ fun main() {
                                 installationId = runtime.physicalWarehouseInstallationId,
                                 apis = runtime.financeEvidenceReadApis,
                                 newOperationId = { java.util.UUID.randomUUID().toString() },
+                                settlementLedger = settlementLedger,
+                                onReauthenticate = { signIn(true) },
                             ))
                         }
                         if (operationAvailable(ProductOperation.FINANCE_BANK_STATEMENT_INTAKE)) {
@@ -3234,14 +3232,40 @@ fun main() {
                                 },
                             ))
                         }
+                        if (operationAvailable(ProductOperation.FINANCE_AP_AR_BALANCES)) {
+                            add(com.hiltech.shared.core.finance.financeAccountingDeskWorkspace(
+                                client = accountingDesk, identityId = signed.identity.identityId,
+                                organizationId = org.organizationId, installationId = runtime.physicalWarehouseInstallationId,
+                                ledgerEnabled = operationAvailable(ProductOperation.FINANCE_AP_REPORTING),
+                                stockFlowOperator = operationAvailable(ProductOperation.FINANCE_AP_POSTING),
+                                newOperationId = { java.util.UUID.randomUUID().toString() },
+                                onReauthenticate = { signIn(true) },
+                                valuationEvidence = serviceEvidence,
+                                pickValuationDocument = { serviceDocuments.pickDocument() },
+                                supplierClaims = runtime.financeEvidenceReadApis.paymentReadiness,
+                            ))
+                        }
+                        if (operationAvailable(ProductOperation.FINANCE_PROJECT_SOURCES)) {
+                            add(com.hiltech.shared.core.finance.financeProjectSourcesWorkspace(
+                                client = projectFinance,
+                                org = org.organizationId,
+                                installation = runtime.physicalWarehouseInstallationId,
+                                onReauthenticate = { signIn(true) },
+                                newAllocationOperation = { java.util.UUID.randomUUID().toString() },
+                                costDistributionSession = projectCostDistributionSession,
+                            ))
+                        }
                         if (financeOperationsAvailable()) {
                             add(financeEvidenceReadNativeWorkspace(
                                 identityId = signed.identity.identityId,
                                 organizationId = org.organizationId,
                                 installationId = runtime.physicalWarehouseInstallationId,
-                                apis = runtime.financeEvidenceReadApis,
+                                apis = sessionFinanceEvidence,
                                 reviewPreparationEnabled = financeOperationsAvailable(),
                                 newOperationId = { java.util.UUID.randomUUID().toString() },
+                                financingEvidence = serviceEvidence,
+                                servicePayableSession = servicePayableSession,
+                                pickFinancingDocument = { serviceDocuments.pickDocument() },
                             ))
                         }
                         if (operationAvailable(ProductOperation.PROCUREMENT_SUPPLIER_INVOICES)) {

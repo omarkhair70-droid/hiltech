@@ -22,6 +22,9 @@ val hiltechDesktopLauncherProperties = listOf(
     "hiltech.oidcIssuerUri",
     "hiltech.oidcClientId",
 )
+val developmentPackage = providers.gradleProperty("hiltech.developmentPackage")
+    .map(String::toBooleanStrict)
+    .getOrElse(false)
 
 // Hosted Linux evidence jobs render real Compose windows without GPU access.
 // Keep this limited to evidence JavaExec tasks, never the production launcher.
@@ -81,15 +84,15 @@ compose.desktop {
 
         nativeDistributions {
             targetFormats(TargetFormat.Exe, TargetFormat.Msi)
-            packageName = "HILTECH"
-            packageVersion = "0.1.1"
+            packageName = if (developmentPackage) "HILTECH Development" else "HILTECH"
+            packageVersion = providers.gradleProperty("hiltech.releaseVersion").getOrElse("0.1.1")
             // DesktopIdentityRuntime binds the native browser callback on loopback.
             modules("jdk.httpserver")
             windows {
                 perUserInstall = true
-                upgradeUuid = "c6fb84f4-f9b9-36ed-bfea-9d872b1be327"
+                upgradeUuid = if (developmentPackage) "328dfab7-89aa-4ede-a636-d44d2f8ce0c5" else "c6fb84f4-f9b9-36ed-bfea-9d872b1be327"
                 menu = true
-                menuGroup = "HILTECH"
+                menuGroup = if (developmentPackage) "HILTECH Development" else "HILTECH"
             }
         }
     }
@@ -188,4 +191,36 @@ tasks.register<JavaExec>("renderPhase5WarehouseEvidence") {
     dependsOn(tasks.named("testClasses"))
     classpath = testRuntimeClasspath
     mainClass.set("com.hiltech.desktop.evidence.Phase5WarehouseRenderEvidenceKt")
+}
+
+tasks.register<JavaExec>("renderCommercialRenewalEvidence") {
+    group = "verification"
+    description = "Renders and exercises the Commercial renewal form in Arabic and English."
+    dependsOn(tasks.named("testClasses"))
+    classpath = testRuntimeClasspath
+    mainClass.set("com.hiltech.desktop.evidence.CommercialRenewalRenderEvidenceKt")
+}
+
+tasks.register<JavaExec>("renderProjectFinanceEvidence") {
+    group = "verification"
+    description = "Renders the current project finance records and opens source references in both languages."
+    dependsOn(tasks.named("testClasses"))
+    classpath = testRuntimeClasspath
+    mainClass.set("com.hiltech.desktop.evidence.ProjectFinanceRenderEvidenceKt")
+}
+
+tasks.register<JavaExec>("renderFixedAssetEvidence") {
+    group = "verification"
+    description = "Renders posted fixed asset cutover and sale treatments in both languages."
+    dependsOn(tasks.named("testClasses"))
+    classpath = testRuntimeClasspath
+    mainClass.set("com.hiltech.desktop.evidence.FixedAssetRenderEvidenceKt")
+}
+
+tasks.register<JavaExec>("verifyServicePayableRecovery") {
+    group = "verification"
+    description = "Exercises purchased-service command recovery and denied access in the Desktop Compose UI."
+    dependsOn(tasks.named("testClasses"))
+    classpath = testRuntimeClasspath
+    mainClass.set("com.hiltech.desktop.evidence.ServicePayableRecoveryEvidenceKt")
 }

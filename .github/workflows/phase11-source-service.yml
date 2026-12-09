@@ -11,6 +11,8 @@ on:
       - "server/application/src/test/kotlin/com/hiltech/server/service/**"
       - "shared/core/src/commonMain/kotlin/com/hiltech/shared/core/service/**"
       - "shared/core/src/commonTest/kotlin/com/hiltech/shared/core/service/**"
+      - "shared/core/src/commonMain/kotlin/com/hiltech/shared/core/CommercialDealWorkspaceSection.kt"
+      - "apps/desktopApp/src/test/kotlin/com/hiltech/desktop/evidence/CommercialRenewalRenderEvidence.kt"
       - "scripts/ci/phase11-*.sql"
   workflow_dispatch:
 
@@ -97,6 +99,8 @@ jobs:
           # DatabaseMigrationContractTest already applied all numbered SQL to this disposable PostgreSQL.
           psql -h localhost -U hiltech -d hiltech -v ON_ERROR_STOP=1 -f scripts/ci/phase11-schema-source-check.sql
           psql -h localhost -U hiltech -d hiltech -v ON_ERROR_STOP=1 -f scripts/ci/phase11-postgres-negative-contract.sql
+          psql -h localhost -U hiltech -d hiltech -v ON_ERROR_STOP=1 -f scripts/ci/phase11-preventive-cancellation-contract.sql
+          psql -h localhost -U hiltech -d hiltech -v ON_ERROR_STOP=1 -f scripts/ci/phase11-service-renewal-contract.sql
           echo "PHASE11_NUMBERED_SCHEMA_AND_NEGATIVE_PROOFS_PASS"
 
   native-source-compile:
@@ -119,7 +123,7 @@ jobs:
 
       - name: Build shared Compose and desktop
         run: |
-          ./gradlew :shared:core:desktopTest :apps:desktopApp:compileKotlin \
+          ./gradlew :shared:core:desktopTest :apps:desktopApp:renderCommercialRenewalEvidence \
             --no-configuration-cache --console=plain
 
       - name: Build Android debug APK from current shared source

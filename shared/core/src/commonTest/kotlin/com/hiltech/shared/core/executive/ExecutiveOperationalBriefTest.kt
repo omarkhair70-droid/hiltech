@@ -100,7 +100,7 @@ class ExecutiveOperationalBriefTest {
         assertTrue(lane.entries.first().detail.contains("Source blocker"))
         assertEquals("2026-11-23T02:01:00Z", lane.entries.first().observedAt)
         assertEquals(ExecutiveDestination(
-            ExecutiveDestinationKind.PROJECT_HEALTH, projectId,
+            ExecutiveDestinationKind.PROJECT_HEALTH, projectId, signalSourceId = signalId,
         ), lane.entries.first().destination)
         assertTrue(lane.incomplete)
         assertFalse(lane.extraVisibleItems)
