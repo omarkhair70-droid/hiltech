@@ -527,8 +527,11 @@ class CommercialService(
         val validity = date(r.validityDate)
         val payment = required(r.paymentTerms,10000)
         val delivery = required(r.deliveryTerms,10000)
+        val discount = r.discountAmount ?: BigDecimal.ZERO
+        val tax = r.taxAmount ?: BigDecimal.ZERO
+        val normalized = r.copy(discountAmount = discount, taxAmount = tax)
         val target = this.id("quote",key)
-        val replay = execute(key,actor,"COMMERCIAL_QUOTE_DRAFT",target,"$id|$r",correlation) {
+        val replay = execute(key,actor,"COMMERCIAL_QUOTE_DRAFT",target,"$id|$normalized",correlation) {
             lockOpportunity(id)
             val parent = op(id,actor,"SALES_WRITE");open(parent)
             val boq = row(
@@ -545,9 +548,9 @@ class CommercialService(
             val subtotal = lines.fold(BigDecimal.ZERO) { sum,l ->
                 sum + commercialExactLineTotal(l["quantity"] as BigDecimal,l["sell_unit_price"] as BigDecimal)
             }
-            amount(r.discountAmount); amount(r.taxAmount)
-            if (r.discountAmount > subtotal) throw commercialError("COMMERCIAL_DISCOUNT_INVALID", "Discount exceeds subtotal.", HttpStatus.BAD_REQUEST)
-            val total = subtotal - r.discountAmount + r.taxAmount
+            amount(discount); amount(tax)
+            if (discount > subtotal) throw commercialError("COMMERCIAL_DISCOUNT_INVALID", "Discount exceeds subtotal.", HttpStatus.BAD_REQUEST)
+            val total = subtotal - discount + tax
             amount(total)
             val company = parent["organization_id"] as UUID
             val prefix = CommercialDocumentSettings.read(jdbc,company).profile.quotePrefix
@@ -561,7 +564,7 @@ class CommercialService(
                    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                 target,parent["organization_id"],id,parent["client_organization_id"],boq["scope_version_id"],
                 boqId,next("commercial_quote_version",id),code,
-                boq["currency"],total,payment,delivery,r.exclusions.trim(),validity,actor,now(),r.discountAmount,r.taxAmount,
+                boq["currency"],total,payment,delivery,r.exclusions.trim(),validity,actor,now(),discount,tax,
             )
             lines.forEachIndexed { i,l ->
                 jdbc.update(
