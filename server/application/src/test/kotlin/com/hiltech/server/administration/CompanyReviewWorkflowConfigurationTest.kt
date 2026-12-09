@@ -13,7 +13,11 @@ class CompanyReviewWorkflowConfigurationTest {
         val environment = MockEnvironment()
         val catalog = CompanyReviewWorkflowConfiguration(environment)
         assertEquals(23, CompanyReviewPolicyKeys.defaults.size)
-        assertEquals(47, CompanyReviewWorkflow.entries.size)
+        assertEquals(48, CompanyReviewWorkflow.entries.size)
+        val quote = CompanyReviewWorkflow.COMMERCIAL_QUOTE
+        assertEquals("COMMERCIAL_QUOTE_RELEASE", catalog.key(quote))
+        assertEquals("COMMERCIAL_QUOTE_REVIEWER", catalog.authorityKey(quote))
+        assertEquals("COMMERCIAL_QUOTE", quote.subjectType)
         val servicePayable = CompanyReviewWorkflow.FINANCE_SERVICE_PAYABLE
         assertEquals("FINANCE_SERVICE_PAYABLE_REVIEW", catalog.key(servicePayable))
         assertEquals("FINANCE_SERVICE_PAYABLE_REVIEWER", catalog.authorityKey(servicePayable))

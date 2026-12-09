@@ -470,6 +470,7 @@ private fun workflowLabel(workflow: String): String = when (workflow) {
     "PAYROLL_SOURCE" -> hiltechText("مراجعة مدخلات الرواتب", "Payroll input review")
     "PAYROLL_RUN" -> hiltechText("اعتماد كشف الرواتب", "Payroll run approval")
     "FINANCE_PAYROLL_RESULT" -> hiltechText("مراجعة نتائج صرف الرواتب", "Payroll disbursement review")
+    "COMMERCIAL_QUOTE" -> hiltechText("اعتماد عرض السعر", "Quotation approval")
     "PROCUREMENT_PO" -> hiltechText("اعتماد مقترحات الشراء", "Purchase proposal approval")
     "PROCUREMENT_PO_DELIVERY" -> hiltechText("اعتماد تعديل تسليم أمر الشراء", "Purchase delivery amendment approval")
     "PROCUREMENT_SERVICE_ORDER" -> hiltechText("اعتماد أوامر خدمات الموردين", "Supplier service order approval")
@@ -519,6 +520,7 @@ private fun workflowLabel(workflow: String): String = when (workflow) {
 private fun workflowGroup(workflow: String): String = when {
     workflow.startsWith("PAYROLL") || workflow == "FINANCE_PAYROLL_RESULT" -> "PAYROLL"
     workflow.startsWith("FINANCE") -> "FINANCE"
+    workflow == "COMMERCIAL_QUOTE" -> "COMMERCIAL"
     workflow.startsWith("PROCUREMENT") -> "PROCUREMENT"
     else -> "SERVICE"
 }
@@ -527,6 +529,7 @@ private fun workflowGroup(workflow: String): String = when {
 private fun workflowGroupLabel(group: String): String = when (group) {
     "PAYROLL" -> hiltechText("الرواتب", "Payroll")
     "FINANCE" -> hiltechText("المالية", "Finance")
+    "COMMERCIAL" -> hiltechText("المبيعات والمناقصات", "Sales and tenders")
     "PROCUREMENT" -> hiltechText("المشتريات", "Procurement")
     else -> hiltechText("التسليم والضمان", "Handover and warranty")
 }
