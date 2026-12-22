@@ -67,10 +67,24 @@ print((x1+x2)//2, (y1+y2)//2)
 
 submit_tag synthetic-current-tag
 current="$(wait_for_text 'SYNTH-PASSPORT')"
-[[ "$current" == *'SYNTH-ASSET-BIN'* && "$current" == *'Required calibration has expired'* &&
+# The shell starts in Arabic. UIAutomator only reports the visible viewport.
+# Keep the original assertions and inspect the remainder of this same lookup.
+for ((page=0; page<4; page++)); do
+  if [[ "$current" == *'Calibration certificate on file'* ]]; then break; fi
+  adb shell input swipe 540 1700 540 980 300
+  sleep 1
+  current+="$(dump_ui)"
+done
+[[ "$current" == *'SYNTH-ASSET-BIN'* &&
+  ( "$current" == *'انتهت صلاحية المعايرة المطلوبة'* || "$current" == *'Required calibration has expired'* ) &&
   "$current" == *'Maintenance in progress'* && "$current" == *'Calibration certificate on file'* &&
   "$current" != *'Replace primary tag'* && "$current" != *'Acquisition'* ]]
 adb exec-out screencap -p > "$report_dir/android-current-asset.png"
+# Restore the input field before testing that a retired code clears the result.
+for ((back=0; back<page; back++)); do
+  adb shell input swipe 540 980 540 1700 300
+  sleep 1
+done
 submit_tag synthetic-retired-tag
 unavailable="$(wait_for_text 'Asset tag unavailable.')"
 [[ "$unavailable" != *'SYNTH-PASSPORT'* ]]

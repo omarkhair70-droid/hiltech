@@ -10,6 +10,10 @@ import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.unit.dp
 import com.hiltech.shared.core.AssetInventoryState
 import com.hiltech.shared.core.AssetLookupState
@@ -104,8 +108,21 @@ fun main() = runBlocking<Unit> {
     }
     try {
         captureScene(scene, directory.resolve("warehouse-setup.png"))
-        check(scroll.maxValue in 1 until Int.MAX_VALUE)
-        scroll.scrollTo(scroll.maxValue)
+        // Import review is a separate workspace tab. Scrolling the overview cannot open it.
+        val tab = scene.awaitWarehouseText("مراجعة الاستيراد", "Import review", clickable = true)
+        check(tab.config[SemanticsActions.OnClick].action?.invoke() == true)
+        scene.awaitWarehouseText("Legacy Import Review")
+        val batch = requireNotNull(state.selectedImport)
+        scene.awaitWarehouseText(batch.sourceFileName + " · " + batch.state + " · " + batch.rows.size + " rows")
+        val row = batch.rows.single()
+        val rendered = scene.awaitWarehouseText(row.sourceSheet + " · row " + row.sourceRowNumber + " · " + row.reviewState)
+        // Position the actual synthetic review row inside the captured viewport.
+        val target = (rendered.positionInRoot.y.toInt() - 200).coerceIn(0, scroll.maxValue)
+        scroll.scrollTo(target)
+        val visible = scene.awaitWarehouseText(requireNotNull(row.normalizedDescription))
+        check(visible.boundsInWindow.height > 0f && visible.boundsInWindow.top < 940f) {
+            "The synthetic import review row is outside the captured window"
+        }
         captureScene(scene, directory.resolve("import-review.png"))
         println("HILTECH_PHASE5_WAREHOUSE_RENDER_CAPTURED synthetic=true")
     } finally {
@@ -694,6 +711,24 @@ private fun captureScene(scene: ImageComposeScene, output: Path) {
             Files.write(output, encoded.bytes)
         }
     }
+}
+
+@OptIn(ExperimentalComposeUiApi::class)
+private suspend fun ImageComposeScene.awaitWarehouseText(
+    vararg labels: String,
+    clickable: Boolean = false,
+): SemanticsNode {
+    fun find(node: SemanticsNode): SemanticsNode? =
+        node.takeIf {
+            it.config.getOrNull(SemanticsProperties.Text)?.any { text -> text.text in labels } == true &&
+                (!clickable || it.config.getOrNull(SemanticsActions.OnClick) != null)
+        } ?: node.children.firstNotNullOfOrNull(::find)
+    repeat(40) {
+        render().close()
+        semanticsOwners.firstNotNullOfOrNull { find(it.rootSemanticsNode) }?.let { return it }
+        kotlinx.coroutines.delay(50)
+    }
+    error("Missing warehouse content: " + labels.joinToString())
 }
 
 private fun syntheticWarehouse(): HiltechWarehouseState {
