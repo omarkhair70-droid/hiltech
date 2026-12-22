@@ -4,12 +4,14 @@
     <application
         android:name=".HiltechApplication"
         android:allowBackup="false"
-        android:label="HILTECH"
+        android:label="${hiltechAppName}"
         android:supportsRtl="true">
         <activity
             android:name=".MainActivity"
             android:exported="true"
-            android:launchMode="singleTop">
+            android:launchMode="singleTop"
+            android:theme="@style/Theme.Hiltech"
+            android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
@@ -19,7 +21,7 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data
-                    android:scheme="com.hiltech.app"
+                    android:scheme="${hiltechRedirectScheme}"
                     android:path="/oauth2redirect" />
             </intent-filter>
         </activity>

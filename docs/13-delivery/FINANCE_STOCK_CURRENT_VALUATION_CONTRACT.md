@@ -1,0 +1,7 @@
+# V0162 — current recorded inventory valuation and ledger comparison
+
+Read-only projection over existing immutable physical movements, issued-custody ledger, exact carrying roots and allocations. Compare quantities separately at each location and custody requirement/employee pool. Include on-hand and outstanding issued material, not consumed quantities. Unresolved or stale movements and invalid/unmatched residual layers prevent an item from being valued. Multiple already-known remaining layers are summed within each currency and inventory account; no new FIFO, weighted-average or other cost policy is chosen.
+
+Known item carrying amounts are compared against the net recorded inventory-account GL balances from opening, AP, AR, AP reversals, settlement and payroll journal families, separately per account/currency. A difference is against known amounts only while any item or consumption/shortage posting is incomplete. A recorded match is not a physical stock count, full company valuation, or historical period-end valuation. No accounting mutation, policy activation or inferred zero for unknown items. The report is a current transaction-consistent observation, not an as-of historical report; period close integration remains separate.
+
+The scoped no-store endpoint uses existing accounting desk reporting authority. Native UI, exact-head disposable database and device verification, multi-layer outgoing allocation policy and closeout remain open.

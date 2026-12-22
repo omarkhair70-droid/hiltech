@@ -7,6 +7,7 @@ import io.ktor.http.encodeURLQueryComponent
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
+import kotlinx.coroutines.CancellationException
 
 /**
  * Same HILTECH authenticated HTTP transport as People/Projects.
@@ -21,6 +22,82 @@ class WarehouseApiClient(
         explicitNulls = false
     },
 ) {
+    suspend fun employeeWarehouseResponsibilities(
+        employeeId: String,
+        installationId: String,
+    ): EmployeeWarehouseResponsibilitiesDto = get(
+        "/v1/employees/" + uuid(employeeId) + "/warehouse-responsibilities",
+        installationId,
+        EmployeeWarehouseResponsibilitiesDto.serializer(),
+    )
+
+    suspend fun applyEmployeeWarehouseAuthority(
+        intent: EmployeeWarehouseAuthorityIntent,
+        installationId: String,
+        priorOutcomeUnknown: Boolean = false,
+        onCommandSending: () -> Unit = {},
+    ): WarehouseAuthorityCommandResponseDto {
+        require(intent.authorityKey in setOf("WAREHOUSE_VIEWER", "WAREHOUSE_OPERATOR"))
+        uuid(intent.organizationId)
+        uuid(intent.principalId)
+        uuid(intent.employeeId)
+        require(intent.employeeVersion >= 1)
+        if (!priorOutcomeUnknown) {
+            val employee = try {
+                employeeWarehouseResponsibilities(intent.employeeId, installationId)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                throw EmployeeWarehousePreparationException("EMPLOYEE_RESPONSIBILITY_PREFLIGHT_FAILED")
+            }
+            if (employee.employeeId != intent.employeeId || employee.organizationId != intent.organizationId ||
+                employee.employeeVersion != intent.employeeVersion || employee.linkedIdentityId != intent.principalId ||
+                employee.accountStatus != "CURRENT" || employee.scope != "MANAGED_WAREHOUSES_ONLY") {
+                throw EmployeeWarehousePreparationException("EMPLOYEE_RESPONSIBILITY_TARGET_CHANGED")
+            }
+        }
+        // Unknown retries deliberately retain the captured account and operation.
+        // People links cannot transfer this account to another person; Warehouse
+        // rechecks current membership when executing the existing command.
+        onCommandSending()
+        val result = when (intent.action) {
+            "GRANT" -> grantWarehouseAuthority(
+                intent.warehouseId,
+                WarehouseAuthorityGrantRequestDto(
+                    operationId = intent.operationId,
+                    authorityKey = intent.authorityKey,
+                    principalType = "USER",
+                    principalId = intent.principalId,
+                    effectiveFrom = intent.effectiveFrom,
+                    clientOccurredAt = intent.clientOccurredAt,
+                ),
+                installationId,
+            )
+            "END" -> endWarehouseAuthority(
+                intent.warehouseId,
+                requireNotNull(intent.bindingId),
+                AuthorityEndRequestDto(
+                    operationId = intent.operationId,
+                    baseVersion = requireNotNull(intent.baseVersion).also { require(it >= 1) },
+                    clientOccurredAt = intent.clientOccurredAt,
+                ),
+                installationId,
+            )
+            else -> error("Unknown warehouse responsibility action")
+        }
+        // A response for another employee/warehouse is not an acknowledgement.
+        require(result.warehouseId == intent.warehouseId && result.principalId == intent.principalId)
+        require(result.organizationId == intent.organizationId && result.operationId == intent.operationId)
+        require(result.principalType == "USER" && result.authorityKey == intent.authorityKey)
+        // A successful grant may have been ended before its lost response is
+        // replayed. Its acknowledgement and present-day access are separate.
+        require(if (intent.action == "GRANT") result.current || result.replayed else !result.current)
+        uuid(result.bindingId)
+        require(result.version >= 1)
+        if (intent.action == "END") require(result.bindingId == intent.bindingId)
+        return result
+    }
+
     suspend fun fulfillmentRecipients(warehouse: String, search: String, installationId: String): List<FulfillmentEmployeeChoiceDto> =
         get("/v1/warehouses/" + uuid(warehouse) + "/fulfillment-recipients?search=" + search.encodeURLQueryComponent(),
             installationId, ListSerializer(FulfillmentEmployeeChoiceDto.serializer()))
@@ -167,6 +244,17 @@ class WarehouseApiClient(
     suspend fun assetPassport(id: String, installationId: String): AssetPassportDto =
         get("/v1/assets/" + uuid(id), installationId, AssetPassportDto.serializer())
 
+    internal suspend fun retirement(asset: String, installationId: String): AssetRetirementPageDto =
+        get("/v1/assets/" + uuid(asset) + "/retirement", installationId, AssetRetirementPageDto.serializer())
+
+    internal suspend fun prepareRetirement(asset: String, input: PrepareRetirementDto, installationId: String): AssetRetirementDto =
+        post("/v1/assets/" + uuid(asset) + "/retirement", input.operationId,
+            json.encodeToString(PrepareRetirementDto.serializer(), input), installationId, AssetRetirementDto.serializer())
+
+    internal suspend fun recordRetirement(asset: String, id: String, input: FinalizeRetirementDto, installationId: String): AssetRetirementDto =
+        post("/v1/assets/" + uuid(asset) + "/retirement/" + uuid(id) + "/outcome", input.operationId,
+            json.encodeToString(FinalizeRetirementDto.serializer(), input), installationId, AssetRetirementDto.serializer())
+
     suspend fun assetMovements(id: String, installationId: String): List<AssetMovementDto> =
         get("/v1/assets/" + uuid(id) + "/movements", installationId, ListSerializer(AssetMovementDto.serializer()))
 
@@ -265,6 +353,25 @@ class WarehouseApiClient(
             installationId, ReceivingDirectoryDto.serializer())
     }
 
+    internal suspend fun supplierReturnClaims(record: String, installationId: String): SupplierReturnPageDto =
+        get("/v1/receiving/" + uuid(record) + "/supplier-return-claims", installationId, SupplierReturnPageDto.serializer())
+
+    internal suspend fun prepareSupplierReturn(record: String, input: PrepareSupplierReturnDto, installationId: String): SupplierReturnClaimDto =
+        post("/v1/receiving/" + uuid(record) + "/supplier-return-claims", input.operationId,
+            json.encodeToString(PrepareSupplierReturnDto.serializer(), input), installationId, SupplierReturnClaimDto.serializer())
+
+    internal suspend fun dispatchSupplierReturn(record: String, claim: String, input: RecordSupplierReturnDispatchDto, installationId: String): SupplierReturnClaimDto =
+        post("/v1/receiving/" + uuid(record) + "/supplier-return-claims/" + uuid(claim) + "/dispatch", input.operationId,
+            json.encodeToString(RecordSupplierReturnDispatchDto.serializer(), input), installationId, SupplierReturnClaimDto.serializer())
+
+    internal suspend fun recordSupplierReturnResponse(record: String, claim: String, input: RecordSupplierReturnResponseDto, installationId: String): SupplierReturnClaimDto =
+        post("/v1/receiving/" + uuid(record) + "/supplier-return-claims/" + uuid(claim) + "/responses", input.operationId,
+            json.encodeToString(RecordSupplierReturnResponseDto.serializer(), input), installationId, SupplierReturnClaimDto.serializer())
+
+    internal suspend fun receiveSupplierReplacement(record: String, claim: String, input: RecordSupplierReplacementReceiptDto, installationId: String): SupplierReturnClaimDto =
+        post("/v1/receiving/" + uuid(record) + "/supplier-return-claims/" + uuid(claim) + "/replacement-receipts", input.operationId,
+            json.encodeToString(RecordSupplierReplacementReceiptDto.serializer(), input), installationId, SupplierReturnClaimDto.serializer())
+
     suspend fun receivingDetail(id: String, installationId: String): ReceivingDetailDto =
         get("/v1/receiving/" + uuid(id), installationId, ReceivingDetailDto.serializer())
 
@@ -305,6 +412,13 @@ class WarehouseApiClient(
     ): ReceivingDiscrepancyResultDto =
         post("/v1/receiving/" + uuid(id) + "/discrepancies", request.operationId,
             json.encodeToString(AddReceivingDiscrepancyDto.serializer(), request),
+            installationId, ReceivingDiscrepancyResultDto.serializer())
+
+    suspend fun rejectPoReceivingStockLine(
+        id: String, request: RejectPoReceivingStockLineDto, installationId: String,
+    ): ReceivingDiscrepancyResultDto =
+        post("/v1/receiving/" + uuid(id) + "/reject-po-line", request.operationId,
+            json.encodeToString(RejectPoReceivingStockLineDto.serializer(), request),
             installationId, ReceivingDiscrepancyResultDto.serializer())
 
     suspend fun completeReceiving(

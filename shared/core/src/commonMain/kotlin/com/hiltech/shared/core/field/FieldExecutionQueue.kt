@@ -20,15 +20,16 @@ data class FieldQueuedIntent(
     val commandType: String,
     val state: String,
     val targetId: String,
+    val lastResultCode: String? = null,
 )
 
 /** Durable *intent*, never a server-acknowledged field execution result. */
 class FieldExecutionQueue(private val database: HiltechLocalDatabase) {
-    suspend fun outstanding(identityId: String, workOrderId: String): FieldQueuedIntent? {
+    suspend fun outstanding(identityId: String, installationId: String, workOrderId: String): FieldQueuedIntent? {
         val dao = database.pendingCommandDao()
         return (
-            dao.outstandingFieldCommand(identityId, workOrderId).firstOrNull()
-                ?: dao.outstandingCompletion(identityId, workOrderId).firstOrNull()
+            dao.outstandingFieldCommand(identityId, workOrderId).firstOrNull { it.deviceId == installationId }
+                ?: dao.outstandingCompletion(identityId, workOrderId).firstOrNull { it.deviceId == installationId }
             )?.asFieldIntent()
     }
 
@@ -136,7 +137,7 @@ class FieldExecutionQueue(private val database: HiltechLocalDatabase) {
     }
 
     private fun PendingCommandEntity.asFieldIntent() =
-        FieldQueuedIntent(operationId, commandType, state, targetId)
+        FieldQueuedIntent(operationId, commandType, state, targetId, lastResultCode)
 
     private companion object {
         val UUID_REGEX =

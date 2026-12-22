@@ -68,6 +68,8 @@ interface OffboardingPersistencePort {
         caseId: UUID,
     ): List<OffboardingClearanceRecord>
 
+    fun outstandingDomains(organizationId: UUID, employeeId: UUID, at: Instant): Set<OffboardingClearanceType>
+
     fun transitionEmployeeToOffboarding(
         employeeId: UUID,
         expectedVersion: Long,
@@ -116,6 +118,71 @@ interface OffboardingPersistencePort {
 class JdbcOffboardingPersistence(
     private val jdbc: JdbcTemplate,
 ) : OffboardingPersistencePort {
+    override fun outstandingDomains(
+        organizationId: UUID,
+        employeeId: UUID,
+        at: Instant,
+    ): Set<OffboardingClearanceType> = jdbc.query(
+        """
+        WITH subject AS (SELECT CAST(? AS uuid) AS org, CAST(? AS uuid) AS employee, CAST(? AS timestamptz) AS at)
+        SELECT 'PROJECT' FROM subject s WHERE EXISTS (
+            SELECT 1 FROM project_responsibility r JOIN project p ON p.organization_id = r.organization_id AND p.id = r.project_id
+            WHERE r.organization_id = s.org AND r.principal_employee_id = s.employee AND r.state = 'ACTIVE'
+              AND r.effective_from <= s.at AND (r.effective_to IS NULL OR r.effective_to > s.at)
+              AND p.lifecycle_state NOT IN ('DELIVERED','CLOSED')
+        )
+        UNION ALL
+        SELECT 'ASSET' FROM subject s WHERE EXISTS (
+            SELECT 1 FROM asset_custody_projection c JOIN asset a ON a.id = c.asset_id
+            WHERE a.organization_id = s.org AND c.current_custodian_target_type = 'EMPLOYEE'
+              AND c.current_custodian_target_id = s.employee
+        ) OR EXISTS (
+            SELECT 1 FROM stock_issued_ledger l
+            WHERE l.organization_id = s.org AND l.employee_id = s.employee AND l.outstanding_qty > 0
+        )
+        UNION ALL
+        SELECT 'FINANCE' FROM subject s WHERE EXISTS (
+            SELECT 1 FROM finance_employee_custody_balance b
+            WHERE b.organization_id = s.org AND b.employee_id = s.employee AND b.remaining_amount <> 0
+        )
+        UNION ALL
+        SELECT 'PAYROLL' FROM subject s WHERE EXISTS (
+            SELECT 1 FROM finance_payroll_opening_balance b
+            WHERE b.organization_id = s.org AND b.employee_id = s.employee AND b.remaining_to_post <> 0
+        ) OR EXISTS (
+            SELECT 1 FROM finance_payroll_recovery_balance b
+            WHERE b.organization_id = s.org AND b.employee_id = s.employee AND b.remaining_to_post <> 0
+        ) OR EXISTS (
+            SELECT 1 FROM payroll_run_employee_line line
+            JOIN payroll_run_version run ON run.id = line.run_version_id AND run.organization_id = s.org
+            JOIN payroll_run_release released ON released.organization_id = run.organization_id
+              AND released.run_version_id = run.id AND released.run_source_fingerprint = run.source_fingerprint
+            LEFT JOIN finance_payroll_instruction_entitlement due ON due.organization_id = run.organization_id
+              AND due.run_version_id = run.id AND due.employee_id = line.employee_id AND due.currency = line.currency
+            LEFT JOIN finance_payroll_instruction instruction ON instruction.organization_id = run.organization_id
+              AND instruction.run_version_id = run.id AND instruction.employee_id = line.employee_id
+              AND instruction.currency = line.currency AND instruction.amount = due.amount
+              AND instruction.source_fingerprint = run.source_fingerprint
+            LEFT JOIN finance_payroll_instruction_review review ON review.organization_id = instruction.organization_id
+              AND review.instruction_id = instruction.id
+            WHERE line.employee_id = s.employee AND line.net > 0
+              AND NOT EXISTS (
+                SELECT 1 FROM payroll_run_version replacement
+                JOIN payroll_run_release newer ON newer.organization_id = replacement.organization_id
+                  AND newer.run_version_id = replacement.id AND newer.run_source_fingerprint = replacement.source_fingerprint
+                WHERE replacement.organization_id = run.organization_id
+                  AND replacement.payroll_period_id = run.payroll_period_id AND replacement.generation > run.generation
+              )
+              AND (due.amount IS NULL OR (due.amount > 0 AND (
+                review.instruction_id IS NULL OR review.pending_count <> 0 OR review.unposted_count <> 0
+                OR review.posted_payments - review.posted_returns <> due.amount
+              )))
+        )
+        """.trimIndent(),
+        { row, _ -> OffboardingClearanceType.valueOf(row.getString(1)) },
+        organizationId, employeeId, at.atOffset(ZoneOffset.UTC),
+    ).toSet()
+
     override fun employee(
         employeeId: UUID,
         forUpdate: Boolean,

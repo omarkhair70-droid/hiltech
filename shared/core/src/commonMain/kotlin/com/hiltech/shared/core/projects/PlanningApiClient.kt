@@ -23,6 +23,62 @@ class PlanningApiClient(
         )
     }
 
+    internal suspend fun measurements(projectId: String, installationId: String): ProjectMeasurementPageDto =
+        api.request(
+            method = HttpMethod.Get,
+            path = "/v1/projects/${requireId(projectId)}/measured-quantities",
+            options = HiltechRequestOptions(installationId = installationId),
+            decode = { json.decodeFromString(ProjectMeasurementPageDto.serializer(), it) },
+        )
+
+    internal suspend fun progressCertificates(projectId: String, installation: String): ProjectProgressPageDto =
+        api.request(
+            method=HttpMethod.Get,path="/v1/projects/${requireId(projectId)}/progress-certificates",
+            options=HiltechRequestOptions(installationId=installation),
+            decode={json.decodeFromString(ProjectProgressPageDto.serializer(),it)},
+        )
+
+    internal suspend fun prepareProgress(projectId:String,input:ProjectProgressPrepareDto,installation:String): ProjectProgressCertificateDto =
+        api.request(
+            method=HttpMethod.Post,path="/v1/projects/${requireId(projectId)}/progress-certificates",
+            options=HiltechRequestOptions(installationId=installation,idempotencyKey=requireId(input.operationId)),
+            requestBody=json.encodeToString(ProjectProgressPrepareDto.serializer(),input),
+            decode={json.decodeFromString(ProjectProgressCertificateDto.serializer(),it)},
+        )
+
+    internal suspend fun publishProgress(projectId:String,id:String,input:ProjectProgressOperationDto,installation:String): ProjectProgressCertificateDto =
+        api.request(
+            method=HttpMethod.Post,path="/v1/projects/${requireId(projectId)}/progress-certificates/${requireId(id)}/publish",
+            options=HiltechRequestOptions(installationId=installation,idempotencyKey=requireId(input.operationId)),
+            requestBody=json.encodeToString(ProjectProgressOperationDto.serializer(),input),
+            decode={json.decodeFromString(ProjectProgressCertificateDto.serializer(),it)},
+        )
+
+    internal suspend fun variations(project: String, installation: String): VariationsPageDto =
+        api.request(HttpMethod.Get, "/v1/projects/${requireId(project)}/contract-variations",
+            options = HiltechRequestOptions(installationId = installation),
+            decode = { json.decodeFromString(VariationsPageDto.serializer(), it) })
+
+    internal suspend fun prepareVariation(project: String, input: PrepareVariationDto, installation: String): ProjectVariationDto =
+        variationCommand(project, "", input.operationId, json.encodeToString(PrepareVariationDto.serializer(), input), installation)
+
+    internal suspend fun recordVariation(project: String, id: String, input: RecordVariationDto, installation: String): ProjectVariationDto =
+        variationCommand(project, "/${requireId(id)}/client-decision", input.operationId, json.encodeToString(RecordVariationDto.serializer(), input), installation)
+
+    private suspend fun variationCommand(project: String, suffix: String, operation: String, body: String, installation: String): ProjectVariationDto =
+        api.request(HttpMethod.Post, "/v1/projects/${requireId(project)}/contract-variations$suffix",
+            options = HiltechRequestOptions(installationId = installation, idempotencyKey = requireId(operation)),
+            requestBody = body, decode = { json.decodeFromString(ProjectVariationDto.serializer(), it) })
+
+    internal suspend fun recordMeasurement(projectId: String, request: ProjectMeasurementCommandDto, installationId: String):
+        ProjectMeasurementReceiptDto = api.request(
+        method = HttpMethod.Post,
+        path = "/v1/projects/${requireId(projectId)}/measured-quantities",
+        options = HiltechRequestOptions(installationId = installationId, idempotencyKey = requireId(request.operationId)),
+        requestBody = json.encodeToString(ProjectMeasurementCommandDto.serializer(), request),
+        decode = { json.decodeFromString(ProjectMeasurementReceiptDto.serializer(), it) },
+    )
+
     suspend fun createArea(
         projectId: String,
         request: CreateAreaRequestDto,

@@ -13,40 +13,38 @@ class HiltechSyncWorker(
     workerParams: WorkerParameters,
 ) : CoroutineWorker(appContext, workerParams) {
     override suspend fun doWork(): Result {
-        val runtime = (applicationContext as? HiltechApplication)?.syncRuntime
-            ?: return failure("SYNC_RUNTIME_UNAVAILABLE")
+        val application = applicationContext as? HiltechApplication ?: return failure("SYNC_RUNTIME_UNAVAILABLE")
+        val runtime = application.syncRuntime
+        val actor = inputData.getString(ACTOR_ID_KEY)
 
-        return when (val outcome = runtime.runOnce()) {
+        return when (val outcome = runtime.runOnce(actor)) {
             is AndroidSyncRunResult.Completed -> {
                 // Only after online identity bootstrap and scoped command replay.
-                val evidence = (applicationContext as HiltechApplication)
-                    .fieldEvidenceSyncRuntime.runOnce()
+                val evidence = application.fieldEvidenceSyncRuntime.runOnce(actor)
                 when (evidence) {
                     AndroidEvidenceSyncOutcome.Retry -> Result.retry()
-                    AndroidEvidenceSyncOutcome.ReauthenticationRequired -> failure("REAUTH_REQUIRED")
+                    AndroidEvidenceSyncOutcome.ReauthenticationRequired -> pausedForSignIn()
                     is AndroidEvidenceSyncOutcome.Completed -> {
                         // Engineering intents may reference locally captured Evidence.
                         // Evidence must reach authoritative READY first; only then can
                         // the test replay resolve a server Evidence ID and submit.
                         when (
                             val engineering =
-                                (applicationContext as HiltechApplication)
-                                    .fieldEngineeringTestSyncRuntime
-                                    .runOnce()
+                                application.fieldEngineeringTestSyncRuntime.runOnce(actor)
                         ) {
                             AndroidEngineeringTestSyncOutcome.Retry ->
                                 Result.retry()
 
                             AndroidEngineeringTestSyncOutcome.ReauthenticationRequired ->
-                                failure("REAUTH_REQUIRED")
+                                pausedForSignIn()
 
                             is AndroidEngineeringTestSyncOutcome.Completed -> {
                                 // Completion must run last, after all potentially
                                 // dependent field/Evidence/engineering intents.
-                                when (val completion = runtime.replayCompletionOnce()) {
+                                when (val completion = runtime.replayCompletionOnce(actor)) {
                                     AndroidSyncRunResult.Retry -> Result.retry()
                                     AndroidSyncRunResult.ReauthenticationRequired ->
-                                        failure("REAUTH_REQUIRED")
+                                        pausedForSignIn()
                                     AndroidSyncRunResult.RuntimeNotConfigured ->
                                         failure("SYNC_RUNTIME_NOT_CONFIGURED")
                                     is AndroidSyncRunResult.Completed ->
@@ -76,12 +74,17 @@ class HiltechSyncWorker(
                 Result.retry()
 
             AndroidSyncRunResult.ReauthenticationRequired ->
-                failure("REAUTH_REQUIRED")
+                pausedForSignIn()
 
             AndroidSyncRunResult.RuntimeNotConfigured ->
                 failure("SYNC_RUNTIME_NOT_CONFIGURED")
         }
     }
+
+    private fun pausedForSignIn(): Result =
+        // The WorkManager pass ended; local records still await the same actor.
+        // A new sign-in can enqueue a pass without inheriting a failed prerequisite.
+        Result.success(workDataOf(ERROR_CODE_KEY to "REAUTH_REQUIRED"))
 
     private fun failure(code: String): Result =
         Result.failure(
@@ -91,6 +94,7 @@ class HiltechSyncWorker(
         )
 
     companion object {
+        const val ACTOR_ID_KEY = "hiltech_actor_id"
         const val ERROR_CODE_KEY = "hiltech_error_code"
         const val ATTEMPTED_KEY = "hiltech_attempted"
         const val APPLIED_KEY = "hiltech_applied"

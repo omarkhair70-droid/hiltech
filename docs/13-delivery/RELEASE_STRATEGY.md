@@ -72,6 +72,39 @@ Need:
 - rollback/previous installer availability.
 - local DB preservation.
 
+## Build and verify signed native packages
+
+On an authorized signing machine, use a clean checkout and the reviewed full
+Git SHA in `HILTECH_PROD_APPROVED_COMMIT`. Set `HILTECH_PROD_API_URL`,
+`HILTECH_PROD_OIDC_ISSUER` and `HILTECH_PROD_OIDC_CLIENT_ID` to the approved
+release identity configuration. Keep these values consistent across packages.
+
+- Android requires the installed SDK Build Tools (`apksigner` on `PATH`), the
+  existing `HILTECH_ANDROID_KEYSTORE` outside the checkout, `HILTECH_ANDROID_KEY_ALIAS`,
+  and the expected `HILTECH_ANDROID_SIGNING_CERT_SHA256`. Inject
+  `HILTECH_ANDROID_KEYSTORE_PASSWORD` and `HILTECH_ANDROID_KEY_PASSWORD` through
+  the authorized secure environment. Use an Android version code above the
+  last distributed build.
+- Windows requires WiX, Windows SDK SignTool and the authorized KeyLocker
+  client configured locally. Use `HILTECH_WINDOWS_KEYPAIR_ALIAS` and
+  `HILTECH_WINDOWS_SIGNING_CERT_SHA256` for the approved HILTECH certificate.
+  Signature verification checks Windows trust, the timestamp and the pinned
+  certificate fingerprint.
+
+Run Python 3.11 or later. Substitute the approved versions and use two new
+output directories outside the checkout.
+
+```text
+python -B scripts/devops/package_native_release.py android --version <version> --android-version-code <code> --output <android-output>
+python -B scripts/devops/package_native_release.py windows --version <version> --output <windows-output>
+```
+
+Each package is delivered with its Git SHA, version, size, checksum and signer
+fingerprint. Retain the existing rollback artifacts. Install and exercise the
+same signed bytes on the target devices with approved role fixtures, then
+record both acceptance results against the production-readiness gate before
+distributing them through the internal release path.
+
 ---
 
 # Rollout by Company Function

@@ -3,6 +3,7 @@ package com.hiltech.server.inbox
 import com.hiltech.server.approval.ApprovalAuthorizationPort
 import com.hiltech.server.approval.ApprovalPersistencePort
 import com.hiltech.server.approval.ApprovalRequestState
+import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.stereotype.Component
 import java.time.Instant
 import java.util.UUID
@@ -22,17 +23,19 @@ interface InboxSourceAccessPort {
 }
 
 @Component
-class ApprovalInboxSourceAccess(
+class ApprovalInboxSourceAccess @Autowired constructor(
     private val approval:
         ApprovalPersistencePort,
     private val authorization:
         ApprovalAuthorizationPort,
+    private val sla: ContractSlaInboxAccess? = null,
 ) : InboxSourceAccessPort {
     override fun canRead(
         actorUserId: UUID,
         item: InboxItemRecord,
         at: Instant,
     ): Boolean {
+        if (item.sourceType == SLA_ESCALATION_INBOX_SOURCE) return sla?.canRead(actorUserId, item, at) == true
         val snapshot =
             loadMatchingApproval(
                 item,
@@ -89,6 +92,9 @@ class ApprovalInboxSourceAccess(
         item: InboxItemRecord,
         at: Instant,
     ): Boolean {
+        if (item.sourceType == SLA_ESCALATION_INBOX_SOURCE) {
+            return item.state == InboxItemState.OPEN && sla?.canRead(actorUserId, item, at) == true
+        }
         if (
             item.state !=
             InboxItemState.OPEN

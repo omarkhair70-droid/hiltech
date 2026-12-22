@@ -7,19 +7,18 @@ import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
+import androidx.work.workDataOf
 import java.util.concurrent.TimeUnit
 
 object HiltechSyncScheduler {
-    const val UNIQUE_WORK_NAME = "hiltech-command-sync"
-
-    fun enqueueWhenConnected(context: Context) {
+    fun enqueueWhenConnected(context: Context, actorId: String) {
         val constraints = Constraints.Builder()
             .setRequiredNetworkType(NetworkType.CONNECTED)
-            .setRequiresBatteryNotLow(true)
             .build()
 
         val request = OneTimeWorkRequestBuilder<HiltechSyncWorker>()
             .setConstraints(constraints)
+            .setInputData(workDataOf(HiltechSyncWorker.ACTOR_ID_KEY to actorId))
             .setBackoffCriteria(
                 BackoffPolicy.EXPONENTIAL,
                 30,
@@ -28,8 +27,9 @@ object HiltechSyncScheduler {
             .build()
 
         WorkManager.getInstance(context.applicationContext).enqueueUniqueWork(
-            UNIQUE_WORK_NAME,
-            ExistingWorkPolicy.KEEP,
+            "hiltech-field-execution-sync-" + actorId,
+            // A capture submitted during replay needs a new pass after the current snapshot.
+            ExistingWorkPolicy.APPEND_OR_REPLACE,
             request,
         )
     }

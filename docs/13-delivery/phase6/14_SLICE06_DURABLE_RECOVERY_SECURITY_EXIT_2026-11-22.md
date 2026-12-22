@@ -46,6 +46,16 @@ All unmerged stacked pull requests and default-OFF feature flags remain subject 
 | Android/Windows binaries | Kotlin/Compose compile against current shared contracts | Native build compile |
 | Database correctness | Latest migration, immutable submission and required source foreign keys in disposable PostgreSQL | PostgreSQL contract tests |
 
+## Android scheduling after local capture
+
+Every successful local capture schedules a pass for its recorded identity, even
+if the operator navigated away during persistence. The identity's WorkManager
+chain appends a pass after replay already in progress. An authentication pause
+retains all local rows and releases the chain so a later sign-in can run another
+pass. Each replay stage checks the currently verified actor against the queued
+work request. Existing queued system work can still use the actor verified
+online by the stage.
+
 ## Explicit limitations
 
 No synthetic test claims to have used a real fiber OTDR/Fluke report, a HILTECH engineer's approval account, or a customer drawing version. No user-owned phone receives a build without explicit authorization. Connected device detection alone is **not** acceptance.

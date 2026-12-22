@@ -87,6 +87,14 @@ Completion cannot sync before required evidence exists.
 
 Queue must understand dependency, not only timestamp.
 
+Replay checks command dependencies within the same actor and installation.
+It preserves locally captured payloads and marks downstream commands when a
+prerequisite conflicts or is terminally rejected. A missing or out-of-scope
+prerequisite prevents dispatch. Existing queued rows also receive this check
+before dispatch. Temporary network failure or reauthentication keeps the
+prerequisite retryable and leaves dependent work queued. Field work displays
+the persisted reason and keeps the local request available for review.
+
 ---
 
 # 6. Background Sync

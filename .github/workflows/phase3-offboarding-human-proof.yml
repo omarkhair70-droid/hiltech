@@ -4,6 +4,7 @@ on:
   pull_request:
     branches:
       - main
+      - integration/hiltech-unified-staging-20261124
     paths:
       - "apps/**"
       - "shared/**"
@@ -41,17 +42,19 @@ jobs:
         with:
           gradle-version: "9.5.0"
 
-      - name: Render Windows offboarding flow
+      - name: Render shared offboarding content at desktop and phone widths
         env:
           HILTECH_PHASE3_OFFBOARDING_EVIDENCE_DIR: ${{ github.workspace }}/build/reports/phase3-offboarding
         run: |
-          xvfb-run -a ./gradlew :apps:desktopApp:renderPhase3OffboardingEvidence \
+          ./gradlew :apps:desktopApp:renderPhase3OffboardingEvidence \
             | tee /tmp/hiltech-phase3-offboarding.log
           grep -q "HILTECH_PHASE3_OFFBOARDING_RENDER_PASS" \
             /tmp/hiltech-phase3-offboarding.log
           test -s build/reports/phase3-offboarding/desktop-offboarding-access-pending.png
           test -s build/reports/phase3-offboarding/desktop-offboarding-access-clear.png
           test -s build/reports/phase3-offboarding/desktop-offboarding-completed.png
+          test -s build/reports/phase3-offboarding/narrow-ar-offboarding-access-clear-payroll.png
+          test -s build/reports/phase3-offboarding/narrow-en-offboarding-access-clear-payroll.png
 
       - name: Upload offboarding evidence
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1

@@ -54,8 +54,9 @@ class FieldExecutionQueueTest {
             val reopened = buildHiltechLocalDatabase(getDesktopDatabaseBuilder(path))
             try {
                 val queue = FieldExecutionQueue(reopened)
-                assertEquals(op, queue.outstanding(actorId, workId)?.operationId)
-                assertNull(queue.outstanding("99999999-9999-4999-8999-999999999999", workId))
+                assertEquals(op, queue.outstanding(actorId, installationId, workId)?.operationId)
+                assertEquals(null, queue.outstanding(actorId, "another-installation", workId))
+                assertNull(queue.outstanding("99999999-9999-4999-8999-999999999999", installationId, workId))
                 assertFailsWith<IllegalArgumentException> {
                     queue.queue(actorId, installationId, bundle(), FieldExecutionIntent.START,
                         "66666666-6666-4666-8666-666666666666", 1_700_000_000_005L,

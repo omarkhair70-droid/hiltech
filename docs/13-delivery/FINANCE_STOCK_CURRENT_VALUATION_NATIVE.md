@@ -1,0 +1,5 @@
+# V0162 — native inventory valuation and comparison
+
+The existing Accounts & Ledger workspace now has a current inventory valuation tab on both native hosts. It shows recorded reconciliation state, observation timestamp, unresolved item and pending posting counts, full-scope account/currency difference count, known carrying amounts versus recorded net inventory GL, and warehouse/custody quantities per item. Unknown values remain unavailable, never zero. An incomplete report explicitly labels all differences against known amounts only. Account display is capped at 100 pairs, item pages at 50. The client validates scope, pagination, source states, and exact signed decimal differences without floating-point rounding. No write operation or historical closing claim is added.
+
+The earlier V0162 fixture had a duplicated local variable declaration in its stocktake scenario; this change fixes it without removing the test for missing surplus evidence delivery or weakening the posting guard. The previous UX workflow also encountered Maven HTTP 429. Exact-head CI, disposable PostgreSQL and actual device acceptance remain required.

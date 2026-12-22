@@ -33,6 +33,7 @@ import com.hiltech.shared.core.warehouse.ReceivingLineDto
 import com.hiltech.shared.core.warehouse.StockItemDto
 import com.hiltech.shared.core.warehouse.StorageLocationDto
 import com.hiltech.shared.core.warehouse.WarehouseApiClient
+import com.hiltech.shared.core.warehouse.SupplierReturnClaimSection
 
 private val receivingSourceTypes = listOf(
     "PO" to "Purchase order reference",
@@ -292,6 +293,9 @@ internal fun ReceivingOperatorSection(
                         }
                     },
                 )
+                if (loaded.record.sourceType == "PO" && loaded.record.state in setOf("RECEIVED", "RECEIVED_WITH_DISCREPANCY")) {
+                    SupplierReturnClaimSection(api, loaded.record.id, installationId, operationId)
+                }
             }
         }
     }

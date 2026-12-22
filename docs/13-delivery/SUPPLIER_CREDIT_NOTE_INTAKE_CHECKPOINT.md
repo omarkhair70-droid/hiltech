@@ -1,0 +1,5 @@
+# Supplier credit note intake — HIL-039 draft checkpoint
+
+V0179 captures actual supplier credit note document lines against a credit promise and unique, exact posted invoice with verified purchase acquisition source. The original payable and supplier are derived server-side. The document records explicit quantity, net and tax; cumulative quantities and gross invoice cap are guarded in PostgreSQL. No assumed VAT, no arbitrary invoice matching and no duplicate document lines.
+
+Existing company finance preparer scope controls read and write. Shared native payment readiness contains the credit register. Credit note intake remains unposted. Independent approval, evidence binary, precise tax and carrying-layer allocation, actual AP adjustment or supplier refund, ledger integration and payment reconciliation are still open engineering. Do not treat this as a reduction of the payable. Positive populated database tests and native proof are required. Prior V0178 two workflows failed on Maven HTTP 429; failed jobs were requested for rerun, not disabled.

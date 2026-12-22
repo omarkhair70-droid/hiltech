@@ -1,10 +1,12 @@
 package com.hiltech.android.field
 
+import com.hiltech.android.identity.AndroidVerifiedSyncSession
+import com.hiltech.android.sync.AndroidVerifiedSyncSessionProvider
+import com.hiltech.android.sync.requiresSyncSignIn
 import com.hiltech.shared.core.field.FieldEngineeringReplaySummary
 import com.hiltech.shared.core.field.FieldEngineeringTestReplayCoordinator
 import com.hiltech.shared.core.field.FieldEngineeringTestReplayRemote
 import com.hiltech.shared.core.local.HiltechLocalDatabase
-import com.hiltech.shared.core.network.HiltechApiException
 import com.hiltech.shared.core.work.FieldAssignedWorkApiClient
 import com.hiltech.shared.core.work.FieldEngineeringTestCaptureDto
 import com.hiltech.shared.core.work.FieldEngineeringTestReceiptDto
@@ -15,10 +17,6 @@ import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
 
-fun interface FieldEngineeringTestOnlineIdentity {
-    suspend fun currentVerifiedActorId(): String?
-}
-
 sealed interface AndroidEngineeringTestSyncOutcome {
     data class Completed(
         val summary: FieldEngineeringReplaySummary,
@@ -28,30 +26,30 @@ sealed interface AndroidEngineeringTestSyncOutcome {
     data object ReauthenticationRequired : AndroidEngineeringTestSyncOutcome
 }
 
-class AndroidFieldEngineeringTestSyncRuntime(
+internal class AndroidFieldEngineeringTestSyncRuntime(
     private val db: HiltechLocalDatabase,
-    private val assignedWork: FieldAssignedWorkApiClient,
-    private val onlineIdentity: FieldEngineeringTestOnlineIdentity,
+    private val assignedWorkApi: (AndroidVerifiedSyncSession) -> FieldAssignedWorkApiClient,
+    private val sessionProvider: AndroidVerifiedSyncSessionProvider,
     private val installationId: String,
 ) {
-    suspend fun runOnce(): AndroidEngineeringTestSyncOutcome {
-        val actor =
+    suspend fun runOnce(expectedActor: String? = null): AndroidEngineeringTestSyncOutcome {
+        val session =
             try {
-                onlineIdentity.currentVerifiedActorId()
+                sessionProvider.verify()
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
                 return if (
-                    failure is HiltechApiException &&
-                    failure.httpStatus in setOf(401, 403, 404)
+                    failure.requiresSyncSignIn()
                 ) {
                     AndroidEngineeringTestSyncOutcome.ReauthenticationRequired
                 } else {
                     AndroidEngineeringTestSyncOutcome.Retry
                 }
-            }?.takeIf { it.isNotBlank() }
+            }?.takeIf { expectedActor == null || expectedActor == it.actorId }
                 ?: return AndroidEngineeringTestSyncOutcome.ReauthenticationRequired
 
+        val assignedWork = assignedWorkApi(session)
         val remote =
             object : FieldEngineeringTestReplayRemote {
                 override suspend fun currentBundle(
@@ -95,7 +93,7 @@ class AndroidFieldEngineeringTestSyncRuntime(
                 nowEpochMs = System::currentTimeMillis,
                 formatEpochUtc = ::formatEpochUtc,
             ).replayOnce(
-                actorId = actor,
+                actorId = session.actorId,
                 installationId = installationId,
             )
 

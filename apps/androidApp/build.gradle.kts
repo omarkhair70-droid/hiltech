@@ -7,18 +7,9 @@ val hiltechOidcIssuerUri = providers.gradleProperty("hiltech.oidcIssuerUri")
     .getOrElse("")
 val hiltechOidcClientId = providers.gradleProperty("hiltech.oidcClientId")
     .getOrElse("hiltech-native")
-val personalIssuedStockUiEnabled = providers
-    .gradleProperty("hiltech.personalIssuedStockEnabled")
-    .getOrElse("false") == "true"
-val materialUsageReportingUiEnabled = providers
-    .gradleProperty("hiltech.materialUsageReportingEnabled")
-    .getOrElse("false") == "true"
-val assignedAssetLookupUiEnabled = providers
-    .gradleProperty("hiltech.assignedAssetLookupEnabled")
-    .getOrElse("false") == "true"
-val engineeringTestsUiEnabled = providers
-    .gradleProperty("hiltech.engineeringTestsEnabled")
-    .getOrElse("false") == "true"
+val developmentPackage = providers.gradleProperty("hiltech.developmentPackage")
+    .map(String::toBooleanStrict)
+    .getOrElse(false)
 
 plugins {
     id("com.hiltech.base")
@@ -34,8 +25,11 @@ android {
         applicationId = "com.hiltech.android"
         minSdk = libs.versions.androidMinSdk.get().toInt()
         targetSdk = libs.versions.androidTargetSdk.get().toInt()
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = providers.gradleProperty("hiltech.releaseVersionCode").map { it.toInt() }.getOrElse(1)
+        versionName = providers.gradleProperty("hiltech.releaseVersion").getOrElse("0.1.0")
+        manifestPlaceholders["hiltechAppName"] = "HILTECH"
+        manifestPlaceholders["hiltechRedirectScheme"] = "com.hiltech.app"
+        buildConfigField("String", "HILTECH_REDIRECT_SCHEME", "\"com.hiltech.app\"")
         buildConfigField(
             "String",
             "HILTECH_API_BASE_URL",
@@ -51,26 +45,21 @@ android {
             "HILTECH_OIDC_CLIENT_ID",
             hiltechOidcClientId.asBuildConfigString(),
         )
-        buildConfigField(
-            "boolean",
-            "HILTECH_PERSONAL_ISSUED_STOCK_ENABLED",
-            personalIssuedStockUiEnabled.toString(),
-        )
-        buildConfigField(
-            "boolean",
-            "HILTECH_MATERIAL_USAGE_REPORTING_ENABLED",
-            materialUsageReportingUiEnabled.toString(),
-        )
-        buildConfigField(
-            "boolean",
-            "HILTECH_ASSIGNED_ASSET_LOOKUP_ENABLED",
-            assignedAssetLookupUiEnabled.toString(),
-        )
-        buildConfigField(
-            "boolean",
-            "HILTECH_ENGINEERING_TESTS_ENABLED",
-            engineeringTestsUiEnabled.toString(),
-        )
+
+    }
+
+    buildTypes {
+        if (developmentPackage) {
+            require(hiltechApiBaseUrl.startsWith("https://") && hiltechOidcIssuerUri.startsWith("https://")) {
+                "The remote development APK requires HTTPS API and OIDC endpoints."
+            }
+            debug {
+                applicationIdSuffix = ".development"
+                manifestPlaceholders["hiltechAppName"] = "HILTECH Development"
+                manifestPlaceholders["hiltechRedirectScheme"] = "com.hiltech.app.development"
+                buildConfigField("String", "HILTECH_REDIRECT_SCHEME", "\"com.hiltech.app.development\"")
+            }
+        }
     }
 
     buildFeatures {
@@ -81,6 +70,7 @@ android {
 
 dependencies {
     implementation(project(":shared:core"))
+    implementation(libs.compose.foundation)
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.work.runtime)
     implementation(libs.kotlinx.coroutines.android)

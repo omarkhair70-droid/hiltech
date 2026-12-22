@@ -46,12 +46,8 @@ jobs:
           --tests com.hiltech.shared.core.field.FieldMaterialUsageQueueTest
           --tests com.hiltech.shared.core.sync.KtorPendingCommandTransportTest
           --no-configuration-cache --console=plain
-      - name: Compile Android with material reporting enabled
+      - name: Compile Android material reporting workspace
         run: >
           ./gradlew
           :apps:androidApp:compileDebugKotlin
-          -Philtech.personalIssuedStockEnabled=true
-          -Philtech.materialUsageReportingEnabled=true
-          -Philtech.assignedAssetLookupEnabled=true
-          -Philtech.engineeringTestsEnabled=true
           --no-configuration-cache --console=plain
