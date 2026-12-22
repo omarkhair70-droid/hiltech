@@ -32,7 +32,7 @@ configurations.configureEach {
         if (requested.group == "org.apache.tomcat.embed") {
             useVersion(libs.versions.tomcat.get())
             because(
-                "HILTECH security patch: keep embedded Tomcat on the reviewed 11.0.26 patch line while retaining Spring Boot 4.1.1.",
+                "HILTECH security patch: keep embedded Tomcat aligned at the security patch level in the version catalog while retaining Spring Boot 4.1.1.",
             )
         }
     }
